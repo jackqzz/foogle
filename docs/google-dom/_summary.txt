@@ -1,0 +1,360 @@
+Active code page: 65001
+=========== signin-v2-identifier ===========
+URL: https://accounts.google.com/v3/signin/identifier?continue=https://myaccount.google.com/&flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN&dsh=S1295885787:1796133762264148
+TITLE: 登录 - Google 账号
+hasLoginForm: true | counts: {"input":8,"button":1,"link":3,"form":2,"recaptchaFrame":0}
+antiSignals: {"hits":[],"recaptchaFrames":[]}
+forms: [{"action":"/v3/signin/identifier?continue=https://myaccount.google.com/&dsh=S1295885787:1796133762264148&flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN","id":"","name":"","method":"post"},{"action":"","id":"","name":"","method":"get"}]
+frames: ["https://accounts.google.com/v3/signin/identifier?continue=https://myaccount.google.com/&flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN&dsh=S1295885787:1796133762264148","https://accounts.google.com/_/bscframe"]
+-- inputs --
+  type=text name="identifier" id="identifierId" aria="" ph="" ac="username" jsname="Ufn6O" vis=true
+  type=password name="hiddenPassword" id="" aria="" ph="" ac="" jsname="RHeR4d" vis=false
+  type=hidden name="usi" id="" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="domain" id="" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="region" id="" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="" id="fidoUserHandle" aria="" ph="" ac="" jsname="duMqid" vis=false
+  type=hidden name="bgresponse" id="bgresponse" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="at" id="" aria="" ph="" ac="" jsname="" vis=false
+-- buttons --
+  <button> text="下一步" id="identifierNext" jsname="Njthtb" type="" aria="" vis=true
+-- links --
+  https://accounts.google.com/signin/usernamerecovery?continue=https://myaccount.google.com/&dsh=S1295885787:1796133762264148&flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN  [忘记了邮箱？]
+  https://support.google.com/accounts?p=signin_privatebrowsing&hl=zh-CN  [详细了解如何使用访客模式]
+  https://accounts.google.com/lifecycle/flows/signup?continue=https://myaccount.google.com/&dsh=S1295885787:1796133762264148&flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN  [创建账号]
+-- SEL probe --
+ [emailInput]
+   MISS n=0 vis=0  input[type="email"]
+   HIT  n=1 vis=1  #identifierId
+        -> <input> id="identifierId" name="identifier" type="text" jsname="Ufn6O" aria="" text=""
+   HIT  n=1 vis=1  input[name="identifier"]
+        -> <input> id="identifierId" name="identifier" type="text" jsname="Ufn6O" aria="" text=""
+ [emailNext]
+   MISS n=0 vis=0  #identifierNext button
+   HIT  n=1 vis=1  #identifierNext
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   HIT  n=1 vis=1  button:has-text("下一步")
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   MISS n=0 vis=0  button:has-text("Next")
+ [passwordInput]
+   MISS n=0 vis=0  input[type="password"]:not([aria-hidden="true"])
+   MISS n=0 vis=0  #password input[name="Passwd"]
+   MISS n=0 vis=0  input[name="Passwd"]
+   HIT-HIDDEN n=1 vis=0  input[type="password"]
+        -> <input> id="" name="hiddenPassword" type="password" jsname="RHeR4d" aria="" text=""
+ [passwordNext]
+   MISS n=0 vis=0  #passwordNext button
+   MISS n=0 vis=0  #passwordNext
+   HIT  n=1 vis=1  button:has-text("下一步")
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   MISS n=0 vis=0  button:has-text("Next")
+ [totpInput]
+   MISS n=0 vis=0  input[name="totpPin"]
+   MISS n=0 vis=0  #totpPin
+   MISS n=0 vis=0  input[id="idvPin"]
+   MISS n=0 vis=0  input[aria-label*="验证码"]
+   MISS n=0 vis=0  input[aria-label*="code" i]
+   MISS n=0 vis=0  input[type="tel"]
+ [totpNext]
+   MISS n=0 vis=0  #totpNext button
+   MISS n=0 vis=0  #totpNext
+   HIT  n=1 vis=1  button:has-text("下一步")
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   MISS n=0 vis=0  button:has-text("Next")
+   MISS n=0 vis=0  button:has-text("验证")
+ [accountTile]
+   MISS n=0 vis=0  div[data-identifier]
+   MISS n=0 vis=0  li[data-identifier]
+   MISS n=0 vis=0  div[jsname="PLP4Pd"]
+-- NEEDLE probe --
+  [badPassword] hits=[] / 5
+  [noAccount] hits=[] / 4
+  [blocked] hits=[] / 5
+  [suspended] hits=[] / 4
+  [suspicious] hits=[] / 4
+  [verify] hits=[] / 10
+  [captcha] hits=[] / 6
+  [otpPage] hits=[] / 5
+-- bodyTextSample (first 700) --
+登录 | 请使用您的 Google 账号登录。该浏览器中的其他 Google 应用都将可以访问此账号。 | 邮箱或电话号码 | 忘记了邮箱？ | 不是您自己的计算机？请使用无痕浏览窗口进行登录。 详细了解如何使用访客模式 | 下一步 | 创建账号 | 繁體中文 | 简体中文 | 日本語 | 中文（香港） | Afrikaans | azərbaycan | bosanski | català | Čeština | Cymraeg | Dansk | Deutsch | eesti | English (United Kingdom) | English (United States) | Español (España) | Español (Latinoamérica) | euskara | Filipino | Français (Canada) | Français (France) | Gaeilge | galego | Hrvatski | Indonesia | isiZulu | íslenska | Italiano | Kiswahili | latviešu | lietuvių | magyar | Melayu | Nederlands | norsk | o‘zbek | polski | Português (Brasil) | Português (Portugal) | română | shqip | Slovenčina | slovenščina | srpski (latinica) | Suomi | Svenska | Tiếng Việt | Türkçe | Ελληνικά | беларуская | български | кыргызча | қазақ тілі | македонски | монгол | Русский | српски (ћир
+
+=========== signin-bare ===========
+URL: https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn&flowEntry=ServiceLogin&dsh=S-1742235506:1796133767399305
+TITLE: 登录 - Google 账号
+hasLoginForm: true | counts: {"input":8,"button":1,"link":3,"form":2,"recaptchaFrame":0}
+antiSignals: {"hits":[],"recaptchaFrames":[]}
+forms: [{"action":"/v3/signin/identifier?dsh=S-1742235506:1796133767399305&flowEntry=ServiceLogin&flowName=WebLiteSignIn","id":"","name":"","method":"post"},{"action":"","id":"","name":"","method":"get"}]
+frames: ["https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn&flowEntry=ServiceLogin&dsh=S-1742235506:1796133767399305","https://accounts.google.com/_/bscframe"]
+-- inputs --
+  type=text name="identifier" id="identifierId" aria="" ph="" ac="username" jsname="Ufn6O" vis=true
+  type=password name="hiddenPassword" id="" aria="" ph="" ac="" jsname="RHeR4d" vis=false
+  type=hidden name="usi" id="" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="domain" id="" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="region" id="" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="" id="fidoUserHandle" aria="" ph="" ac="" jsname="duMqid" vis=false
+  type=hidden name="bgresponse" id="bgresponse" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="at" id="" aria="" ph="" ac="" jsname="" vis=false
+-- buttons --
+  <button> text="下一步" id="identifierNext" jsname="Njthtb" type="" aria="" vis=true
+-- links --
+  https://accounts.google.com/signin/usernamerecovery?dsh=S-1742235506:1796133767399305&flowEntry=ServiceLogin&flowName=WebLiteSignIn  [忘记了邮箱？]
+  https://support.google.com/accounts?p=signin_privatebrowsing&hl=zh-CN  [详细了解如何使用访客模式]
+  https://accounts.google.com/lifecycle/flows/signup?dsh=S-1742235506:1796133767399305&flowEntry=SignUp&flowName=GlifWebSignIn  [创建账号]
+-- SEL probe --
+ [emailInput]
+   MISS n=0 vis=0  input[type="email"]
+   HIT  n=1 vis=1  #identifierId
+        -> <input> id="identifierId" name="identifier" type="text" jsname="Ufn6O" aria="" text=""
+   HIT  n=1 vis=1  input[name="identifier"]
+        -> <input> id="identifierId" name="identifier" type="text" jsname="Ufn6O" aria="" text=""
+ [emailNext]
+   MISS n=0 vis=0  #identifierNext button
+   HIT  n=1 vis=1  #identifierNext
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   HIT  n=1 vis=1  button:has-text("下一步")
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   MISS n=0 vis=0  button:has-text("Next")
+ [passwordInput]
+   MISS n=0 vis=0  input[type="password"]:not([aria-hidden="true"])
+   MISS n=0 vis=0  #password input[name="Passwd"]
+   MISS n=0 vis=0  input[name="Passwd"]
+   HIT-HIDDEN n=1 vis=0  input[type="password"]
+        -> <input> id="" name="hiddenPassword" type="password" jsname="RHeR4d" aria="" text=""
+ [passwordNext]
+   MISS n=0 vis=0  #passwordNext button
+   MISS n=0 vis=0  #passwordNext
+   HIT  n=1 vis=1  button:has-text("下一步")
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   MISS n=0 vis=0  button:has-text("Next")
+ [totpInput]
+   MISS n=0 vis=0  input[name="totpPin"]
+   MISS n=0 vis=0  #totpPin
+   MISS n=0 vis=0  input[id="idvPin"]
+   MISS n=0 vis=0  input[aria-label*="验证码"]
+   MISS n=0 vis=0  input[aria-label*="code" i]
+   MISS n=0 vis=0  input[type="tel"]
+ [totpNext]
+   MISS n=0 vis=0  #totpNext button
+   MISS n=0 vis=0  #totpNext
+   HIT  n=1 vis=1  button:has-text("下一步")
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   MISS n=0 vis=0  button:has-text("Next")
+   MISS n=0 vis=0  button:has-text("验证")
+ [accountTile]
+   MISS n=0 vis=0  div[data-identifier]
+   MISS n=0 vis=0  li[data-identifier]
+   MISS n=0 vis=0  div[jsname="PLP4Pd"]
+-- NEEDLE probe --
+  [badPassword] hits=[] / 5
+  [noAccount] hits=[] / 4
+  [blocked] hits=[] / 5
+  [suspended] hits=[] / 4
+  [suspicious] hits=[] / 4
+  [verify] hits=[] / 10
+  [captcha] hits=[] / 6
+  [otpPage] hits=[] / 5
+-- bodyTextSample (first 700) --
+登录 | 请使用您的 Google 账号登录。该浏览器中的其他 Google 应用都将可以访问此账号。 | 邮箱或电话号码 | 忘记了邮箱？ | 不是您自己的计算机？请使用无痕浏览窗口进行登录。 详细了解如何使用访客模式 | 下一步 | 创建账号 | 繁體中文 | 简体中文 | 日本語 | 中文（香港） | Afrikaans | azərbaycan | bosanski | català | Čeština | Cymraeg | Dansk | Deutsch | eesti | English (United Kingdom) | English (United States) | Español (España) | Español (Latinoamérica) | euskara | Filipino | Français (Canada) | Français (France) | Gaeilge | galego | Hrvatski | Indonesia | isiZulu | íslenska | Italiano | Kiswahili | latviešu | lietuvių | magyar | Melayu | Nederlands | norsk | o‘zbek | polski | Português (Brasil) | Português (Portugal) | română | shqip | Slovenčina | slovenščina | srpski (latinica) | Suomi | Svenska | Tiếng Việt | Türkçe | Ελληνικά | беларуская | български | кыргызча | қазақ тілі | македонски | монгол | Русский | српски (ћир
+
+=========== pay-settings ===========
+URL: https://accounts.google.com/v3/signin/identifier?continue=https://pay.google.com/gp/w/u/0/home/settings&followup=https://pay.google.com/gp/w/u/0/home/settings&osid=1&passive=1209600&flowName=WebLiteSignIn&flowEntry=ServiceLogin&dsh=S439831178:1796133786140672
+TITLE: 登录 - Google 账号
+hasLoginForm: true | counts: {"input":8,"button":1,"link":3,"form":2,"recaptchaFrame":0}
+antiSignals: {"hits":[],"recaptchaFrames":[]}
+forms: [{"action":"/v3/signin/identifier?continue=https://pay.google.com/gp/w/u/0/home/settings&dsh=S439831178:1796133786140672&flowEntry=ServiceLogin&flowName=WebLiteSignIn&followup=https://pay.google.com/gp/w/u/0/home/settings&osid=1","id":"","name":"","method":"post"},{"action":"","id":"","name":"","method":"get"}]
+frames: ["https://accounts.google.com/v3/signin/identifier?continue=https://pay.google.com/gp/w/u/0/home/settings&followup=https://pay.google.com/gp/w/u/0/home/settings&osid=1&passive=1209600&flowName=WebLiteSignIn&flowEntry=ServiceLogin&dsh=S439831178:1796133786140672","https://accounts.google.com/_/bscframe"]
+-- inputs --
+  type=text name="identifier" id="identifierId" aria="" ph="" ac="username" jsname="Ufn6O" vis=true
+  type=password name="hiddenPassword" id="" aria="" ph="" ac="" jsname="RHeR4d" vis=false
+  type=hidden name="usi" id="" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="domain" id="" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="region" id="" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="" id="fidoUserHandle" aria="" ph="" ac="" jsname="duMqid" vis=false
+  type=hidden name="bgresponse" id="bgresponse" aria="" ph="" ac="" jsname="" vis=false
+  type=hidden name="at" id="" aria="" ph="" ac="" jsname="" vis=false
+-- buttons --
+  <button> text="下一步" id="identifierNext" jsname="Njthtb" type="" aria="" vis=true
+-- links --
+  https://accounts.google.com/signin/usernamerecovery?continue=https://pay.google.com/gp/w/u/0/home/settings&dsh=S439831178:1796133786140672&flowEntry=ServiceLogin&flowName=WebLiteSignIn&followup=https://pay.google.com/gp/w/u/0/home/settings&osid=1  [忘记了邮箱？]
+  https://support.google.com/accounts?p=signin_privatebrowsing&hl=zh-CN  [详细了解如何使用访客模式]
+  https://accounts.google.com/lifecycle/flows/signup?continue=https://pay.google.com/gp/w/u/0/home/settings&dsh=S439831178:1796133786140672&flowEntry=SignUp&flowName=GlifWebSignIn&followup=https://pay.google.com/gp/w/u/0/home/settings&osid=1  [创建账号]
+-- SEL probe --
+ [emailInput]
+   MISS n=0 vis=0  input[type="email"]
+   HIT  n=1 vis=1  #identifierId
+        -> <input> id="identifierId" name="identifier" type="text" jsname="Ufn6O" aria="" text=""
+   HIT  n=1 vis=1  input[name="identifier"]
+        -> <input> id="identifierId" name="identifier" type="text" jsname="Ufn6O" aria="" text=""
+ [emailNext]
+   MISS n=0 vis=0  #identifierNext button
+   HIT  n=1 vis=1  #identifierNext
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   HIT  n=1 vis=1  button:has-text("下一步")
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   MISS n=0 vis=0  button:has-text("Next")
+ [passwordInput]
+   MISS n=0 vis=0  input[type="password"]:not([aria-hidden="true"])
+   MISS n=0 vis=0  #password input[name="Passwd"]
+   MISS n=0 vis=0  input[name="Passwd"]
+   HIT-HIDDEN n=1 vis=0  input[type="password"]
+        -> <input> id="" name="hiddenPassword" type="password" jsname="RHeR4d" aria="" text=""
+ [passwordNext]
+   MISS n=0 vis=0  #passwordNext button
+   MISS n=0 vis=0  #passwordNext
+   HIT  n=1 vis=1  button:has-text("下一步")
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   MISS n=0 vis=0  button:has-text("Next")
+ [totpInput]
+   MISS n=0 vis=0  input[name="totpPin"]
+   MISS n=0 vis=0  #totpPin
+   MISS n=0 vis=0  input[id="idvPin"]
+   MISS n=0 vis=0  input[aria-label*="验证码"]
+   MISS n=0 vis=0  input[aria-label*="code" i]
+   MISS n=0 vis=0  input[type="tel"]
+ [totpNext]
+   MISS n=0 vis=0  #totpNext button
+   MISS n=0 vis=0  #totpNext
+   HIT  n=1 vis=1  button:has-text("下一步")
+        -> <button> id="identifierNext" name="action" type="" jsname="Njthtb" aria="" text="下一步"
+   MISS n=0 vis=0  button:has-text("Next")
+   MISS n=0 vis=0  button:has-text("验证")
+ [accountTile]
+   MISS n=0 vis=0  div[data-identifier]
+   MISS n=0 vis=0  li[data-identifier]
+   MISS n=0 vis=0  div[jsname="PLP4Pd"]
+-- NEEDLE probe --
+  [badPassword] hits=[] / 5
+  [noAccount] hits=[] / 4
+  [blocked] hits=[] / 5
+  [suspended] hits=[] / 4
+  [suspicious] hits=[] / 4
+  [verify] hits=[] / 10
+  [captcha] hits=[] / 6
+  [otpPage] hits=[] / 5
+-- bodyTextSample (first 700) --
+登录 | 请使用您的 Google 账号登录。该浏览器中的其他 Google 应用都将可以访问此账号。 | 邮箱或电话号码 | 忘记了邮箱？ | 不是您自己的计算机？请使用无痕浏览窗口进行登录。 详细了解如何使用访客模式 | 下一步 | 创建账号 | 繁體中文 | 简体中文 | 日本語 | 中文（香港） | Afrikaans | azərbaycan | bosanski | català | Čeština | Cymraeg | Dansk | Deutsch | eesti | English (United Kingdom) | English (United States) | Español (España) | Español (Latinoamérica) | euskara | Filipino | Français (Canada) | Français (France) | Gaeilge | galego | Hrvatski | Indonesia | isiZulu | íslenska | Italiano | Kiswahili | latviešu | lietuvių | magyar | Melayu | Nederlands | norsk | o‘zbek | polski | Português (Brasil) | Português (Portugal) | română | shqip | Slovenčina | slovenščina | srpski (latinica) | Suomi | Svenska | Tiếng Việt | Türkçe | Ελληνικά | беларуская | български | кыргызча | қазақ тілі | македонски | монгол | Русский | српски (ћир
+
+=========== myaccount ===========
+URL: https://www.google.com/account/about/?hl=zh-CN
+TITLE: Google 账号
+hasLoginForm: false | counts: {"input":0,"button":7,"link":0,"form":0,"recaptchaFrame":0}
+antiSignals: {"hits":[],"recaptchaFrames":[]}
+forms: []
+frames: ["https://www.google.com/account/about/?hl=zh-CN"]
+-- inputs --
+-- buttons --
+  <button> text="" id="" jsname="" type="" aria="Open the navigation drawer" vis=false
+  <button> text="" id="" jsname="" type="" aria="" vis=false
+  <button> text="" id="" jsname="" type="" aria="" vis=false
+  <button> text="" id="" jsname="" type="" aria="" vis=false
+  <button> text="" id="" jsname="" type="" aria="" vis=false
+  <button> text="" id="" jsname="" type="" aria="" vis=false
+  <button> text="" id="" jsname="" type="" aria="" vis=false
+-- links --
+-- SEL probe --
+ [emailInput]
+   MISS n=0 vis=0  input[type="email"]
+   MISS n=0 vis=0  #identifierId
+   MISS n=0 vis=0  input[name="identifier"]
+ [emailNext]
+   MISS n=0 vis=0  #identifierNext button
+   MISS n=0 vis=0  #identifierNext
+   MISS n=0 vis=0  button:has-text("下一步")
+   MISS n=0 vis=0  button:has-text("Next")
+ [passwordInput]
+   MISS n=0 vis=0  input[type="password"]:not([aria-hidden="true"])
+   MISS n=0 vis=0  #password input[name="Passwd"]
+   MISS n=0 vis=0  input[name="Passwd"]
+   MISS n=0 vis=0  input[type="password"]
+ [passwordNext]
+   MISS n=0 vis=0  #passwordNext button
+   MISS n=0 vis=0  #passwordNext
+   MISS n=0 vis=0  button:has-text("下一步")
+   MISS n=0 vis=0  button:has-text("Next")
+ [totpInput]
+   MISS n=0 vis=0  input[name="totpPin"]
+   MISS n=0 vis=0  #totpPin
+   MISS n=0 vis=0  input[id="idvPin"]
+   MISS n=0 vis=0  input[aria-label*="验证码"]
+   MISS n=0 vis=0  input[aria-label*="code" i]
+   MISS n=0 vis=0  input[type="tel"]
+ [totpNext]
+   MISS n=0 vis=0  #totpNext button
+   MISS n=0 vis=0  #totpNext
+   MISS n=0 vis=0  button:has-text("下一步")
+   MISS n=0 vis=0  button:has-text("Next")
+   MISS n=0 vis=0  button:has-text("验证")
+ [accountTile]
+   MISS n=0 vis=0  div[data-identifier]
+   MISS n=0 vis=0  li[data-identifier]
+   MISS n=0 vis=0  div[jsname="PLP4Pd"]
+-- NEEDLE probe --
+  [badPassword] hits=[] / 5
+  [noAccount] hits=[] / 4
+  [blocked] hits=[] / 5
+  [suspended] hits=[] / 4
+  [suspicious] hits=["可疑活动"] / 4
+  [verify] hits=["安全检查"] / 10
+  [captcha] hits=[] / 6
+  [otpPage] hits=[] / 5
+-- bodyTextSample (first 700) --
+Jump to Content | 账号 | 概览 | 隐私设置 | 通行密钥 | 使用 Google 账号登录 | 创建账号 | 前往 Google 账号 | 享用所有 Google 服务 | 登录 Google 账号可让使用的各项 Google 服务发挥最大潜能。借助 Google 账号，您可获得个性化 Google 体验，随时随地轻松访问自己最重要的信息，从而提高办事效率。 | 为您提供帮助 | 登录到 Google 账号之后，您使用的各项 Google 服务可以无缝协同工作，积极地帮助您处理日常事务，例如，将 Gmail 中的信息与 Google 日历和 Google 地图同步，让您随时掌握自己的日程安排。 | 为您贴心打造 | 无论正在使用哪一部设备或哪一项 Google 服务，您都可以通过 Google 账号畅享一致的体验，还可随时定制和管理您的体验。 | 为您保驾护航 | 我们采用业界领先的安全功能，协助自动检测并拦截各种威胁，保护您的 Google 账号。 | 随时为您提供帮助 | 登录 Google 账号后，Chrome、YouTube 等 Google 服务可以提供更加出色的服务和更多功能。有了 Google 账号，您可以随时在任何设备上畅享自动填充、个性化推荐等各种实用功能。 | 自动填充 | 互相配合，事半功倍 | 全网相通，紧密衔接 | 您的 Google 账号会使用您保存到账号中的信息自动填写密码、地址和付款信息，帮助您节省时间。 | 为您量身定制 | 凭借 Google 账号，您可对所用的每一项服务进行个性化设置。无论使用什么设备，只要登录 Google 账号，就可以访问您的偏好设置、隐私设置和个性化控制。 | 即时访问 | 
+
+=========== family-invite ===========
+URL: https://families.google.com/family/invite
+TITLE: Error 404 (未找到)!!1
+hasLoginForm: false | counts: {"input":0,"button":0,"link":0,"form":0,"recaptchaFrame":0}
+antiSignals: {"hits":[],"recaptchaFrames":[]}
+forms: []
+frames: ["https://families.google.com/family/invite"]
+-- inputs --
+-- buttons --
+-- links --
+-- SEL probe --
+ [emailInput]
+   MISS n=0 vis=0  input[type="email"]
+   MISS n=0 vis=0  #identifierId
+   MISS n=0 vis=0  input[name="identifier"]
+ [emailNext]
+   MISS n=0 vis=0  #identifierNext button
+   MISS n=0 vis=0  #identifierNext
+   MISS n=0 vis=0  button:has-text("下一步")
+   MISS n=0 vis=0  button:has-text("Next")
+ [passwordInput]
+   MISS n=0 vis=0  input[type="password"]:not([aria-hidden="true"])
+   MISS n=0 vis=0  #password input[name="Passwd"]
+   MISS n=0 vis=0  input[name="Passwd"]
+   MISS n=0 vis=0  input[type="password"]
+ [passwordNext]
+   MISS n=0 vis=0  #passwordNext button
+   MISS n=0 vis=0  #passwordNext
+   MISS n=0 vis=0  button:has-text("下一步")
+   MISS n=0 vis=0  button:has-text("Next")
+ [totpInput]
+   MISS n=0 vis=0  input[name="totpPin"]
+   MISS n=0 vis=0  #totpPin
+   MISS n=0 vis=0  input[id="idvPin"]
+   MISS n=0 vis=0  input[aria-label*="验证码"]
+   MISS n=0 vis=0  input[aria-label*="code" i]
+   MISS n=0 vis=0  input[type="tel"]
+ [totpNext]
+   MISS n=0 vis=0  #totpNext button
+   MISS n=0 vis=0  #totpNext
+   MISS n=0 vis=0  button:has-text("下一步")
+   MISS n=0 vis=0  button:has-text("Next")
+   MISS n=0 vis=0  button:has-text("验证")
+ [accountTile]
+   MISS n=0 vis=0  div[data-identifier]
+   MISS n=0 vis=0  li[data-identifier]
+   MISS n=0 vis=0  div[jsname="PLP4Pd"]
+-- NEEDLE probe --
+  [badPassword] hits=[] / 5
+  [noAccount] hits=[] / 4
+  [blocked] hits=[] / 5
+  [suspended] hits=[] / 4
+  [suspicious] hits=[] / 4
+  [verify] hits=[] / 10
+  [captcha] hits=[] / 6
+  [otpPage] hits=[] / 5
+-- bodyTextSample (first 700) --
+404. 出现了错误。 | 在此服务器上找不到请求的网址。 这就是我们所知道的全部信息。
+

@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Google / Gmail 账号查活 · 本地复刻</title>
+<style>
+  :root{--bg:#0e1116;--card:#161b22;--line:#242c38;--tx:#e6edf3;--mut:#8b949e;
+        --green:#3fb950;--red:#f85149;--amber:#d29922;--pri:#2f81f7}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--tx);
+       font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:940px;margin:0 auto;padding:28px 18px 60px}
+  h1{font-size:22px;margin:0 0 6px}
+  .sub{color:var(--mut);margin:0 0 20px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  label{display:block;font-weight:600;margin-bottom:8px}
+  textarea{width:100%;background:#0b0f14;color:var(--tx);border:1px solid var(--line);
+           border-radius:8px;padding:10px;font:13px/1.5 ui-monospace,Consolas,monospace;resize:vertical}
+  textarea:focus{outline:none;border-color:var(--pri)}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+  button{border:1px solid var(--line);background:#1f2630;color:var(--tx);
+         padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px}
+  button:hover:not(:disabled){border-color:var(--pri)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button.primary{background:var(--pri);border-color:var(--pri);color:#fff}
+  .hint{color:var(--mut);font-size:12px}
+  #progress{display:none;background:#132033;border:1px solid #1f3a5f;color:#9ecbff;
+            padding:10px 12px;border-radius:8px;margin-top:12px;font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  @media(max-width:760px){.grid{grid-template-columns:1fr}}
+  .res h2{font-size:14px;margin:0 0 8px;display:flex;justify-content:space-between}
+  .live h2{color:var(--green)} .dead h2{color:var(--red)} .unknown h2{color:var(--amber)}
+  .res textarea{height:190px}
+  .foot{color:var(--mut);font-size:12px;margin-top:14px}
+  .badge{font-size:11px;padding:1px 7px;border-radius:20px;border:1px solid var(--line);color:var(--mut)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Google / Gmail 账号查活</h1>
+  <p class="sub">仅支持 @gmail.com 地址；企业邮箱、教育邮箱等不会送检。
+     <span class="badge" id="mode">demo</span></p>
+
+  <div class="card">
+    <label for="gmail_usernames">账户信息</label>
+    <textarea id="gmail_usernames" rows="7" spellcheck="false"
+      placeholder="请输入邮箱或完整卡密信息（每行一个）&#10;john@gmail.com&#10;xxx@gmail.com:password123"></textarea>
+    <div class="row">
+      <button class="primary" id="gmail_start">开始检测</button>
+      <button id="gmail_retry">重试未知</button>
+      <button id="gmail_cancel" hidden>停止检测</button>
+      <span class="hint">最多 5000 行，自动按 100 条分批</span>
+    </div>
+    <div id="gmail_progress"></div>
+  </div>
+
+  <div class="card grid">
+    <section class="res live">
+      <h2>存活 <span><span id="gmail_live_count">0</span></span></h2>
+      <textarea id="gmail_live_list" readonly spellcheck="false"></textarea>
+      <div class="row"><button data-copy="gmail_live_list">复制存活</button></div>
+    </section>
+    <section class="res dead">
+      <h2>失效 <span><span id="gmail_dead_count">0</span></span></h2>
+      <textarea id="gmail_dead_list" readonly spellcheck="false"></textarea>
+      <div class="row"><button data-copy="gmail_dead_list">复制失效</button></div>
+    </section>
+    <section class="res unknown">
+      <h2>未知 <span><span id="gmail_unknown_count">0</span></span></h2>
+      <textarea id="gmail_unknown_list" readonly spellcheck="false"></textarea>
+      <div class="row"><button data-copy="gmail_unknown_list">复制未知</button></div>
+    </section>
+  </div>
+
+  <p class="foot">仅反映本次检测结果，不保证登录或其他功能可用。无法确认、限流或网络异常均列为未知，不判为失效。</p>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const ENDPOINT = 'api/check';
+  const PLATFORM = 'Gmail';
+  const BATCH = 100, MAX_ROWS = 5000;
+  const $ = id => document.getElementById(id);
+  const GMAIL_RE = /^[A-Za-z0-9.+_-]{1,64}@gmail\.com$/;
+  const sleep = (ms, signal) => new Promise((res, rej) => {
+    if (signal.aborted) return rej(new Error('cancelled'));
+    const t = setTimeout(res, ms);
+    signal.addEventListener('abort', () => { clearTimeout(t); rej(new Error('cancelled')); }, { once: true });
+  });
+
+  function identifier(line) {
+    let text = String(line || '').replace(/^\uFEFF/, '').trim();
+    if (!text || /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(text)) return null;
+    const first = text.split(/[|｜:：\s]|-{2,}/u, 1)[0].toLowerCase();
+    return GMAIL_RE.test(first) ? first : null;
+  }
+  function records(text) {
+    const out = [], seen = new Set();
+    String(text || '').split(/\r\n|\r|\n/).forEach(o => {
+      const k = o.trim();
+      if (!k || seen.has(k)) return;
+      seen.add(k); out.push({ original: o, name: identifier(o) });
+    });
+    return out;
+  }
+
+  let current = [], results = new Map(), running = false, controller = null;
+  let completed = 0, totalNames = 0;
+  function render() {
+    const lists = { live: [], dead: [], unknown: [] };
+    current.forEach(it => {
+      const st = it.name === null ? 'unknown' : results.get(it.name);
+      if (st) lists[st].push(it.original);
+    });
+    for (const k in lists) { $('gmail_' + k + '_list').value = lists[k].join('\n');
+                             $('gmail_' + k + '_count').textContent = lists[k].length; }
+    if (running && totalNames) progress('检测中… ' + completed + ' / ' + totalNames, true);
+  }
+  function progress(msg, show) {
+    const el = $('gmail_progress');
+    el.style.display = show ? 'block' : 'none';
+    if (msg) el.textContent = msg;
+  }
+
+  async function run(retry) {
+    if (running) return;
+    if (!retry || !current.length) {
+      const next = records($('gmail_usernames').value);
+      if (!next.length) return progress('请输入账号', true);
+      if (next.length > MAX_ROWS) return progress('最多 ' + MAX_ROWS + ' 行，请分批检测', true);
+      current = next; results = new Map();
+    } else {
+      current.forEach(it => { if (it.name && results.get(it.name) === 'unknown') results.delete(it.name); });
+    }
+    const names = [...new Set(current.filter(it => it.name && !results.has(it.name)).map(it => it.name))];
+    render();
+    if (!names.length) return progress('没有可检测的有效标识；非 Gmail 地址不会送检', true);
+
+    running = true; controller = new AbortController();
+    completed = 0; totalNames = names.length;
+    $('gmail_cancel').hidden = false; $('gmail_start').disabled = true;
+    let quota = false;
+    try {
+      for (let off = 0; off < names.length; off += BATCH) {
+        let pending = names.slice(off, off + BATCH), deferrals = 0;
+        while (pending.length) {
+          if (controller.signal.aborted) throw new Error('cancelled');
+          progress('检测中… ' + completed + ' / ' + names.length, true);
+          const rsp = await fetch(ENDPOINT, {
+            method: 'POST', credentials: 'same-origin', cache: 'no-store',
+            signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ platform: PLATFORM, usernames: pending, fresh: !!retry })
+          });
+          const delayed = new Set(); let retryAfter = 0;
+          if (rsp.status === 429) {
+            pending.forEach(n => delayed.add(n));
+            retryAfter = Number(rsp.headers.get('Retry-After')) || 60;
+          } else if (!rsp.ok || !rsp.body) {
+            throw new Error('unavailable');
+          } else {
+            const requested = new Set(pending), returned = new Set();
+            const reader = rsp.body.getReader(), dec = new TextDecoder();
+            let buffer = '';
+            const consume = line => {
+              if (!line.trim()) return; let row;
+              try { row = JSON.parse(line); } catch (_) { return; }
+              if (row.type !== 'result' || typeof row.username !== 'string') return;
+              const name = row.username.toLowerCase();
+              if (!requested.has(name) || returned.has(name)) return;
+              returned.add(name);
+              if (row.pending === true) { delayed.add(name); retryAfter = Math.max(retryAfter, Number(row.retry_after) || 1); }
+              else { results.set(name, row.live === true ? 'live' : row.live === false ? 'dead' : 'unknown'); completed++; render(); }
+            };
+            for (;;) {
+              const c = await reader.read();
+              if (c.done) { buffer += dec.decode(); if (buffer.trim()) consume(buffer); break; }
+              buffer += dec.decode(c.value, { stream: true });
+              if (buffer.length > 2097152) throw new Error('oversized');
+              const lines = buffer.split(/\r?\n/); buffer = lines.pop() || '';
+              lines.forEach(consume);
+            }
+            pending.forEach(n => { if (!returned.has(n)) { results.set(n, 'unknown'); completed++; } });
+          }
+          if (!delayed.size) break;
+          if (retryAfter > 120 || ++deferrals > 3) {
+            delayed.forEach(n => { results.set(n, 'unknown'); completed++; }); quota = true; break;
+          }
+          pending = [...delayed];
+          progress('服务额度限制，' + Math.max(1, retryAfter) + ' 秒后继续；可随时取消', true);
+          await sleep(Math.max(1, retryAfter) * 1000, controller.signal);
+        }
+      }
+    } catch (e) {
+      progress(controller.signal.aborted ? '已取消，未完成项列为未知' : '请求未完整完成，未确认项列为未知', true);
+    } finally {
+      names.forEach(n => { if (!results.has(n)) results.set(n, 'unknown'); });
+      render(); progress('', false);
+      running = false; $('gmail_cancel').hidden = true; $('gmail_start').disabled = false;
+      if (quota) progress('部分账号受额度限制，已列入未知，可稍后重试', true);
+    }
+  }
+
+  $('gmail_start').onclick = () => run(false);
+  $('gmail_retry').onclick = () => run(true);
+  $('gmail_cancel').onclick = () => controller && running && controller.abort();
+  document.querySelectorAll('[data-copy]').forEach(btn => {
+    btn.onclick = async () => {
+      const el = $(btn.dataset.copy);
+      try { await navigator.clipboard.writeText(el.value); btn.textContent = '已复制'; }
+      catch (_) { el.select(); document.execCommand('copy'); btn.textContent = '已复制'; }
+      setTimeout(() => btn.textContent = btn.textContent.replace('已复制', '复制 ' + (btn.dataset.copy.includes('live') ? '存活' : btn.dataset.copy.includes('dead') ? '失效' : '未知')), 1200);
+    };
+  });
+})();
+</script>
+</body>
+</html>
+

@@ -1,0 +1,263 @@
+Intoli.com tests + additions
+Test Name	Result
+User Agent
+(Old)
+	Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36
+WebDriver
+(New)
+	missing (passed)
+WebDriver Advanced	passed
+Chrome
+(New)
+	present (passed)
+Permissions
+(New)
+	prompt
+Plugins Length
+(Old)
+	5
+Plugins is of type PluginArray	passed
+Languages
+(Old)
+	zh-CN,zh
+WebGL Vendor	Google Inc. (NVIDIA)
+WebGL Renderer	ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)
+Broken Image Dimensions	16x16
+Fingerprint Scanner tests
+PHANTOM_UA	ok	
+{
+     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
+}
+
+PHANTOM_PROPERTIES	ok	
+{
+     "attributesFound": [
+          false,
+          false,
+          false
+     ]
+}
+
+PHANTOM_ETSL	ok	
+{
+     "etsl": 33
+}
+
+PHANTOM_LANGUAGE	ok	
+{
+     "languages": [
+          "zh-CN",
+          "zh"
+     ]
+}
+
+PHANTOM_WEBSOCKET	ok	
+{}
+
+MQ_SCREEN	ok	
+{}
+
+PHANTOM_OVERFLOW	ok	
+{
+     "depth": 15568,
+     "errorMessage": "Maximum call stack size exceeded",
+     "errorName": "RangeError",
+     "errorStacklength": 846
+}
+
+PHANTOM_WINDOW_HEIGHT	ok	
+{
+     "wInnerHeight": 591,
+     "wOuterHeight": 816,
+     "wOuterWidth": 1427,
+     "wInnerWidth": 1411,
+     "wScreenX": 0,
+     "wPageXOffset": 0,
+     "wPageYOffset": 0,
+     "cWidth": 1380,
+     "cHeight": 2113,
+     "sWidth": 1440,
+     "sHeight": 900,
+     "sAvailWidth": 1440,
+     "sAvailHeight": 886,
+     "sColorDepth": 24,
+     "sPixelDepth": 24,
+     "wDevicePixelRatio": 1
+}
+
+HEADCHR_UA	ok	
+{
+     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
+}
+
+HEADCHR_CHROME_OBJ	ok	
+{}
+
+HEADCHR_PERMISSIONS	ok	
+{}
+
+HEADCHR_PLUGINS	ok	
+{
+     "plugins": [
+          "PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,~~,~~,~~,~~",
+          "Chrome PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,~~,~~,~~,~~",
+          "Chromium PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,~~,~~,~~,~~",
+          "Microsoft Edge PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,~~,~~,~~,~~",
+          "WebKit built-in PDF::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,~~,~~,~~,~~"
+     ]
+}
+
+HEADCHR_IFRAME	ok	
+{}
+
+CHR_DEBUG_TOOLS	ok	
+{}
+
+SELENIUM_DRIVER	ok	
+{
+     "attributesFound": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+     ]
+}
+
+CHR_BATTERY	ok	
+{}
+
+CHR_MEMORY	ok	
+{}
+
+TRANSPARENT_PIXEL	ok	
+{
+     "0": 0,
+     "1": 0,
+     "2": 0,
+     "3": 0
+}
+
+SEQUENTUM	ok	
+{}
+
+VIDEO_CODECS	ok	
+{
+     "h264": "probably"
+}
+Some details
+navigator.cookieEnabled	true
+navigator.doNotTrack	null
+navigator.msDoNotTrack	undefined
+navigator.sendBeacon	
+navigator.cookieEnabled	true
+navigator.userAgent	Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36
+navigator.appName	Netscape
+navigator.vendor	Google Inc.
+navigator.appCodeName	Mozilla
+navigator.getUserMedia	
+navigator.sayswho	undefined
+navigator.javaEnabled	false
+navigator.plugins	{"0":{"0":{"type":"application/pdf","suffixes":"pdf","description":"Portable Document Format","enabledPlugin":null},"name":"PDF Viewer","filename":"internal-pdf-viewer","description":"Portable Document Format","length":1},"1":{"0":{"type":"application/pdf","suffixes":"pdf","description":"Portable Document Format","enabledPlugin":null},"name":"Chrome PDF Viewer","filename":"internal-pdf-viewer","description":"Portable Document Format","length":1},"2":{"0":{"type":"application/pdf","suffixes":"pdf","description":"Portable Document Format","enabledPlugin":null},"name":"Chromium PDF Viewer","filename":"internal-pdf-viewer","description":"Portable Document Format","length":1},"3":{"0":{"type":"application/pdf","suffixes":"pdf","description":"Portable Document Format","enabledPlugin":null},"name":"Microsoft Edge PDF Viewer","filename":"internal-pdf-viewer","description":"Portable Document Format","length":1},"4":{"0":{"type":"application/pdf","suffixes":"pdf","description":"Portable Document Format","enabledPlugin":null},"name":"WebKit built-in PDF","filename":"internal-pdf-viewer","description":"Portable Document Format","length":1},"length":5}
+screen.width	1440
+screen.height	900
+screen.colorDepth	24
+navigator.language	zh-CN
+navigator.loadPurpose	undefined
+navigator.platform	Win32
+navigator.mediaDevices	audioinput: id =
+videoinput: id =
+audiooutput: id =
+
+navigator.getBattery details	Charging: false
+Level: 0.6
+Canvas1	
+Hash: 1470583277
+
+Canvas2	
+Hash: 1470583277
+
+Canvas3 (iframe sandbox)	
+Hash: 1470583277
+
+Canvas4 (iframe sandbox)	
+Hash: 1470583277
+
+Canvas5 (iframe)	
+Hash: 1470583277
+Fp-collect info
+{
+     "plugins": [
+          "PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,~~,~~,~~,~~",
+          "Chrome PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,~~,~~,~~,~~",
+          "Chromium PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,~~,~~,~~,~~",
+          "Microsoft Edge PDF Viewer::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,~~,~~,~~,~~",
+          "WebKit built-in PDF::Portable Document Format::internal-pdf-viewer::__application/pdf~pdf~Portable Document Format,~~,~~,~~,~~"
+     ],
+     "mimeTypes": [
+          "Portable Document Format~~application/pdf~~pdf",
+          "Portable Document Format~~text/pdf~~pdf"
+     ],
+     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+     "platform": "Win32",
+     "languages": [
+          "zh-CN",
+          "zh"
+     ],
+     "screen": {
+          "wInnerHeight": 591,
+          "wOuterHeight": 816,
+          "wOuterWidth": 1427,
+          "wInnerWidth": 1411,
+          "wScreenX": 0,
+          "wPageXOffset": 0,
+          "wPageYOffset": 0,
+          "cWidth": 1380,
+          "cHeight": 2113,
+          "sWidth": 1440,
+          "sHeight": 900,
+          "sAvailWidth": 1440,
+          "sAvailHeight": 886,
+          "sColorDepth": 24,
+          "sPixelDepth": 24,
+          "wDevicePixelRatio": 1
+     },
+     "touchScreen": [
+          0,
+          false,
+          false
+     ],
+     "videoCard": [
+          "Google Inc. (NVIDIA)",
+          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+     ],
+     "multimediaDevices": {
+          "speakers": 1,
+          "micros": 1,
+          "webcams": 1
+     },
+     "productSub": "20030107",
+     "navigatorPrototype": [
+          "maxTouchPoints~~~function get maxTouchPoints() { [native code] }",
+          "scheduling~~~function get scheduling() { [native code] }",
+          "userActivation~~~function get userActivation() { [native code] }",
+          "geolocation~~~function get geolocation() { [native code] }",
+          "ink~~~function get ink() { [native code] }",
+          "doNotTrack~~~function get doNotTrack() { [native code] }",
+          "mediaCapabilities~~~function get mediaCapabilities() { [native code] }",
+          "permissions~~~function get permissions() { [native code] }",
+          "webkitTemporaryStorage~~~function get webkitTemporaryStorage() { [native code] }",
+          "webkitPersistentStorage~~~function get webkitPersistentStorage() { [native code] }",
+          "windowControlsOverlay~~~function get windowCon

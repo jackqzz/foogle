@@ -1,0 +1,576 @@
+{
+  "generatedAt": "2026-12-01T16:04:35.420Z",
+  "baseline": {
+    "kind": "sidecar",
+    "data": {
+      "navigator.webdriver": "false",
+      "navigator.userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "navigator.platform": "Win32",
+      "navigator.vendor": "Google Inc.",
+      "navigator.appVersion": "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "navigator.productSub": "20030107",
+      "navigator.oscpu": "undefined",
+      "navigator.hardwareConcurrency": "16",
+      "navigator.deviceMemory": "32",
+      "navigator.maxTouchPoints": "10",
+      "navigator.languages": "zh-CN,zh",
+      "navigator.language": "zh-CN",
+      "navigator.doNotTrack": "null",
+      "navigator.pdfViewerEnabled": "true",
+      "navigator.cookieEnabled": "true",
+      "navigator.onLine": "true",
+      "uaData.brands": "Not-A.Brand/99 Google Chrome/157 Chromium/157",
+      "uaData.platform": "Windows",
+      "uaData.mobile": "false",
+      "uaData.arch": "x86",
+      "uaData.bitness": "64",
+      "uaData.platformVersion": "19.0.0",
+      "uaData.uaFullVersion": "157.0.8103.81",
+      "uaData.fullVersionList": "Not-A.Brand/99.0.0.0 Google Chrome/157.0.8103.81 Chromium/157.0.8103.81",
+      "plugins.length": "5",
+      "plugins.names": "PDF Viewer|Chrome PDF Viewer|Chromium PDF Viewer|Microsoft Edge PDF Viewer|WebKit built-in PDF",
+      "mimeTypes.length": "2",
+      "screen": "800x600",
+      "screen.avail": "800x600",
+      "screen.colorDepth": "24",
+      "screen.orientation": "landscape-primary|0",
+      "window.outer": "1766x839",
+      "window.inner": "1750x688",
+      "window.screenPos": "88,60",
+      "window.devicePixelRatio": "1",
+      "intl.timezone": "Asia/Shanghai",
+      "intl.locale": "zh-CN",
+      "intl.tzOffsetMin": "-480",
+      "matchMedia.dark": "false",
+      "matchMedia.reducedMotion": "false",
+      "matchMedia.hover": "true",
+      "matchMedia.pointerFine": "true",
+      "webgl.vendor": "Google Inc. (NVIDIA)",
+      "webgl.renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "webgl.maxTexture": "16384",
+      "webgl.viewportDims": "32767x32767",
+      "webgl.maxAttribs": "16",
+      "webgl.pointRange": "1-1024",
+      "webgl.precisionHighFloat": "127/127/23",
+      "webgl.extCount": "35",
+      "webgl.extHash": "debf34c7",
+      "canvas.dataURL": "b5fa037f",
+      "canvas.pixels": "px:dc1590e2",
+      "canvas.measureText": "79.1357421875",
+      "audio.hash": "101.45646742",
+      "fonts.arial": "true",
+      "fonts.bogus": "true",
+      "mediaDevices.kinds": "audioinput,videoinput,audiooutput",
+      "voices.count": "0",
+      "voices.first": "",
+      "battery": "1|true",
+      "notification.permission": "default",
+      "permission.notifications": "prompt",
+      "permission.geolocation": "prompt",
+      "permission.camera": "prompt",
+      "chrome.runtime": "undefined",
+      "chrome.app": "true",
+      "toString.getParameterNative": true,
+      "toString.measureTextNative": true,
+      "toString.getVoicesNative": true,
+      "iframe.webdriver": "false",
+      "iframe.ua.match": "true",
+      "iframe.plugins": "5",
+      "iframe.languages.match": "true",
+      "worker.ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "worker.platform": "Win32",
+      "worker.cores": "16",
+      "worker.mem": "32",
+      "worker.langs": "zh-CN,zh",
+      "worker.tz": "Asia/Shanghai",
+      "worker.gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "worker.maxTex": "16384"
+    }
+  },
+  "stealth": {
+    "kind": "sidecar",
+    "fp": {
+      "seed": "565e1e560061a463",
+      "seedInt": 1449008726,
+      "browser": "chrome",
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "uaMajor": 157,
+      "brands": [
+        {
+          "brand": "Not-A.Brand",
+          "version": "99",
+          "fullVersion": "99.0.0.0"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "157",
+          "fullVersion": "157.0.8103.81"
+        },
+        {
+          "brand": "Chromium",
+          "version": "157",
+          "fullVersion": "157.0.8103.81"
+        }
+      ],
+      "fullVersion": "157.0.8103.81",
+      "platform": "Win32",
+      "platformHeader": "Windows",
+      "uaPlatformJson": "\"Windows\"",
+      "osVersion": "19.0.0",
+      "architecture": "x86",
+      "bitness": "64",
+      "locale": "zh-CN",
+      "languages": [
+        "zh-CN",
+        "zh"
+      ],
+      "acceptLanguage": "zh-CN,zh",
+      "timezone": "Asia/Shanghai",
+      "timezoneSource": "lang",
+      "proxyCountry": "",
+      "geoConsistency": {
+        "ok": true,
+        "level": "ok",
+        "reasons": []
+      },
+      "screen": {
+        "width": 1920,
+        "height": 1080,
+        "availWidth": 1920,
+        "availHeight": 1032,
+        "colorDepth": 24,
+        "pixelDepth": 24
+      },
+      "screenOrientation": {
+        "type": "landscape-primary",
+        "angle": 0
+      },
+      "viewport": {
+        "width": 1721,
+        "height": 835
+      },
+      "outer": {
+        "width": 1721,
+        "height": 909
+      },
+      "windowPos": null,
+      "hardwareConcurrency": 16,
+      "deviceMemory": 32,
+      "maxTouchPoints": null,
+      "doNotTrack": null,
+      "pdfViewerEnabled": true,
+      "webgl": {
+        "vendor": "",
+        "renderer": "",
+        "spoof": false,
+        "maxTextureSize": 16384,
+        "maxRenderbufferSize": 16384,
+        "maxViewport": [
+          16384,
+          16384
+        ],
+        "maxVertexAttribs": 16,
+        "maxVertexUniformVectors": 4095,
+        "maxVaryingVectors": 30,
+        "maxFragmentUniformVectors": 1023,
+        "maxCombinedTextureImageUnits": 32,
+        "maxTextureImageUnits": 16,
+        "maxVertexTextureImageUnits": 16,
+        "aliasedLineWidthRange": [
+          1,
+          1
+        ],
+        "aliasedPointSizeRange": [
+          1,
+          1024
+        ],
+        "maxCubeMapTextureSize": 16384,
+        "maxCombinedUniformVectors": 4096,
+        "extensions": [
+          "ANGLE_instanced_arrays",
+          "EXT_blend_minmax",
+          "EXT_clip_control",
+          "EXT_color_buffer_half_float",
+          "EXT_depth_clamp",
+          "EXT_disjoint_timer_query",
+          "EXT_float_blend",
+          "EXT_frag_depth",
+          "EXT_polygon_offset_clamp",
+          "EXT_shader_texture_lod",
+          "EXT_texture_compression_bptc",
+          "EXT_texture_compression_rgtc",
+          "EXT_texture_filter_anisotropic",
+          "EXT_texture_mirror_clamp_to_edge",
+          "EXT_sRGB",
+          "KHR_parallel_shader_compile",
+          "OES_element_index_uint",
+          "OES_fbo_render_mipmap",
+          "OES_standard_derivatives",
+          "OES_texture_float",
+          "OES_texture_float_linear",
+          "OES_texture_half_float",
+          "OES_texture_half_float_linear",
+          "OES_vertex_array_object",
+          "WEBGL_blend_func_extended",
+          "WEBGL_color_buffer_float",
+          "WEBGL_compressed_texture_s3tc",
+          "WEBGL_compressed_texture_s3tc_srgb",
+          "WEBGL_debug_renderer_info",
+          "WEBGL_debug_shaders",
+          "WEBGL_depth_texture",
+          "WEBGL_draw_buffers",
+          "WEBGL_lose_context",
+          "WEBGL_multi_draw",
+          "WEBGL_polygon_mode"
+        ],
+        "shaderPrecision": {
+          "vertex": [
+            127,
+            127,
+            23
+          ],
+          "fragment": [
+            [
+              127,
+              127,
+              23
+            ],
+            [
+              127,
+              127,
+              23
+            ],
+            [
+              127,
+              127,
+              23
+            ]
+          ]
+        }
+      },
+      "connection": {
+        "effectiveType": "4g",
+        "rtt": 200,
+        "downlink": 9.4
+      },
+      "voices": [
+        {
+          "voiceURI": "Microsoft Huihui - Chinese (Simplified, PRC)",
+          "name": "Microsoft Huihui - Chinese (Simplified, PRC)",
+          "lang": "zh-CN",
+          "localService": true,
+          "default": true
+        },
+        {
+          "voiceURI": "Microsoft Yaoyao - Chinese (Simplified, PRC)",
+          "name": "Microsoft Yaoyao - Chinese (Simplified, PRC)",
+          "lang": "zh-CN",
+          "localService": true,
+          "default": false
+        },
+        {
+          "voiceURI": "Google 普通话（中国大陆）",
+          "name": "Google 普通话（中国大陆）",
+          "lang": "zh-CN",
+          "localService": false,
+          "default": false
+        },
+        {
+          "voiceURI": "Microsoft Zira - English (United States)",
+          "name": "Microsoft Zira - English (United States)",
+          "lang": "en-US",
+          "localService": true,
+          "default": false
+        },
+        {
+          "voiceURI": "Microsoft David - English (United States)",
+          "name": "Microsoft David - English (United States)",
+          "lang": "en-US",
+          "localService": true,
+          "default": false
+        },
+        {
+          "voiceURI": "Google US English",
+          "name": "Google US English",
+          "lang": "en-US",
+          "localService": false,
+          "default": false
+        }
+      ],
+      "devices": [
+        {
+          "kind": "audioinput",
+          "label": "麦克风 (Realtek(R) Audio)",
+          "deviceId": "62ebfabafb433b03d63ef5fa6613f0af1f95520154a8cd9de2192b9ef5d649d7",
+          "groupId": "052e15bf0cc12a35c388fc41201e5edcbfefd1f54301778af2cea1c3aa3350c9"
+        },
+        {
+          "kind": "audiooutput",
+          "label": "扬声器 (Realtek(R) Audio)",
+          "deviceId": "3b4aad73ff313f27a6955e938a011f0d0a371cf83a0cfccb80ff95b7908f08fa",
+          "groupId": "07bf18952c51a93b294cbc17e3565e68f0451ca7fb7ebf75493be87712aa208f"
+        },
+        {
+          "kind": "videoinput",
+          "label": "HD Webcam",
+          "deviceId": "e5051244fab6b6dd2df33fba214c16675a4854e1c9db07ca69c39357d87615cc",
+          "groupId": "c98d9124b94c65a8c6409bbed224dfd774c431938e7e19726b5db9a3775e4ec6"
+        }
+      ],
+      "battery": {
+        "charging": true,
+        "chargingTime": 0,
+        "dischargingTime": null,
+        "level": 0.93
+      },
+      "notificationPermission": "default",
+      "canvasSeed": 921274873,
+      "audioSeed": 1295971606,
+      "textSeed": 935675945,
+      "deviceScaleFactor": 1
+    },
+    "data": {
+      "navigator.webdriver": "false",
+      "navigator.userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "navigator.platform": "Win32",
+      "navigator.vendor": "Google Inc.",
+      "navigator.appVersion": "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "navigator.productSub": "20030107",
+      "navigator.oscpu": "undefined",
+      "navigator.hardwareConcurrency": "16",
+      "navigator.deviceMemory": "32",
+      "navigator.maxTouchPoints": "10",
+      "navigator.languages": "zh-CN,zh",
+      "navigator.language": "zh-CN",
+      "navigator.doNotTrack": "null",
+      "navigator.pdfViewerEnabled": "true",
+      "navigator.cookieEnabled": "true",
+      "navigator.onLine": "true",
+      "uaData.brands": "Not-A.Brand/99 Google Chrome/157 Chromium/157",
+      "uaData.platform": "Windows",
+      "uaData.mobile": "false",
+      "uaData.arch": "x86",
+      "uaData.bitness": "64",
+      "uaData.platformVersion": "19.0.0",
+      "uaData.uaFullVersion": "157.0.8103.81",
+      "uaData.fullVersionList": "Not-A.Brand/99.0.0.0 Google Chrome/157.0.8103.81 Chromium/157.0.8103.81",
+      "plugins.length": "5",
+      "plugins.names": "PDF Viewer|Chrome PDF Viewer|Chromium PDF Viewer|Microsoft Edge PDF Viewer|WebKit built-in PDF",
+      "mimeTypes.length": "2",
+      "screen": "1920x1080",
+      "screen.avail": "1920x1032",
+      "screen.colorDepth": "24",
+      "screen.orientation": "landscape-primary|0",
+      "window.outer": "1721x835",
+      "window.inner": "1705x684",
+      "window.screenPos": "184,132",
+      "window.devicePixelRatio": "1",
+      "intl.timezone": "Asia/Shanghai",
+      "intl.locale": "zh-CN",
+      "intl.tzOffsetMin": "-480",
+      "matchMedia.dark": "false",
+      "matchMedia.reducedMotion": "false",
+      "matchMedia.hover": "true",
+      "matchMedia.pointerFine": "true",
+      "webgl.vendor": "Google Inc. (NVIDIA)",
+      "webgl.renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "webgl.maxTexture": "16384",
+      "webgl.viewportDims": "32767x32767",
+      "webgl.maxAttribs": "16",
+      "webgl.pointRange": "1-1024",
+      "webgl.precisionHighFloat": "127/127/23",
+      "webgl.extCount": "35",
+      "webgl.extHash": "debf34c7",
+      "canvas.dataURL": "daf72663",
+      "canvas.pixels": "px:44dcb07d",
+      "canvas.measureText": "79.1353671875",
+      "audio.hash": "101.45646732",
+      "fonts.arial": "true",
+      "fonts.bogus": "true",
+      "mediaDevices.kinds": "audioinput,videoinput,audiooutput",
+      "voices.count": "6",
+      "voices.first": "Microsoft Huihui - Chinese (Simplified, PRC)|zh-CN",
+      "battery": "0.93|true",
+      "notification.permission": "default",
+      "permission.notifications": "prompt",
+      "permission.geolocation": "prompt",
+      "permission.camera": "prompt",
+      "chrome.runtime": "undefined",
+      "chrome.app": "true",
+      "toString.getParameterNative": true,
+      "toString.measureTextNative": true,
+      "toString.getVoicesNative": true,
+      "iframe.webdriver": "false",
+      "iframe.ua.match": "true",
+      "iframe.plugins": "5",
+      "iframe.languages.match": "true",
+      "worker.ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "worker.platform": "Win32",
+      "worker.cores": "16",
+      "worker.mem": "32",
+      "worker.langs": "zh-CN,zh",
+      "worker.tz": "Asia/Shanghai",
+      "worker.gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "worker.maxTex": "16384"
+    }
+  },
+  "assertions": {
+    "pass": 24,
+    "fail": 0,
+    "failures": []
+  },
+  "coherence": {
+    "pass": 8,
+    "total": 8,
+    "failures": []
+  },
+  "timezone": {
+    "pass": 9,
+    "total": 9,
+    "checks": [
+      {
+        "name": "注入后 Intl 时区 = 画像声明的 timezone",
+        "ok": true,
+        "detail": "实测 Asia/Shanghai / 画像 Asia/Shanghai（来源 lang）"
+      },
+      {
+        "name": "Worker 时区 = 主世界时区",
+        "ok": true,
+        "detail": "main Asia/Shanghai / worker Asia/Shanghai"
+      },
+      {
+        "name": "有时区国家映射时，时区在 TZ_BY_COUNTRY 允许集合内",
+        "ok": true,
+        "detail": "本账号未设 proxyCountry，改用链路断言：SG → Asia/Singapore"
+      },
+      {
+        "name": "时区偏移与基准时区（国家优先，en-US 除外）相差 ≤ 2h",
+        "ok": true,
+        "detail": "Asia/Shanghai vs 基准 Asia/Shanghai（locale=zh-CN）：0.0h"
+      },
+      {
+        "name": "无 proxyCountry 时不出现离群时区（Asia/Urumqi / Asia/Kashgar）",
+        "ok": true,
+        "detail": "画像 Asia/Shanghai；注入实测 Asia/Shanghai；40 个裸账号抽样 0 次离群（例：Asia/Shanghai）"
+      },
+      {
+        "name": "国家优先：proxyCountry=SG → Asia/Singapore",
+        "ok": true,
+        "detail": "得到 Asia/Singapore（来源 country）"
+      },
+      {
+        "name": "代理实测时区优先于国家/语言：proxyInfo.timezone=America/New_York",
+        "ok": true,
+        "detail": "得到 America/New_York（来源 proxyGeo）"
+      },
+      {
+        "name": "什么都不给时落回 Asia/Shanghai（不允许随机到乌鲁木齐）",
+        "ok": true,
+        "detail": "40 次抽样唯一值：Asia/Shanghai"
+      },
+      {
+        "name": "画像 geoConsistency 未判 mismatch",
+        "ok": true,
+        "detail": "level=ok / reasons=无"
+      }
+    ],
+    "fingerprint": {
+      "timezone": "Asia/Shanghai",
+      "timezoneSource": "lang",
+      "locale": "zh-CN",
+      "proxyCountry": "",
+      "geoConsistency": {
+        "ok": true,
+        "level": "ok",
+        "reasons": []
+      }
+    },
+    "probe": {
+      "main": "Asia/Shanghai",
+      "worker": "Asia/Shanghai",
+      "localePrimary": "Asia/Shanghai",
+      "offsetSkewHours": 0,
+      "toleranceHours": 2
+    },
+    "samples": {
+      "byCountry": "Asia/Singapore (country)",
+      "byProxyGeo": "America/New_York (proxyGeo)",
+      "bare": "Asia/Shanghai (唯一值 Asia/Shanghai, 离群 0 次)"
+    }
+  },
+  "isolation": {
+    "pass": 4,
+    "total": 6,
+    "cCoherence": 8,
+    "cCanvas": "4b0e9f48"
+  },
+  "changedVectors": [
+    "window.outer",
+    "window.inner",
+    "window.screenPos",
+    "canvas.dataURL",
+    "canvas.pixels",
+    "canvas.measureText",
+    "audio.hash",
+    "voices.first"
+  ],
+  "traps": [
+    {
+      "name": "存在 plugins",
+      "ok": true
+    },
+    {
+      "name": "存在 voices",
+      "ok": true
+    },
+    {
+      "name": "存在媒体设备",
+      "ok": true
+    },
+    {
+      "name": "outer 尺寸非 0",
+      "ok": true
+    },
+    {
+      "name": "UA 不含 Headless",
+      "ok": true
+    },
+    {
+      "name": "UA 不含 Electron",
+      "ok": true
+    },
+    {
+      "name": "iframe 与主 frame 一致",
+      "ok": true
+    },
+    {
+      "name": "iframe webdriver 与真实 Chrome 一致(false)",
+      "ok": true
+    },
+    {
+      "name": "gl.getParameter 已伪装成原生",
+      "ok": true
+    },
+    {
+      "name": "measureText 已伪装成原生",
+      "ok": true
+    },
+    {
+      "name": "getVoices 已伪装成原生",
+      "ok": true
+    },
+    {
+      "name": "WebGL 非 SwiftShader",
+      "ok": true
+    },
+    {
+      "name": "canvas 指纹与基线不同",
+      "ok": true
+    },
+    {
+      "name": "audio 指纹与基线不同",
+      "ok": true
+    }
+  ],
+  "live": null
+}

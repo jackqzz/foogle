@@ -1,0 +1,9 @@
+# 账号导入样例（把内容替换成你自己的，或直接删掉本文件）
+# 支持 4 种分隔写法，字段顺序会被自动识别（邮箱 / 密码 / 2FA 密钥 / 代理）
+
+demo0001@gmail.com|P@ssw0rd-01|JBSWY3DPEHPK3PXP|http://user:pass@127.0.0.1:8080
+demo0002@gmail.com|P@ssw0rd-02|JBSWY3DPEHPK3PXP|socks5://user:pass@127.0.0.1:1080
+demo0003@gmail.com|P@ssw0rd-03|JBSWY3DPEHPK3PXP
+demo0004@gmail.com:P@ssw0rd-04
+demo0005@gmail.com----P@ssw0rd-05----127.0.0.1:9000:user:pass
+demo0006@gmail.com,P@ssw0rd-06,JBSWY3DPEHPK3PXP,

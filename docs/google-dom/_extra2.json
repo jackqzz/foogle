@@ -1,0 +1,254 @@
+{
+  "at": "2026-12-01T14:07:42.208Z",
+  "inlineScan": {
+    "domBytes": 909343,
+    "inlineBytes": 128670,
+    "inlineScriptCount": 7,
+    "extScriptCount": 0,
+    "domCounts": {
+      "passwordNext": 0,
+      "identifierNext": 1,
+      "totpNext": 0,
+      "Passwd": 0,
+      "totpPin": 0,
+      "idvPin": 0,
+      "\"password\"": 1,
+      "password": 1,
+      "challenge/pwd": 0,
+      "challenge/totp": 0,
+      "V67aGc": 106,
+      "LgbsSe": 593,
+      "Njthtb": 2,
+      "PLP4Pd": 0,
+      "data-identifier": 0
+    },
+    "inlineCounts": {
+      "passwordNext": 0,
+      "identifierNext": 0,
+      "totpNext": 0,
+      "Passwd": 0,
+      "totpPin": 0,
+      "idvPin": 0,
+      "\"password\"": 0,
+      "password": 0,
+      "challenge/pwd": 0,
+      "challenge/totp": 0,
+      "V67aGc": 0,
+      "LgbsSe": 0,
+      "Njthtb": 1,
+      "PLP4Pd": 0,
+      "data-identifier": 0
+    },
+    "jsnames": [
+      "Cuz2Ue",
+      "DH6Rkf",
+      "DhK0U",
+      "JFyozc",
+      "JIbuQc",
+      "MZArnb",
+      "Njthtb",
+      "OZNMeb",
+      "QkNstf",
+      "RHeR4d",
+      "Ufn6O",
+      "VdSJob",
+      "ZVfTqd",
+      "bN97Pc",
+      "dWPKW",
+      "duMqid",
+      "h9d3hd",
+      "k77Iif",
+      "paFcre",
+      "r4nke",
+      "rEuO1b",
+      "rfCUpd",
+      "tJHJj",
+      "xdJtEf"
+    ],
+    "ariaLabels": [
+      "详细了解如何使用访客模式（外部链接，在新窗口中打开）",
+      "打开 Google 账号帮助中心（外部链接，在新窗口中打开）",
+      "《隐私权政策》（外部链接，在新窗口中打开）",
+      "《Google 服务条款》（外部链接，在新窗口中打开）"
+    ]
+  },
+  "jsnameInventory": {
+    "jsnames": [
+      "Cuz2Ue",
+      "DH6Rkf",
+      "DhK0U",
+      "JFyozc",
+      "JIbuQc",
+      "MZArnb",
+      "Njthtb",
+      "OZNMeb",
+      "QkNstf",
+      "RHeR4d",
+      "Ufn6O",
+      "VdSJob",
+      "ZVfTqd",
+      "bN97Pc",
+      "dWPKW",
+      "duMqid",
+      "h9d3hd",
+      "k77Iif",
+      "paFcre",
+      "r4nke",
+      "rEuO1b",
+      "rfCUpd",
+      "tJHJj",
+      "xdJtEf"
+    ],
+    "ariaLabels": [
+      "详细了解如何使用访客模式（外部链接，在新窗口中打开）",
+      "打开 Google 账号帮助中心（外部链接，在新窗口中打开）",
+      "《隐私权政策》（外部链接，在新窗口中打开）",
+      "《Google 服务条款》（外部链接，在新窗口中打开）"
+    ]
+  },
+  "signupSteps": [
+    {
+      "probe": "signup/name",
+      "requested": "https://accounts.google.com/lifecycle/steps/signup/name?flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN",
+      "url": "https://accounts.google.com/lifecycle/steps/signup/unknownerror?flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN",
+      "title": "登录 - Google 账号",
+      "inputs": [],
+      "buttons": [
+        {
+          "text": "下一步",
+          "id": "",
+          "jsname": "LgbsSe",
+          "visible": true
+        },
+        {
+          "text": "",
+          "id": "",
+          "jsname": "NakZHc",
+          "visible": true
+        }
+      ]
+    },
+    {
+      "probe": "signup/password",
+      "requested": "https://accounts.google.com/lifecycle/steps/signup/password?flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN",
+      "url": "https://accounts.google.com/lifecycle/steps/signup/unknownerror?flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN",
+      "title": "登录 - Google 账号",
+      "inputs": [],
+      "buttons": [
+        {
+          "text": "下一步",
+          "id": "",
+          "jsname": "LgbsSe",
+          "visible": true
+        },
+        {
+          "text": "",
+          "id": "",
+          "jsname": "NakZHc",
+          "visible": true
+        }
+      ]
+    },
+    {
+      "probe": "signup/username",
+      "requested": "https://accounts.google.com/lifecycle/steps/signup/username?flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN",
+      "url": "https://accounts.google.com/lifecycle/steps/signup/unknownerror?flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN",
+      "title": "登录 - Google 账号",
+      "inputs": [],
+      "buttons": [
+        {
+          "text": "下一步",
+          "id": "",
+          "jsname": "LgbsSe",
+          "visible": true
+        },
+        {
+          "text": "",
+          "id": "",
+          "jsname": "NakZHc",
+          "visible": true
+        }
+      ]
+    },
+    {
+      "probe": "v3/challenge/pwd(Glif)",
+      "requested": "https://accounts.google.com/v3/signin/challenge/pwd?flowEntry=ServiceLogin&flowName=GlifWebSignIn&hl=zh-CN",
+      "url": "https://accounts.google.com/v3/signin/identifier?flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN&dsh=S1077313252:1796134086537767",
+      "title": "登录 - Google 账号",
+      "inputs": [
+        {
+          "type": "text",
+          "name": "identifier",
+          "id": "identifierId",
+          "jsname": "Ufn6O",
+          "aria-label": "",
+          "visible": true
+        },
+        {
+          "type": "password",
+          "name": "hiddenPassword",
+          "id": "",
+          "jsname": "RHeR4d",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "usi",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "domain",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "region",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "",
+          "id": "fidoUserHandle",
+          "jsname": "duMqid",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "bgresponse",
+          "id": "bgresponse",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "at",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        }
+      ],
+      "buttons": [
+        {
+          "text": "下一步",
+          "id": "identifierNext",
+          "jsname": "Njthtb",
+          "visible": true
+        }
+      ]
+    }
+  ]
+}

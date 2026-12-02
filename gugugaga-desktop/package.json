@@ -1,0 +1,71 @@
+{
+  "name": "gugugaga-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Foogle 指纹浏览器 · 桌面客户端：托盘常驻、开机自启、一键托管本地控制台与账号流水线",
+  "main": "main.js",
+  "author": "YG",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "smoke": "electron . --smoke",
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "dist:dir": "electron-builder --win --dir --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.gugugaga.sidecar.desktop",
+    "productName": "Foogle 指纹浏览器",
+    "executableName": "Gugugaga-Sidecar",
+    "asar": true,
+    "npmRebuild": false,
+    "directories": {
+      "output": "release"
+    },
+    "artifactName": "Gugugaga-Sidecar-Setup-${version}-${arch}.${ext}",
+    "files": [
+      "main.js",
+      "service-host.js",
+      "preload.js",
+      "renderer/**",
+      "build/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "app-runtime",
+        "filter": [
+          "src/**",
+          "public/**",
+          "scripts/**",
+          "package.json",
+          "config/settings.example.json",
+          "!node_modules/**/*.md",
+          "!node_modules/**/*.ts"
+        ]
+      },
+      {
+        "from": "../node_modules/playwright-core",
+        "to": "app-runtime/node_modules/playwright-core"
+      },
+      {
+        "from": "../README-分发.md",
+        "to": "README-分发.md"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

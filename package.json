@@ -1,0 +1,40 @@
+{
+  "name": "foogle",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Foogle 多账号编排器：多账号隔离 / 代理绑定 / 批量启动 / 登录状态记录 / Google 登录·家庭邀请·支付资料关闭自动化",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "cli": "node scripts/cli.js",
+    "import": "node scripts/cli.js import",
+    "run": "node scripts/cli.js run",
+    "selftest": "node scripts/selftest.js",
+    "selftest:headed": "node scripts/selftest.js --headed",
+    "selftest:qr": "node scripts/qr-downgrade-selftest.js",
+    "selftest:qr:env": "node scripts/qr-downgrade-browser-selftest.js",
+    "selftest:qr:e2e": "node scripts/qr-downgrade-e2e.js",
+    "selftest:sms": "node scripts/smsbower-selftest.js",
+    "selftest:sms:e2e": "node scripts/sms-verify-e2e.js",
+    "selftest:sms:catalog": "node scripts/sms-catalog-selftest.js",
+    "qr": "node scripts/qr-downgrade.js",
+    "test": "node scripts/test-parser.js",
+    "test:parser": "node scripts/test-parser.js",
+    "test:totp": "node scripts/test-totp.js",
+    "test:chain": "node scripts/test-chain-plan.js",
+    "test:proxy": "node scripts/test-proxy-plan.js && node scripts/test-proxy-policy.js",
+    "test:session": "node scripts/test-session-upgrade.js",
+    "test:all": "node scripts/verify-all.mjs",
+    "verify": "node scripts/verify-all.mjs",
+    "audit": "node scripts/fp-audit.js",
+    "audit:live": "node scripts/fp-audit.js --live"
+  },
+  "dependencies": {
+    "playwright-core": "^1.63.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

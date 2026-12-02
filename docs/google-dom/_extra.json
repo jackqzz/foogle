@@ -1,0 +1,514 @@
+{
+  "at": "2026-12-01T14:05:55.087Z",
+  "familyRoot": {
+    "url": "https://families.google/families/",
+    "title": "Google Family Group - Stay Connected with a Family Account",
+    "inputs": [],
+    "buttons": [
+      {
+        "text": "",
+        "id": "",
+        "jsname": "",
+        "visible": false
+      },
+      {
+        "text": "Expand",
+        "id": "mypanels-toggle-all",
+        "jsname": "",
+        "visible": true
+      },
+      {
+        "text": "How does a family group work?",
+        "id": "mypanels-00000199-e2ee-d9ad-a999-f7fe00c80020-toggle",
+        "jsname": "",
+        "visible": true
+      },
+      {
+        "text": "How much does a family group cost?",
+        "id": "mypanels-00000199-e2ed-d9ad-a999-f7fd91ab0003-toggle",
+        "jsname": "",
+        "visible": true
+      },
+      {
+        "text": "What can I share in a family group?",
+        "id": "mypanels-00000199-e2ee-d9ad-a999-f7fe5d790025-toggle",
+        "jsname": "",
+        "visible": true
+      },
+      {
+        "text": "I have kids in my family group. How are ",
+        "id": "mypanels-00000199-e2ee-d9ad-a999-f7fe00c60013-toggle",
+        "jsname": "",
+        "visible": true
+      },
+      {
+        "text": "Are there any restrictions or requiremen",
+        "id": "mypanels-00000199-e2ee-d9ad-a999-f7fe4f7f00cc-toggle",
+        "jsname": "",
+        "visible": true
+      },
+      {
+        "text": "Are family group and Family Link related",
+        "id": "mypanels-00000199-e2ed-d9ad-a999-f7fd98d80012-toggle",
+        "jsname": "",
+        "visible": true
+      },
+      {
+        "text": "Where can I learn more?",
+        "id": "mypanels-00000199-e2ed-d9ad-a999-f7fd6de00002-toggle",
+        "jsname": "",
+        "visible": true
+      },
+      {
+        "text": "Cookies management controls",
+        "id": "",
+        "jsname": "",
+        "visible": false
+      }
+    ],
+    "links": [
+      {
+        "href": "https://myaccount.google.com/family/create",
+        "text": "Create a family group"
+      },
+      {
+        "href": "https://myaccount.google.com/family/create",
+        "text": "Create a family group"
+      },
+      {
+        "href": "https://myaccount.google.com/family/create",
+        "text": "Get started"
+      },
+      {
+        "href": "https://myaccount.google.com/family/create",
+        "text": "Get started"
+      },
+      {
+        "href": "https://families.google.com/familylink/",
+        "text": "Family Link Guide kids to quality conten"
+      },
+      {
+        "href": "https://www.youtube.com/premium/family",
+        "text": "YouTube Premium family plan Share a fami"
+      },
+      {
+        "href": "https://www.youtube.com/musicpremium/family",
+        "text": "YouTube Music Premium family plans Share"
+      },
+      {
+        "href": "https://play.google.com/store/family/create",
+        "text": "Google Play Family Library Share Google "
+      },
+      {
+        "href": "https://myaccount.google.com/family/create",
+        "text": "Get started by creating your family grou"
+      },
+      {
+        "href": "https://families.google.com/familylink/",
+        "text": "Learn more about Family Link."
+      }
+    ],
+    "forms": [],
+    "bodySnippet": "Jump to Content Families Create a family group Keep your family connected with a family group Share the products you love with the people you love. Set digital ground rules, keep your family entertained, and get more from your products and subscriptions across Google. Get started Getting started is easy Simply create a family group with up to 6 members. Invite the people you love and choose what you share across Google. Get started Get more out of Google with a family group Create healthier digi"
+  },
+  "unauthChallenge": [
+    {
+      "probe": "challenge/pwd",
+      "requested": "https://accounts.google.com/v3/signin/challenge/pwd?flowName=WebLiteSignIn&flowEntry=ServiceLogin&hl=zh-CN",
+      "url": "https://accounts.google.com/v3/signin/identifier?flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN&dsh=S-2063492271:1796133967072528",
+      "title": "登录 - Google 账号",
+      "inputs": [
+        {
+          "type": "text",
+          "name": "identifier",
+          "id": "identifierId",
+          "jsname": "Ufn6O",
+          "aria-label": "",
+          "visible": true
+        },
+        {
+          "type": "password",
+          "name": "hiddenPassword",
+          "id": "",
+          "jsname": "RHeR4d",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "usi",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "domain",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "region",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "",
+          "id": "fidoUserHandle",
+          "jsname": "duMqid",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "bgresponse",
+          "id": "bgresponse",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "at",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        }
+      ],
+      "buttons": [
+        {
+          "text": "下一步",
+          "id": "identifierNext",
+          "jsname": "Njthtb",
+          "visible": true
+        }
+      ],
+      "links": [
+        {
+          "href": "https://accounts.google.com/signin/usernamerecovery?dsh=S-2063492271:1796133967072528&flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN",
+          "text": "忘记了邮箱？"
+        },
+        {
+          "href": "https://support.google.com/accounts?p=signin_privatebrowsing&hl=zh-CN",
+          "text": "详细了解如何使用访客模式"
+        },
+        {
+          "href": "https://accounts.google.com/lifecycle/flows/signup?dsh=S-2063492271:1796133967072528&flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN",
+          "text": "创建账号"
+        }
+      ],
+      "forms": [
+        {
+          "action": "/v3/signin/identifier?dsh=S-2063492271:1796133967072528&flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN",
+          "method": "post"
+        },
+        {
+          "action": "",
+          "method": "get"
+        }
+      ],
+      "bodySnippet": "登录 请使用您的 Google 账号登录。该浏览器中的其他 Google 应用都将可以访问此账号。 邮箱或电话号码 忘记了邮箱？ 不是您自己的计算机？请使用无痕浏览窗口进行登录。 详细了解如何使用访客模式 下一步 创建账号 繁體中文 简体中文 日本語 中文（香港） Afrikaans azərbaycan bosanski català Čeština Cymraeg Dansk Deutsch eesti English (United Kingdom) English (United States) Español (España) Español (Latinoamérica) euskara Filipino Français (Canada) Français (France) Gaeilge galego Hrvatski Indonesia isiZulu íslenska Italiano Kiswahili latviešu lietuvių magyar Melayu Nederlands norsk o‘zbek polski Português (Brasil)"
+    },
+    {
+      "probe": "challenge/totp",
+      "requested": "https://accounts.google.com/v3/signin/challenge/totp?flowName=WebLiteSignIn&flowEntry=ServiceLogin&hl=zh-CN",
+      "url": "https://accounts.google.com/v3/signin/identifier?flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN&dsh=S1782134428:1796133971985186",
+      "title": "登录 - Google 账号",
+      "inputs": [
+        {
+          "type": "text",
+          "name": "identifier",
+          "id": "identifierId",
+          "jsname": "Ufn6O",
+          "aria-label": "",
+          "visible": true
+        },
+        {
+          "type": "password",
+          "name": "hiddenPassword",
+          "id": "",
+          "jsname": "RHeR4d",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "usi",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "domain",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "region",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "",
+          "id": "fidoUserHandle",
+          "jsname": "duMqid",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "bgresponse",
+          "id": "bgresponse",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "at",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        }
+      ],
+      "buttons": [
+        {
+          "text": "下一步",
+          "id": "identifierNext",
+          "jsname": "Njthtb",
+          "visible": true
+        }
+      ],
+      "links": [
+        {
+          "href": "https://accounts.google.com/signin/usernamerecovery?dsh=S1782134428:1796133971985186&flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN",
+          "text": "忘记了邮箱？"
+        },
+        {
+          "href": "https://support.google.com/accounts?p=signin_privatebrowsing&hl=zh-CN",
+          "text": "详细了解如何使用访客模式"
+        },
+        {
+          "href": "https://accounts.google.com/lifecycle/flows/signup?dsh=S1782134428:1796133971985186&flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN",
+          "text": "创建账号"
+        }
+      ],
+      "forms": [
+        {
+          "action": "/v3/signin/identifier?dsh=S1782134428:1796133971985186&flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN",
+          "method": "post"
+        },
+        {
+          "action": "",
+          "method": "get"
+        }
+      ],
+      "bodySnippet": "登录 请使用您的 Google 账号登录。该浏览器中的其他 Google 应用都将可以访问此账号。 邮箱或电话号码 忘记了邮箱？ 不是您自己的计算机？请使用无痕浏览窗口进行登录。 详细了解如何使用访客模式 下一步 创建账号 繁體中文 简体中文 日本語 中文（香港） Afrikaans azərbaycan bosanski català Čeština Cymraeg Dansk Deutsch eesti English (United Kingdom) English (United States) Español (España) Español (Latinoamérica) euskara Filipino Français (Canada) Français (France) Gaeilge galego Hrvatski Indonesia isiZulu íslenska Italiano Kiswahili latviešu lietuvių magyar Melayu Nederlands norsk o‘zbek polski Português (Brasil)"
+    },
+    {
+      "probe": "accountchooser",
+      "requested": "https://accounts.google.com/v3/signin/accountchooser?flowName=WebLiteSignIn&flowEntry=ServiceLogin&hl=zh-CN",
+      "url": "https://accounts.google.com/v3/signin/identifier?flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN",
+      "title": "登录 - Google 账号",
+      "inputs": [
+        {
+          "type": "text",
+          "name": "identifier",
+          "id": "identifierId",
+          "jsname": "Ufn6O",
+          "aria-label": "",
+          "visible": true
+        },
+        {
+          "type": "password",
+          "name": "hiddenPassword",
+          "id": "",
+          "jsname": "RHeR4d",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "usi",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "domain",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "region",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "",
+          "id": "fidoUserHandle",
+          "jsname": "duMqid",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "bgresponse",
+          "id": "bgresponse",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        },
+        {
+          "type": "hidden",
+          "name": "at",
+          "id": "",
+          "jsname": "",
+          "aria-label": "",
+          "visible": false
+        }
+      ],
+      "buttons": [
+        {
+          "text": "下一步",
+          "id": "identifierNext",
+          "jsname": "Njthtb",
+          "visible": true
+        }
+      ],
+      "links": [
+        {
+          "href": "https://accounts.google.com/signin/usernamerecovery?dsh=S-2094002419:1796133975921512&flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN",
+          "text": "忘记了邮箱？"
+        },
+        {
+          "href": "https://support.google.com/accounts?p=signin_privatebrowsing&hl=zh-CN",
+          "text": "详细了解如何使用访客模式"
+        },
+        {
+          "href": "https://accounts.google.com/lifecycle/flows/signup?dsh=S-2094002419:1796133975921512&flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN",
+          "text": "创建账号"
+        }
+      ],
+      "forms": [
+        {
+          "action": "/v3/signin/identifier?flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN",
+          "method": "post"
+        },
+        {
+          "action": "",
+          "method": "get"
+        }
+      ],
+      "bodySnippet": "登录 请使用您的 Google 账号登录。该浏览器中的其他 Google 应用都将可以访问此账号。 邮箱或电话号码 忘记了邮箱？ 不是您自己的计算机？请使用无痕浏览窗口进行登录。 详细了解如何使用访客模式 下一步 创建账号 繁體中文 简体中文 日本語 中文（香港） Afrikaans azərbaycan bosanski català Čeština Cymraeg Dansk Deutsch eesti English (United Kingdom) English (United States) Español (España) Español (Latinoamérica) euskara Filipino Français (Canada) Français (France) Gaeilge galego Hrvatski Indonesia isiZulu íslenska Italiano Kiswahili latviešu lietuvių magyar Melayu Nederlands norsk o‘zbek polski Português (Brasil)"
+    },
+    {
+      "probe": "signup",
+      "requested": "https://accounts.google.com/lifecycle/flows/signup?flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN",
+      "url": "https://accounts.google.com/lifecycle/steps/signup/name?flowEntry=SignUp&flowName=GlifWebSignIn&hl=zh-CN&TL=AAxq8ntAxcj0JNlFltxpTkMsWdtdAXHG3wM1utSa8NNZcicuP6Z4rDswQB8ML30q&continue=https://accounts.google.com/ManageAccount?nc%3D1",
+      "title": "创建您的 Google 账号",
+      "inputs": [
+        {
+          "type": "text",
+          "name": "lastName",
+          "id": "lastName",
+          "jsname": "YPqjbf",
+          "aria-label": "姓氏（选填）",
+          "visible": true
+        },
+        {
+          "type": "text",
+          "name": "firstName",
+          "id": "firstName",
+          "jsname": "YPqjbf",
+          "aria-label": "名字",
+          "visible": true
+        }
+      ],
+      "buttons": [
+        {
+          "text": "下一步",
+          "id": "",
+          "jsname": "LgbsSe",
+          "visible": true
+        },
+        {
+          "text": "",
+          "id": "",
+          "jsname": "NakZHc",
+          "visible": true
+        }
+      ],
+      "links": [],
+      "forms": [],
+      "bodySnippet": "正在加载 创建 Google 账号 请输入您的姓名 姓氏（选填） 名字 下一步 简体中文 帮助 隐私权 条款"
+    }
+  ],
+  "jsTokenScan": {
+    "idUrl": "https://accounts.google.com/v3/signin/identifier?hl=zh-CN&flowName=WebLiteSignIn&flowEntry=ServiceLogin",
+    "scriptCount": 0,
+    "scripts": [],
+    "totals": {
+      "passwordNext": 0,
+      "identifierNext": 0,
+      "totpNext": 0,
+      "id=\"password\"": 0,
+      "name=\\\"Passwd\\\"": 0,
+      "Passwd": 0,
+      "totpPin": 0,
+      "idvPin": 0,
+      "V67aGc": 0,
+      "PLP4Pd": 0,
+      "data-identifier": 0,
+      "LgbsSe": 0,
+      "Njthtb": 0,
+      "challenge/pwd": 0,
+      "challenge/totp": 0,
+      "WebLiteSignIn": 0
+    },
+    "htmlCounts": {
+      "passwordNext": 0,
+      "identifierNext": 1,
+      "totpNext": 0,
+      "id=\"password\"": 0,
+      "name=\\\"Passwd\\\"": 0,
+      "Passwd": 0,
+      "totpPin": 0,
+      "idvPin": 0,
+      "V67aGc": 81,
+      "PLP4Pd": 0,
+      "data-identifier": 0,
+      "LgbsSe": 593,
+      "Njthtb": 2,
+      "challenge/pwd": 0,
+      "challenge/totp": 0,
+      "WebLiteSignIn": 3
+    },
+    "htmlBytes": 860819
+  }
+}

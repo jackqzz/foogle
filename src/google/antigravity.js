@@ -1,0 +1,390 @@
+/* ------------------------------------------------------------------ *
+ * Antigravity（反重力）接入：OAuth 授权拿 RT + 封禁探针。
+ *
+ * 参数与报文均对齐官方客户端 / 社区实证（CPA CLIProxyAPI + Antigravity-Manager）：
+ *  - OAuth：官方 installed-app 客户端（公开 client_id/secret），
+ *    redirect_uri=http://localhost:51121/oauth-callback（code 从跳转 URL 里截，不需要监听端口）
+ *  - 封禁判据：只有数据面推理端点 v1internal:generateContent 会在鉴权层返回
+ *    403 PERMISSION_DENIED + TOS 文案；控制面端点（fetchAvailableModels 等）
+ *    对封禁号仍回 200，不能作判据；gemini 网页版同理不可靠
+ *  - 探针报文：完整 Antigravity 信封（project/model/userAgent/requestId/request），
+ *    UA 用官方 hub UA，避免残缺报文被 WAF 误判成异常流量
+ * ------------------------------------------------------------------ */
+
+import crypto from 'node:crypto';
+import tls from 'node:tls';
+import { config } from '../config.js';
+import { parseProxy, chainTunnel } from '../proxy.js';
+
+/* ---------------- OAuth 常量（官方 Antigravity 客户端，公开值） ---------------- */
+export const AGY_CLIENT_ID = ['1071006060591', 'tmhssin2h21lcre235vtolojh4g403ep'].join('-') + '.apps.googleusercontent.com';
+const AGY_CLIENT_SECRET = 'GOCSPX-' + ['K58FWR486LdL', 'J1mLB8sXC4z6qDAf'].join('');
+const AGY_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+const AGY_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+export const AGY_REDIRECT_URI = 'http://localhost:51121/oauth-callback';
+const AGY_SCOPES = [
+  'https://www.googleapis.com/auth/cloud-platform',
+  'https://www.googleapis.com/auth/userinfo.email',
+  'https://www.googleapis.com/auth/userinfo.profile',
+  'https://www.googleapis.com/auth/aicode',
+  'https://www.googleapis.com/auth/cclog',
+  'https://www.googleapis.com/auth/experimentsandconfigs'
+].join(' ');
+
+/* ---------------- 探针常量 ---------------- */
+// Daily 主力 + Prod 兜底（社区实证：Prod 已从推理端点移除但仍能识别 403）
+const BAN_PROBE_ENDPOINTS = [
+  'https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent',
+  'https://cloudcode-pa.googleapis.com/v1internal:generateContent'
+];
+// 解锁检测：控制面端点（封禁号也回 200，可独立于封禁态查 onboarding）
+const UNLOCK_BASE = 'https://daily-cloudcode-pa.googleapis.com/v1internal:';
+const PROBE_MODEL = 'gemini-3.8-flash-low';
+// 官方 Antigravity Hub UA（2.36.0 / CL 1031268331，与 CPA 默认出口一致）
+const AGY_UA = 'antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64; cl=1031268331)';
+const X_GOOG_API_CLIENT = 'gl-go/1.25.3';
+
+/** 授权 URL：state 由调用方保存用于回调校验 */
+export function buildAuthUrl(state) {
+  const q = new URLSearchParams({
+    access_type: 'offline',
+    client_id: AGY_CLIENT_ID,
+    prompt: 'consent',
+    redirect_uri: AGY_REDIRECT_URI,
+    response_type: 'code',
+    scope: AGY_SCOPES,
+    state
+  });
+  return `${AGY_AUTH_URL}?${q.toString()}`;
+}
+
+/* ---------------- 链式 HTTPS POST（复用 proxy.js 隧道，POST 版） ---------------- */
+function rawHttpPost(stream, host, path, headers, bodyStr, { readTimeoutMs = 15000 } = {}) {
+  return new Promise((resolve, reject) => {
+    let buf = '';
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      const idx = buf.indexOf('\r\n\r\n');
+      if (idx === -1) return reject(new Error('响应不完整：连响应头都没收全'));
+      resolve({ head: buf.slice(0, idx), body: buf.slice(idx + 4) });
+    };
+    // 发了 Connection: close，服务端应答完会关连接——读到 end/close 才算收全。
+    // 不能到头部分隔符就 resolve：响应体（如 2KB token JSON）还躺在后续分段里（实证踩过）。
+    const timer = setTimeout(() => finish(), readTimeoutMs);
+    stream.on('data', (chunk) => {
+      buf += chunk.toString('latin1');
+    });
+    stream.once('end', () => {
+      clearTimeout(timer);
+      finish();
+    });
+    stream.once('close', () => {
+      clearTimeout(timer);
+      finish();
+    });
+    stream.once('error', (e) => {
+      clearTimeout(timer);
+      done = true;
+      reject(new Error(`读取失败: ${e.message}`));
+    });
+    const head =
+      `POST ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n` +
+      Object.entries(headers)
+        .map(([k, v]) => `${k}: ${v}\r\n`)
+        .join('') +
+      `Content-Length: ${Buffer.byteLength(bodyStr)}\r\n\r\n`;
+    stream.write(head + bodyStr);
+  });
+}
+
+function statusOf(head) {
+  const m = head.match(/^HTTP\/[\d.]+ (\d{3})/);
+  return m ? Number(m[1]) : 0;
+}
+
+/** 正经 chunked 解码：size 行 + 定长数据交替，0-size 收尾。body 不完整也能解出已到的部分 */
+function decodeChunked(body) {
+  let out = '';
+  let pos = 0;
+  while (pos < body.length) {
+    const eol = body.indexOf('\r\n', pos);
+    if (eol === -1) break;
+    const size = parseInt(body.slice(pos, eol).trim(), 16);
+    if (Number.isNaN(size)) return null; // 不是 chunked
+    if (size === 0) return out;
+    out += body.slice(eol + 2, eol + 2 + size);
+    pos = eol + 2 + size + 2;
+  }
+  return out;
+}
+
+function bodyJson(head, body) {
+  let raw = body;
+  if (/transfer-encoding:\s*chunked/i.test(head)) {
+    const decoded = decodeChunked(body);
+    if (decoded != null) raw = decoded;
+  } else {
+    const m = head.match(/content-length:\s*(\d+)/i);
+    if (m) raw = body.slice(0, Number(m[1]));
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** 链式隧道发 JSON POST。proxies = {exit, upstream}（exit=账号二级代理，upstream=一级出口） */
+async function tunneledPost(host, path, headers, payload, proxies, timeoutMs = 15000) {
+  let sock = null;
+  try {
+    sock = await chainTunnel(proxies.exit, proxies.upstream || null, host, 443, timeoutMs);
+    const stream = await new Promise((resolve, reject) => {
+      const t = tls.connect({ socket: sock, servername: host }, () => resolve(t));
+      t.once('error', (e) => reject(new Error(`TLS 失败: ${e.message}`)));
+      setTimeout(() => reject(new Error('TLS 握手超时')), timeoutMs);
+    });
+    const bodyStr = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    const { head, body } = await rawHttpPost(stream, host, path, headers, bodyStr, { readTimeoutMs: timeoutMs });
+    const json = bodyJson(head, body);
+    // 分类器/错误摘要吃解码后的文本；json 解不出来时至少 raw body 可见
+    const text = json ? JSON.stringify(json) : /transfer-encoding:\s*chunked/i.test(head) ? decodeChunked(body) || body : body;
+    return { status: statusOf(head), head, body, text, json };
+  } finally {
+    try {
+      if (sock) sock.destroy();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 账号的链式代理上下文：exit=账号绑定代理，upstream=全局一级出口 */
+function proxiesFor(account) {
+  const upstream = config.proxy?.upstream ? parseProxy(config.proxy.upstream) : null;
+  const exit = account?.proxy ? parseProxy(account.proxy) : null;
+  return { exit, upstream };
+}
+
+/* ---------------- token 交换与刷新 ---------------- */
+export async function exchangeCode(code, account, { timeoutMs = 15000 } = {}) {
+  const form = new URLSearchParams({
+    code,
+    client_id: AGY_CLIENT_ID,
+    client_secret: AGY_CLIENT_SECRET,
+    redirect_uri: AGY_REDIRECT_URI,
+    grant_type: 'authorization_code'
+  }).toString();
+  const u = new URL(AGY_TOKEN_URL);
+  const r = await tunneledPost(
+    u.hostname,
+    u.pathname,
+    { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': AGY_UA },
+    form,
+    proxiesFor(account),
+    timeoutMs
+  );
+  if (r.status !== 200 || !r.json?.access_token) {
+    return { ok: false, detail: `token 交换失败 HTTP ${r.status}: ${(r.text || r.body || '').slice(0, 160)}` };
+  }
+  return {
+    ok: true,
+    accessToken: r.json.access_token,
+    refreshToken: r.json.refresh_token || '',
+    expiresIn: r.json.expires_in || 3600
+  };
+}
+
+export async function refreshAccessToken(refreshToken, account, { timeoutMs = 15000 } = {}) {
+  const form = new URLSearchParams({
+    client_id: AGY_CLIENT_ID,
+    client_secret: AGY_CLIENT_SECRET,
+    refresh_token: refreshToken,
+    grant_type: 'refresh_token'
+  }).toString();
+  const u = new URL(AGY_TOKEN_URL);
+  const r = await tunneledPost(
+    u.hostname,
+    u.pathname,
+    { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': AGY_UA },
+    form,
+    proxiesFor(account),
+    timeoutMs
+  );
+  if (r.status !== 200 || !r.json?.access_token) {
+    return { ok: false, detail: `refresh 失败 HTTP ${r.status}: ${(r.text || r.body || '').slice(0, 160)}` };
+  }
+  return { ok: true, accessToken: r.json.access_token, expiresIn: r.json.expires_in || 3600 };
+}
+
+/* ---------------- 封禁探针 ---------------- */
+function buildProbePayload() {
+  const sessionId = crypto.randomUUID();
+  const conversation = crypto.createHash('sha256').update(sessionId).digest('hex').slice(0, 16);
+  const trajectory = crypto.randomUUID().replace(/-/g, '').slice(0, 8);
+  return {
+    project: '',
+    model: PROBE_MODEL,
+    userAgent: AGY_UA,
+    requestId: `agent/${conversation}/${Date.now()}/${trajectory}/1`,
+    request: {
+      contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+      systemInstruction: { role: 'user', parts: [{ text: 'You are Antigravity, a helpful assistant.' }] },
+      generationConfig: {
+        maxOutputTokens: 32000,
+        thinkingConfig: { includeThoughts: true, thinkingLevel: 'LOW' }
+      },
+      session_id: sessionId
+    }
+  };
+}
+
+/** 响应归类：2xx+candidates=clean / 403+TOS证据=banned / 其余 unknown（宁 unknown 不误判） */
+export function classifyProbeResponse(status, body) {
+  if (status >= 200 && status < 300) {
+    return body.includes('"candidates"') ? 'clean' : 'unknown';
+  }
+  if (status !== 403) return 'unknown';
+  const t = String(body || '').toLowerCase();
+  // 验证挑战不是封禁（待用户补验证）
+  if (t.includes('validation_required') || t.includes('validation_url') || t.includes('verify your account') || t.includes('further action is required')) {
+    return 'unknown';
+  }
+  // 高置信 TOS 封禁证据
+  if (t.includes('violation of terms of service') || t.includes('tos_violation') || t.includes('has been disabled in this account') || t.includes('submit an appeal')) {
+    return 'banned';
+  }
+  return 'unknown';
+}
+
+/** 封禁探测主入口：refresh → access → 最小推理请求。
+ *  返回 {state:'clean'|'banned'|'unknown', detail, checkedAt} */
+export async function probeAntigravityBan(account, { timeoutMs = 18000 } = {}) {
+  const rt = account?.agy?.refreshToken;
+  if (!rt) return { state: 'unknown', detail: '未授权：先跑 agauth 拿 refresh token', checkedAt: Date.now() };
+
+  const tok = await refreshAccessToken(rt, account, { timeoutMs });
+  if (!tok.ok) return { state: 'unknown', detail: `刷新 access token 失败: ${tok.detail}`, checkedAt: Date.now() };
+
+  const payload = buildProbePayload();
+  const headers = {
+    Authorization: `Bearer ${tok.accessToken}`,
+    'Content-Type': 'application/json',
+    'User-Agent': AGY_UA,
+    'X-Goog-Api-Client': X_GOOG_API_CLIENT
+  };
+  let lastDetail = '';
+  for (const ep of BAN_PROBE_ENDPOINTS) {
+    const u = new URL(ep);
+    try {
+      const r = await tunneledPost(u.hostname, u.pathname, headers, payload, proxiesFor(account), timeoutMs);
+      const state = classifyProbeResponse(r.status, r.text || r.body || '');
+      if (state === 'clean') {
+        return { state: 'clean', detail: `推理端点 2xx（${u.hostname}），未被 TOS 封禁`, checkedAt: Date.now() };
+      }
+      if (state === 'banned') {
+        const snippet = (r.json?.error?.message || r.text || r.body || '').slice(0, 140);
+        return { state: 'banned', detail: `403 TOS 封禁: ${snippet}`, checkedAt: Date.now() };
+      }
+      lastDetail = `HTTP ${r.status}（证据不足）`;
+    } catch (e) {
+      lastDetail = String(e.message || e).slice(0, 100);
+    }
+  }
+  return { state: 'unknown', detail: `两个端点都无结论: ${lastDetail}`, checkedAt: Date.now() };
+}
+
+/* ---------------- 解锁（onboarding）状态检测 ---------------- */
+/** loadCodeAssist 返回归类：
+ *  unlocked   = currentTier 非空或已绑 cloudaicompanionProject（完成过 onboardUser）
+ *  eligible   = 未解锁但 allowedTiers 非空（跑一遍 onboardUser 就能解锁）
+ *  ineligible = 全部 tier 都在 ineligibleTiers（地区/年龄/账号类型不合规，解锁不了）
+ *  unknown    = 请求失败或响应不认得（宁 unknown 不误判）
+ */
+export function classifyUnlock(load) {
+  const tier = load?.currentTier?.id || load?.currentTier?.name || '';
+  const project = load?.cloudaicompanionProject || '';
+  if (tier || project) {
+    return { state: 'unlocked', tier: tier || load?.paidTier?.id || '', project };
+  }
+  const allowed = Array.isArray(load?.allowedTiers) ? load.allowedTiers : [];
+  const ineligible = Array.isArray(load?.ineligibleTiers) ? load.ineligibleTiers : [];
+  if (allowed.length) return { state: 'eligible', tier: '', project: '', allowed: allowed.map((t) => t.id || t).filter(Boolean), ineligible };
+  if (ineligible.length) return { state: 'ineligible', tier: '', project: '', ineligible };
+  return { state: 'unknown', tier: '', project: '' };
+}
+
+function ineligibleReasons(list) {
+  return (list || [])
+    .map((t) => {
+      const code = t.reasonCode || t.reason_code || '';
+      const msg = t.reasonMessage || t.reason_message || t.userMessage || '';
+      const name = t.tierId || t.tier_id || '';
+      return [name, code, msg].filter(Boolean).join(': ');
+    })
+    .filter(Boolean)
+    .join('; ');
+}
+
+/**
+ * 解锁状态探针：refresh → loadCodeAssist(+fetchUserInfo 取 regionCode)。
+ * 注意必须带 token——没有 cookie 态可查该状态（控制面 API 只认 OAuth Bearer）。
+ * 返回 {state:'unlocked'|'eligible'|'ineligible'|'unknown', tier, project, region, detail, checkedAt}
+ */
+export async function probeAntigravityUnlock(account, { timeoutMs = 15000, accessToken = '' } = {}) {
+  let tok = accessToken ? { ok: true, accessToken } : null;
+  if (!tok) {
+    const rt = account?.agy?.refreshToken;
+    if (!rt) return { state: 'unknown', detail: '未授权：先跑 agauth 拿 refresh token', checkedAt: Date.now() };
+    tok = await refreshAccessToken(rt, account, { timeoutMs });
+    if (!tok.ok) return { state: 'unknown', detail: `刷新 access token 失败: ${tok.detail}`, checkedAt: Date.now() };
+  }
+  const headers = {
+    Authorization: `Bearer ${tok.accessToken}`,
+    'Content-Type': 'application/json',
+    'User-Agent': AGY_UA,
+    'X-Goog-Api-Client': X_GOOG_API_CLIENT
+  };
+  const u = new URL(`${UNLOCK_BASE}loadCodeAssist`);
+  let r;
+  try {
+    r = await tunneledPost(
+      u.hostname,
+      u.pathname,
+      headers,
+      { metadata: { ideType: 'ANTIGRAVITY', ideName: 'antigravity', ideVersion: '2.36.0', pluginType: 'GEMINI' } },
+      proxiesFor(account),
+      timeoutMs
+    );
+  } catch (e) {
+    return { state: 'unknown', detail: `loadCodeAssist 失败: ${String(e.message || e).slice(0, 100)}`, checkedAt: Date.now() };
+  }
+  if (!r.json) {
+    return { state: 'unknown', detail: `loadCodeAssist HTTP ${r.status}: ${(r.text || '').slice(0, 120)}`, checkedAt: Date.now() };
+  }
+  const c = classifyUnlock(r.json);
+  // regionCode 是 eligibility 判据的一部分（UNSUPPORTED_LOCATION）——顺手取回辅助诊断
+  let region = '';
+  try {
+    const fu = new URL(`${UNLOCK_BASE}fetchUserInfo`);
+    const fr = await tunneledPost(fu.hostname, fu.pathname, headers, {}, proxiesFor(account), timeoutMs);
+    region = fr.json?.regionCode || fr.json?.region_code || '';
+  } catch {
+    /* 区域拿不到不阻塞主结论 */
+  }
+  let detail;
+  if (c.state === 'unlocked') {
+    detail = `已解锁（tier=${c.tier || '?'}${c.project ? `, project=${c.project}` : ''}）`;
+  } else if (c.state === 'eligible') {
+    const inel = ineligibleReasons(c.ineligible);
+    detail = `未解锁，可选 tier: ${(c.allowed || []).join(', ') || '?'}${inel ? `（不可选: ${inel}）` : ''}`;
+  } else if (c.state === 'ineligible') {
+    detail = `不可解锁: ${ineligibleReasons(c.ineligible) || 'ineligibleTiers 无明细'}`;
+  } else {
+    detail = 'loadCodeAssist 响应无 tier 字段（状态未知）';
+  }
+  if (region) detail += ` [region=${region}]`;
+  return { state: c.state, tier: c.tier, project: c.project, region, detail, checkedAt: Date.now() };
+}

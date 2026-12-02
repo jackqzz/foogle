@@ -1,0 +1,383 @@
+/**
+ * Google 短信验证环节：取号 → 填号 → 等码 → 填码 → 收尾。
+ *
+ * 与 smsbower.js 的分工：
+ *   smsbower.js  只负责「跟接码平台说话」（纯 HTTP，可离线测）
+ *   sms-verify.js 只负责「跟页面说话」（选择器全部集中在 SMS_SEL，方便真机校准）
+ *
+ * 选择器纪律：Google 的验证页 DOM 经常换 id，所以每个动作都走候选链；
+ * 全部落空时 dumpDom 落盘（common.js 已有），下次按快照补候选。
+ */
+
+import { config } from '../config.js';
+import { logger } from '../util/log.js';
+import { clickFirst, fillFirst, pageText, waitAny, hasText, shot, dumpDom, sleep } from './common.js';
+import { smsBower, SmsError } from './smsbower.js';
+
+export const SMS_SEL = {
+  // 选验证方式：短信 / 语音 / 身份验证器
+  smsMethod: [
+    'li:has-text("短信")',
+    'li:has-text("SMS")',
+    'div[role="link"]:has-text("短信")',
+    'div[role="button"]:has-text("短信")',
+    '[jsname="pS1Yp"]:has-text("短信")',
+    'li:has-text("Text message")',
+    'div[role="link"]:has-text("Text message")'
+  ],
+  // 手机号输入
+  phoneInput: [
+    'input[type="tel"]:not([maxlength="1"])',
+    'input[name="phoneNumber"]',
+    'input[aria-label*="phone" i]',
+    'input[aria-label*="电话"]',
+    'input[aria-label*="手机"]',
+    'input[type="tel"]'
+  ],
+  // 国家选择器
+  countryCombo: [
+    'div[role="combobox"]',
+    'select',
+    '[jsname="oYxtQd"]',
+    'div[jsname="V68bde"]'
+  ],
+  countryInput: ['input[type="text"][role="combobox"]', 'input[aria-label*="国家"]', 'input[aria-label*="Country" i]'],
+  // 下一步 / 发送
+  next: [
+    '#submit',
+    'button[type="submit"]',
+    'button:has-text("下一步")',
+    'button:has-text("Next")',
+    'button:has-text("发送")',
+    'button:has-text("Send")',
+    'div[role="button"]:has-text("下一步")'
+  ],
+  // 验证码输入（Google 常见为多格，也有单格）
+  codeInput: [
+    'input[name="smsUserPin"]',
+    'input[name="totpPin"]',
+    'input[aria-label*="验证码"]',
+    'input[aria-label*="code" i]',
+    'input[type="tel"][maxlength="1"]',
+    'input[type="tel"]'
+  ],
+  codeNext: [
+    '#submit',
+    'button[type="submit"]',
+    'button:has-text("下一步")',
+    'button:has-text("验证")',
+    'button:has-text("Next")',
+    'button:has-text("Verify")'
+  ],
+  resend: ['button:has-text("重新发送")', 'button:has-text("Resend")', 'a:has-text("重新发送")'],
+  // 换号重试前退回填号步
+  otherWay: [
+    'button:has-text("尝试其他方式")',
+    'button:has-text("Try another way")',
+    'div[role="button"]:has-text("尝试其他方式")',
+    'button:has-text("重新发送")',
+    'button:has-text("Resend")'
+  ]
+};
+
+const NEEDLE = {
+  codePage: ['输入您收到的验证码', '输入验证码', 'Enter the code', 'Enter the verification code', '6 位', 'G-'],
+  codeWrong: ['验证码错误', '验证码无效', 'Incorrect code', 'Invalid code', '该验证码不正确', '代码有误'],
+  phonePage: ['输入您的手机号', '手机号码', 'Enter your phone number', 'phone number', '电话号码'],
+  noNumbersThis: ['该电话号码无法用于验证', '此电话号码无法用于验证', "This phone number can't be used", '无法使用此电话号码'],
+  tooMany: ['尝试次数过多', 'Too many attempts', '请稍后再试']
+};
+
+/**
+ * 本地版可见性查找：遍历同名选择器的所有匹配节点，而不是只看 .first()。
+ * Google 的验证页会把「填号」和「填码」两个 tel 输入都留在 DOM 里靠 hidden 切换，
+ * 只看第一个匹配会一路判空。
+ */
+async function anyVisible(page, sels, { limit = 6 } = {}) {
+  for (const sel of sels) {
+    try {
+      const loc = page.locator(sel);
+      const n = Math.min(await loc.count(), limit);
+      for (let i = 0; i < n; i++) {
+        if (await loc.nth(i).isVisible().catch(() => false)) return { sel, index: i, loc: loc.nth(i) };
+      }
+    } catch {
+      /* 换下一个候选 */
+    }
+  }
+  return null;
+}
+
+async function fillVisible(page, sels, value, { timeout = 10000, label = '' } = {}) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const hit = await anyVisible(page, sels);
+    if (hit) {
+      try {
+        await hit.loc.click({ timeout: 3000 }).catch(() => {});
+        await hit.loc.fill('');
+        await hit.loc.type(String(value), { delay: 30 });
+        if (label) logger.dim(`  填入 ${label} <- ${hit.sel}[${hit.index}]`);
+        return hit.sel;
+      } catch {
+        /* 继续轮询 */
+      }
+    }
+    await sleep(300);
+  }
+  if (label) logger.warn(`  填值失败: ${label}`);
+  return null;
+}
+
+/** 判断当前是哪一步：phone | code | method | unknown */
+export async function detectSmsStep(page) {
+  const text = await pageText(page);
+  const low = text.toLowerCase();
+  const has = (arr) => arr.some((n) => low.includes(String(n).toLowerCase()));
+
+  const codeInput = await waitAny(page, SMS_SEL.codeInput, { timeout: 300 });
+  const phoneInput = await waitAny(page, SMS_SEL.phoneInput, { timeout: 300 });
+
+  if (has(NEEDLE.codePage) || (codeInput && !has(NEEDLE.phonePage) && (await anyVisible(page, SMS_SEL.resend)))) {
+    return { step: 'code', text };
+  }
+  if (phoneInput) return { step: 'phone', text };
+  if (has(NEEDLE.phonePage)) return { step: 'phone', text };
+  if (await anyVisible(page, SMS_SEL.smsMethod)) return { step: 'method', text };
+  if (codeInput) return { step: 'code', text };
+  return { step: 'unknown', text };
+}
+
+/** 在「选择验证方式」页点短信 */
+export async function chooseSmsMethod(page) {
+  const hit = await clickFirst(page, SMS_SEL.smsMethod, { timeout: 6000, label: '选择短信方式' });
+  if (hit) await sleep(800);
+  return Boolean(hit);
+}
+
+/** 选国家（可选）。dial 形如 '+86'，iso 形如 'CN' */
+export async function selectCountry(page, { dial = '', iso = '' } = {}) {
+  if (!dial && !iso) return false;
+  const combo = await waitAny(page, SMS_SEL.countryCombo, { timeout: 1500 });
+  if (!combo) return false;
+  try {
+    await page.locator(combo).first().click({ timeout: 3000 });
+    await sleep(300);
+    const typed = await fillFirst(page, SMS_SEL.countryInput, dial || iso, { timeout: 2500, label: '国家搜索' });
+    if (!typed) return false;
+    const opt = page
+      .locator(`li:has-text("${dial || iso}"), div[role="option"]:has-text("${dial || iso}")`)
+      .first();
+    if (await opt.count().catch(() => 0)) {
+      await opt.click({ timeout: 3000 }).catch(() => {});
+      await sleep(400);
+      return true;
+    }
+  } catch {
+    /* 选国家失败不阻断，直接填完整号码再试 */
+  }
+  return false;
+}
+
+/**
+ * 填手机号并提交。
+ * phone 是纯数字国际号码（如 79991234567），会自动补 '+'。
+ */
+export async function fillPhoneAndSubmit(page, phone, { dial = '', iso = '' } = {}) {
+  // 国际号带 '+' 逐字键入时 Google 会自动识别并切换国家区号——比下拉选择可靠
+  // （下拉交互会搅乱输入焦点，且 combo 搜索在这套 UI 上极不稳定，已实测验证）
+  /* 弹跳修复（实证）：idv_xdevice 重写后 Google 重定向链不稳，页面会在 iap↔qrcode 之间
+     弹跳几秒——填号撞上 qrcode 相位就找不到输入框。填前若见 qrcode 一律重写回去，
+     并把输入框等待放宽到弹跳稳定。 */
+  if (/challenge\/iap\/qrcode/.test(page.url() || '')) {
+    await page.goto(page.url().replace('/challenge/iap/qrcode', '/challenge/iap').replace(/&idv_xdevice=[^&]*/g, '') + '&idv_xdevice=1', { waitUntil: 'domcontentloaded', timeout: 40000 }).catch(() => {});
+    await sleep(2500);
+  }
+  /* 僵尸页检测（实证）：Loading 遮罩（.VfPpkd-IE5DDf）不消失 = 页面 JS 引导没完成，
+     点什么都打在遮罩上、填了也提交不了。等它退；不退直接 bail，别烧号。 */
+  for (let i = 0; i < 10; i++) {
+    const overlay = await page.locator('.VfPpkd-IE5DDf:visible').count().catch(() => 0);
+    if (!overlay) break;
+    if (i === 9) return { ok: false, reason: '页面 Loading 遮罩不消失（僵尸会话），需重开挑战' };
+    await sleep(1500);
+  }
+  const value = String(phone).startsWith('+') ? String(phone) : `+${phone}`;
+  const field = await fillVisible(page, SMS_SEL.phoneInput, value, { timeout: 25000, label: '手机号' });
+  if (!field) return { ok: false, reason: '找不到手机号输入框' };
+  const clicked = await clickFirst(page, SMS_SEL.next, { timeout: 8000, label: '提交手机号' });
+  if (!clicked) return { ok: false, reason: '找不到提交按钮' };
+  await sleep(1200);
+  return { ok: true, value };
+}
+
+/** 填验证码并提交 */
+export async function fillCodeAndSubmit(page, code) {
+  const s = String(code).trim();
+  // Google 的 6 位码有时是 6 个单格输入
+  const singles = page.locator('input[type="tel"][maxlength="1"]');
+  const n = await singles.count().catch(() => 0);
+  if (n >= 4) {
+    for (let i = 0; i < Math.min(n, s.length); i++) {
+      await singles.nth(i).fill(s[i]).catch(() => {});
+      await sleep(60);
+    }
+    logger.dim(`  已逐格填入 ${s.length} 位验证码`);
+  } else {
+    const field = await fillVisible(page, SMS_SEL.codeInput, s, { timeout: 10000, label: '验证码' });
+    if (!field) return { ok: false, reason: '找不到验证码输入框' };
+  }
+  const clicked = await clickFirst(page, SMS_SEL.codeNext, { timeout: 8000, label: '提交验证码' });
+  await sleep(1500);
+  return { ok: Boolean(clicked), submitted: Boolean(clicked) };
+}
+
+/** 判断验证码是否被拒 */
+export async function codeRejected(page) {
+  return Boolean(await hasText(page, NEEDLE.codeWrong));
+}
+
+/**
+ * 完整闭环：取号 → 填号 → 等码 → 填码。
+ * 任何失败路径都会尝试 setStatus=8 退款（config.sms.autoCancelOnFail）。
+ *
+ * @returns {Promise<{ok:boolean, detail:string, phone?:string, activationId?:string, code?:string, state:string}>}
+ */
+export async function runSmsVerification(page, account = {}, opts = {}) {
+  const cfg = config.sms || {};
+  if (cfg.enabled === false && !opts.force) {
+    return { ok: false, state: 'disabled', detail: 'config.sms.enabled = false' };
+  }
+  const cli = opts.client || smsBower();
+  if (!cli.ready) {
+    return { ok: false, state: 'no_key', detail: '未配置 SMSBower api_key' };
+  }
+
+  const tag = account.email || 'account';
+  const progress = opts.onProgress || (() => {});
+  const maxNumbers = Math.max(1, Number(opts.maxNumbers ?? cfg.maxNumbers ?? 2));
+  const codeTimeoutMs = Number(opts.codeTimeoutMs ?? cfg.codeTimeoutMs ?? 600000);
+  const intervalMs = Number(opts.intervalMs ?? cfg.pollIntervalMs ?? 5000);
+  const attemptsPerNumber = Math.max(1, Number(cfg.fillNumberAttempts || 1));
+  const rounds = [];
+
+  // 0) 停在「选择验证方式」页时先点短信
+  const step0 = await detectSmsStep(page);
+  logger.dim(`  [${tag}] 短信环节起始步骤: ${step0.step}`);
+  if (step0.step === 'method') {
+    const picked = await chooseSmsMethod(page);
+    if (!picked) logger.warn(`  [${tag}] 没点到短信方式，继续尝试直接填号`);
+    await sleep(800);
+  }
+
+  for (let round = 1; round <= maxNumbers; round++) {
+    let act = null;
+    try {
+      progress({ phase: 'get-number', round, maxNumbers });
+      logger.step(`[${tag}] 第 ${round}/${maxNumbers} 次取号（${cli.service} / country=${cli.country}）`);
+      act = await cli.getNumber(opts.getNumber || {});
+      logger.ok(`  [${tag}] 取到 ${act.phone}（激活 ${act.id}）`);
+      progress({ phase: 'number', round, phone: act.phone, activationId: act.id });
+
+      // 1) 填号（同一号码内可重试几次）
+      let filled = { ok: false, reason: '未尝试' };
+      for (let i = 0; i < attemptsPerNumber; i++) {
+        filled = await fillPhoneAndSubmit(page, act.phone, opts.country || {});
+        if (filled.ok) break;
+        logger.warn(`  [${tag}] 填号失败(${i + 1}/${attemptsPerNumber}): ${filled.reason}`);
+        await sleep(800);
+      }
+      if (!filled.ok) {
+        await shot(page, account, 'sms-fill-phone-failed');
+        await dumpDom(page, account, 'sms-fill-phone-failed');
+        throw new Error(`填号失败: ${filled.reason}`);
+      }
+
+      if (await hasText(page, NEEDLE.noNumbersThis)) throw new Error('Google 拒绝该号码');
+
+      // 2) 告知平台短信开始发送
+      await cli.ready_(act.id).catch((e) => logger.dim(`  ready 失败: ${e.message}`));
+
+      // 3) 等码（可能很久）
+      logger.step(`[${tag}] 等待短信（最长 ${Math.round(codeTimeoutMs / 1000)}s）`);
+      progress({ phase: 'waiting-code', round, phone: act.phone });
+      const wait = await cli.waitCode(act.id, {
+        timeoutMs: codeTimeoutMs,
+        intervalMs,
+        onTick: (st, i) => {
+          if (i % 6 === 0) {
+            logger.dim(`  [${tag}] 等待中… (${st.state}, 第 ${i} 次)`);
+            progress({ phase: 'waiting-code', round, phone: act.phone, tick: i });
+          }
+        }
+      });
+      if (!wait.ok) throw new Error(`等码失败: ${wait.state}（${wait.attempts} 次 / ${Math.round(wait.waitedMs / 1000)}s）`);
+      logger.ok(`  [${tag}] 收到验证码 ${String(wait.code).slice(0, 2)}****`);
+
+      // 4) 填码
+      const stepNow = await detectSmsStep(page);
+      if (stepNow.step !== 'code') logger.warn(`  [${tag}] 当前页面不像验证码页（${stepNow.step}），仍尝试填入`);
+      const sent = await fillCodeAndSubmit(page, wait.code);
+      if (!sent.ok) throw new Error('填码失败: 找不到输入框或提交按钮');
+      if (await codeRejected(page)) throw new Error('验证码被拒');
+
+      await cli.complete(act.id).catch((e) => logger.dim(`  complete 失败: ${e.message}`));
+      logger.ok(`  [${tag}] 短信验证已提交`);
+      progress({ phase: 'done', round, phone: act.phone });
+      return {
+        ok: true,
+        state: 'submitted',
+        detail: `已用 ${act.phone} 提交验证码`,
+        phone: act.phone,
+        activationId: act.id,
+        code: wait.code,
+        rounds
+      };
+    } catch (e) {
+      rounds.push({ round, phone: act?.phone, error: e.message });
+      if (act && cfg.autoCancelOnFail !== false) {
+        const c = await cli.cancelRespectingWindow(act.id, { createdAt: act.createdAt, minAgeMs: cli.minAgeMs });
+        if (c?.deferred) {
+          logger.warn(`  [${tag}] 激活 ${act.id} 已登记延时退款（${Math.round((c.waitMs || 0) / 1000)}s 后自动退）`);
+        }
+      }
+      await shot(page, account, `sms-verify-fail-r${round}`).catch(() => {});
+      if (round === maxNumbers) {
+        return {
+          ok: false,
+          state: 'error',
+          detail: `${e.message}（已试 ${maxNumbers} 个号）`,
+          phone: act?.phone,
+          activationId: act?.id,
+          rounds
+        };
+      }
+      logger.warn(`  [${tag}] 第 ${round} 个号失败: ${e.message}，换号重试`);
+      await backToPhoneStep(page).catch(() => {});
+    }
+  }
+  return { ok: false, state: 'exhausted', detail: '号码用尽', rounds };
+}
+
+/** 换号重试前，尽力退回「填手机号」这一步 */
+export async function backToPhoneStep(page) {
+  const step = await detectSmsStep(page);
+  if (step.step === 'phone') return true;
+  const back = await clickFirst(page, SMS_SEL.otherWay, { timeout: 3000, label: '换一种验证方式' });
+  if (back) {
+    await sleep(900);
+    if ((await detectSmsStep(page)).step === 'phone') return true;
+  }
+  await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+  await sleep(700);
+  return (await detectSmsStep(page)).step === 'phone';
+}
+export default {
+  SMS_SEL,
+  detectSmsStep,
+  chooseSmsMethod,
+  selectCountry,
+  fillPhoneAndSubmit,
+  fillCodeAndSubmit,
+  codeRejected,
+  runSmsVerification
+};

@@ -1,0 +1,228 @@
+FP ID: 1e62b6b40c56bac307c56f9eb17cd6e5735986c0f23423142b1fb80130562cef
+Fuzzy: 853123bc0c2082cde3e78ef7f9213d297fe4b39ec2de656e7f9e000000000000
+3390.80 ms
+WebRTC3fb705a6
+host connection:
+candidate:4116152343 1 udp 2113937151 90a3ca6c-7e7a-4b6e-a891-884ea52ebe57.local 60830 typ host generation 0 ufrag lo6n network-cost 999
+foundation/ip:
+type & base ip: 4116152343
+ip: 34.143.254.131
+sdp capabilities: 52dcc46c
+stun connection:
+candidate:4232863326 1 udp 1677729535 0.0.0.0 37877 typ srflx raddr 0.0.0.0 rport 0 generation 0 ufrag lo6n network-cost 999
+devices (3):
+mic, audio, webcam
+7.50ms
+Timezoned47b4aae
+GMT+06:00
+Asia, Urumqi
+-27028705820000
+-360
+2.80ms
+Intlbf041bbc
+zh-CN
+七月 GMT+06:00
+美国英语
+2100万
+明年
+0或1
+other
+0.90ms
+Headless99b12295
+chromium: true
+25% like headless: fafdf9d1
+33% headless: a427e0b8
+40% stealth: 6d9753ed
+platform hints:
+Arial,"Microsoft YaHei UI"
+0:73:100:91:91
+
+0.20ms
+Resistancebcabd13b
+privacy: unknown
+security: unknown
+mode: unknown
+extension: f5dda372
+559.90ms
+ServiceWorkerGlobalScope
+Worker1f62426a
+lang/timezone:
+zh-CN (1美元)
+Asia/Urumqi (-360)
+confidence: high
+gpu:
+Google Inc. (NVIDIA)
+ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)
+userAgent:
+ua reduction
+Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36
+device:
+Windows (Win32)
+Windows 10 (64-bit)
+cores: 16, ram: 32
+userAgentData:
+Google Chrome 157 (157.0.8103.81)
+Windows 11 [19.0.0] x86_64
+34.10ms
+WebGL350b0041
+images:4b8b2623
+pixels:5e8463b8
+params (78): baef33ec
+exts (67): 096fe525
+gpu:
+confidence: high
+Google Inc. (NVIDIA)
+ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)
+0.10ms
+Screen49880e63
+...screen: 1440 x 900
+....avail: 1440 x 886
+touch: false
+depth: 24|24
+viewport:
+1427
+1411
+1396
+816
+591
+591
+browser
+landscape
+landscape-primary
+1
+89.90ms
+Canvas 2dd8008c3f
+data: 89a02a3a
+rendering:
+textMetrics:
+0.040549495180224604
+😀☺🤵‍♂️...✴🅰🅿
+99.40ms
+Fontsbceb2145
+load (18/51): Like undefined
+apps: Adobe Acrobat
+"Cambria Math", "DejaVu Sans", "Gentium Book Basic", "Ink Free", "Javanese Text", "Leelawadee UI", "Liberation Mono", "Lucida Console", "Myanmar Text", "Nirmala UI", "Segoe Fluent Icons", "Segoe MDL2 Assets", "Segoe UI Emoji", Bahnschrift, Gadugi, OpenSymbol, Roboto, ZWAdobeF
+
+0.02369484
+😀👨‍👩‍👧‍👦©™◼
+1.50ms
+DOMRecta4af4ad8
+elems A: 0.24583372172851561
+elems B: 0.24583372172851561
+range A: 0.24583372172851561
+range B: 0.24583372172851561
+0.023718509063720705
+😀👨‍👩‍👧‍👦©™◼
+63.90ms
+SVGRect285ca53e
+bBox: 0.0707875
+char: 0.033860069274902344
+subs: 0.027460067749023438
+text: 0.027460067749023438
+0.010394303741455078
+😀👨‍👩‍👧‍👦©™◼
+34.40ms
+Audioa38c6d53
+sum: 124.04347766638239
+gain: -20.538288116455078
+freq: 164539.10711288452
+time: 502.59992877283
+trap: 1002.7497395482351
+unique: 4736
+data:f5d91537
+copy:f5d91537
+values: dfc44fc6
+0.20ms
+Speech54d6b421
+local (4): 7607fc9f
+remote (2): c7263e60
+lang (2): f18d5be3
+default:
+Microsoft Huihui - Chinese (Simplified, PRC) [zh-CN]
+5.30ms
+Mediad0ec3aa6
+mimes (10/12): 91101bd8
+2.50ms
+Features: 113-115+
+JS/DOM: df08a511 (v114-115)
+CSS: 379baeb6 (v114-115)
+Window: eaef5763 (v113-115)
+8.90ms
+CSS Media Queriesa8ec3a8b
+@media: 40026c68
+matchMedia: 03b7a17d
+touch device: true
+screen query: 1920 x 1080
+20.90ms
+Computed Stylee405aa71
+keys (1410): 2bcab075
+system styles: 7a6e8ee1
+0.20ms
+Mathcf16cf40
+results: details
+0.20ms
+Error92b51d39
+results: details
+0.50ms
+Window6aa4c261
+keys (1238): details
+0.40ms
+HTMLElement74aeac0b
+keys (369): details
+2777.50ms
+Navigator796cf92a
+properties (72): cee3d9f6
+dnt: null
+gpc: unsupported
+lang: zh-CN, zh (zh-CN)
+mimeTypes (2): 11003d7c
+permissions (7): d8d0aa08
+plugins (5): 6488a554
+vendor: Google Inc.
+webgpu: d5bc81ad
+userAgentData:
+Google Chrome 157 (157.0.8103.81)
+Windows 10 (2004|20H2|21H1) [10.0.0] x86_64
+device:
+Windows (Win32)
+Windows 10 (64-bit)
+cores: 16, ram: 32, touch: 0, bluetooth
+ua parsed: Chrome 157
+userAgent:
+ua reduction
+Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36
+appVersion:
+5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36
+Statusdb60b836
+network:
+rtt: 50, downlink: 10, max: Infinity
+effectiveType: 4g
+saveData: false, type: wifi
+battery:
+level: 60%
+charging: false
+charge time: fully charged
+discharge time: 0 min.
+available:
+storage: 10GB
+[10737418240]
+memory: 4.09GB
+[4395630592]
+timing res:
+0.09999999962747097
+0.10000000009313226
+stack: 17761
+Tests
+Workers
+Iframes
+Fonts
+Timezone
+Window Version
+Screen
+Prototype
+DOMRect
+Emojis
+Math
+Machine
+Chrome Extensions
+JS Proxy

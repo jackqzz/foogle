@@ -1,0 +1,268 @@
+import { pageText } from './google/common.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+import { readSignedInEmails } from './google/session.js';
+
+/**
+ * Cloud Shell 页面归类（cookie 态云健康判据，与 login 挑战页分类器同族）：
+ *   disabled = 「has been disabled / terminated due to」——Google 云服务级 TOS 封禁
+ *   verify   = 风控验证门（"Verify your info"/challenge URL）——社区说的「未解锁弹验证」
+ *   clean    = 留在 shell.cloud.google.com 且无上述标记（含正常 welcome/provisioning）
+ *   unknown  = 空白/重定向跑飞/证据不足
+ * 判定顺序固定 disabled → verify → clean：封禁页上同时有 "Authorize Cloud Shell"
+ * 正常文案（yezthjxbsu 实测），先判 disabled 才不会被吃成 clean。
+ */
+export function classifyCloudShellPage(url, text) {
+  const t = String(text || '');
+  const u = String(url || '');
+  if (/has been disabled for your account|disabled due to|session was terminated|violation of (our|the) terms/i.test(t)) return 'disabled';
+  if (
+    /verify your info|verify some info|verify your (account|identity)|prove it'?s you|confirm (it'?s you|your identity)|help us keep your account safe|验证您的/i.test(t) ||
+    /accounts\.google\.com.*(challenge|verify)/i.test(u)
+  ) {
+    return 'verify';
+  }
+  if (/cloud shell/i.test(t) && /shell\.cloud\.google\.com/i.test(u)) return 'clean';
+  return 'unknown';
+}
+
+
+/**
+ * shell 页机械前置（不含任何验证挑战操作）：ToS 同意框勾选 → Start 点亮后点击 →
+ * 等 provisioning → 若出现 Verify 门则点开挑战 tab。返回:
+ *   { gate: true }  验证门已点，挑战页应由人工完成
+ *   { clean: true } 无验证门直通（已解锁，无需人工）
+ *   { disabled: true } / { unknown: true }
+ */
+export async function pushShellPreamble(page, { rounds = 14, log = () => {} } = {}) {
+  for (let i = 0; i < rounds; i++) {
+    await sleep(4000);
+    const txt = await pageText(page).catch(() => '');
+    if (/has been disabled for your account|disabled due to|session was terminated|violation of (our|the) terms/i.test(txt)) return { disabled: true };
+    const vb = page.locator('button:has-text("Verify"), [role="button"]:has-text("Verify"), a:has-text("Verify")').first();
+    if (await vb.isVisible({ timeout: 900 }).catch(() => false)) {
+      const prePages = new Set(page.context().pages()); // 点门前快照：事后只认新开挑战 tab
+      const preTls = new Set([...prePages].map((p) => p.url().match(/[?&]TL=([^&]+)/)?.[1]).filter(Boolean));
+      await vb.click().catch(() => {});
+      log('Verify 门已点，挑战页交人工');
+      return { gate: true, prePages, preTls };
+    }
+    const startBtn = page.locator('button:has-text("Start Cloud Shell"), [role="button"]:has-text("Start Cloud Shell")').first();
+    if (/I agree that my use|Start Cloud Shell/i.test(txt) && (await startBtn.isVisible({ timeout: 700 }).catch(() => false))) {
+      // 同意框未勾时 Start 为 disabled——先勾框、回读勾选态、等点亮再点
+      const agree = await page.evaluate(() => {
+        const boxes = [...document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')].filter((el) => el.getClientRects().length);
+        const isOn = (el) => el.checked === true || el.getAttribute('aria-checked') === 'true' || el.classList.contains('mat-checkbox-checked') || el.closest('.mat-checkbox-checked');
+        const box = boxes.find((el) => !isOn(el)) || boxes[0];
+        if (!box) return { checked: true };
+        if (isOn(box)) return { checked: true };
+        box.click();
+        if (!isOn(box)) {
+          const host = (box.id && document.querySelector(`label[for="${CSS.escape(box.id)}"]`)) || box.closest('label') || box.closest('mat-checkbox, .mat-checkbox, [class*="checkbox"]');
+          if (host) host.click();
+        }
+        return { checked: Boolean(isOn(box)) };
+      }).catch(() => ({ checked: false }));
+      await sleep(900);
+      const enabled = await startBtn.isEnabled({ timeout: 3500 }).catch(() => false);
+      if (agree.checked && enabled) {
+        await startBtn.click().catch(() => {});
+        log('已勾选同意并点 Start Cloud Shell');
+      }
+      continue;
+    }
+    if (/cloud shell is loading|provisioning|正在加载/i.test(txt)) continue;
+    if (/cloud shell/i.test(txt) && /shell\.cloud\.google\.com/i.test(page.url())) return { clean: true };
+  }
+  return { unknown: true };
+}
+
+
+/** 对单个挑战页做 QR→SMS 降级（幂等）：
+ *  uplevelingstep/selection → 点 "Verify your phone number"（可见时）
+ *  challenge/iap/qrcode   → /challenge/iap?idv_xdevice=1 直跳原生收码页（实测验证） */
+async function downgradeChallengePage(ch, log) {
+  /* 2026-12-03 改版（用户实证指导）：插件在岗时走插件通道，不用我们的武装链。
+     插件的 declarativeNetRequest 全域 iPad UA + 删除 sec-ch-ua 头是 CDP 复制不了的
+     （UA 字符串能改，客户端提示头删不掉——自相矛盾=机器人签名，这可能就是纯 JS 链
+     武装成功但提交仍 [13] 的根源）。
+     优先级：① 选择页点第二项 SMS（用户明确指示：不点第一项 QR）
+             ② QR 页找插件注入面板按钮点它
+             ③ 插件不在岗才退化到自己的武装链兜底 */
+  const sleep2 = sleep;
+  // ① 选择页：点 SMS 选项
+  if (/uplevelingstep/.test(ch.url())) {
+    const opt = ch.locator('text=/Verify your phone number|使用电话|手机验证|短信/i').first();
+    if (await opt.isVisible({ timeout: 5000 }).catch(() => false)) {
+      await opt.click({ timeout: 8000 }).catch(() => {});
+      await ch.waitForURL(/challenge\/iap/, { timeout: 20000 }).catch(() => {});
+      await sleep2(2500);
+      log('选择页已点 SMS 项（第二项）');
+    }
+  }
+  // ② QR 页：优先用插件面板按钮
+  if (/challenge\/iap\/qrcode/.test(ch.url())) {
+    const pluginBtn = await ch.evaluate(() => {
+      const btns = [...document.querySelectorAll('button')];
+      const b = btns.find((x) => /降级到短信|一键降级/.test(x.textContent || ''));
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    }).catch(() => null);
+    if (pluginBtn) {
+      await ch.mouse.click(pluginBtn.x, pluginBtn.y);
+      log('已点插件降级按钮，等插件跳转');
+      await ch.waitForURL(/challenge\/iap(?!\/qrcode)/, { timeout: 20000 }).catch(() => {});
+      await sleep2(3000);
+      log(`插件降级后: ${ch.url().slice(0, 80)}`);
+      return;
+    }
+    // ③ 插件不在岗——自己的武装链兜底
+    log('插件面板未检测到，退化武装链');
+    const { armSmsChannel, IPAD_UA } = await import('./google/qr-downgrade.js');
+    if (!ch.__smsArmed) {
+      const arm = await armSmsChannel(ch.context(), ch, { log }).catch((e) => ({ ok: false, detail: String(e.message || e).slice(0, 60) }));
+      ch.__smsArmed = true;
+      if (!arm?.ok) log(`武装链未成功（仍尝试跳转）: ${arm?.detail || '?'}`);
+    }
+    try {
+      const cdp = await ch.context().newCDPSession(ch);
+      await cdp.send('Emulation.setUserAgentOverride', { userAgent: IPAD_UA });
+    } catch {}
+    const target = ch.url().replace('/challenge/iap/qrcode', '/challenge/iap').replace(/&idv_xdevice=[^&]*/g, '');
+    await ch.goto(target + (target.includes('?') ? '&' : '?') + 'idv_xdevice=1', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+    await sleep2(2500);
+  }
+  log(`SMS 降级完成: ${ch.url().slice(0, 80)}`);
+}
+
+/** Verify 门点开后找新挑战 tab 并降级到 SMS 收码形态。excludePages=点门前快照，
+ * 只认新开 tab（窗口常残留上次烧死的 QR 页，抓到即误操作死 dsh）。 */
+export async function challengeToSms(context, { log = () => {}, excludePages, preTls } = {}) {
+  const isCh = (p) => /challenge\/iap|uplevelingstep/.test(p.url());
+  /* 新鲜判定：新开 tab，或复用 tab 但 TL 令牌变了（Verify 常复用僵尸 tab 重开挑战——
+     TL 是挑战会话身份证，变了就是新会话，复活过来的僵尸页可以安全用）。 */
+  const tlOf = (p) => p.url().match(/[?&]TL=([^&]+)/)?.[1] || '';
+  const isFresh = (p) => isCh(p) && (
+    !(excludePages && excludePages.has(p))
+    || (preTls && tlOf(p) && !preTls.has(tlOf(p)))
+  );
+  let ch = null;
+  for (let i = 0; i < 14 && !ch; i++) {
+    await sleep(1500);
+    ch = context.pages().find(isFresh) || null;
+  }
+  if (!ch) { log('无新鲜挑战 tab（Verify 未开出/未复用刷新）'); return null; }
+  await downgradeChallengePage(ch, log);
+  await ch.bringToFront().catch(() => {});
+  return ch;
+}
+
+/** 人工阶段后台 watcher：持续把任何出现的 qrcode 挑战页降级成 SMS。
+ *  覆盖：Verify 门由操作者自己点、挑战页晚出现、挑战中途重开等一切一次性步骤管不到的场景。
+ *  直到 until promise 结算为止；同页同 URL 只处理一次，URL 变了（重开挑战）会再处理。 */
+export function watchChallengeToSms(context, until, { log = () => {} } = {}) {
+  const done = new Map(); // page -> 已处理的 url
+  let stopped = false;
+  until.finally(() => { stopped = true; }).catch(() => {});
+  (async () => {
+    while (!stopped) {
+      await sleep(2000);
+      if (stopped) return;
+      for (const p of context.pages()) {
+        try {
+          const u = p.url();
+          if (!/challenge\/iap\/qrcode|uplevelingstep/.test(u) || done.get(p) === u) continue;
+          done.set(p, u);
+          await downgradeChallengePage(p, log);
+        } catch { /* 页面关了/正在跳，下轮再看 */ }
+      }
+    }
+  })().catch(() => {});
+}
+
+/** One operator-owned tab. Never navigate a sibling's tab, enter credentials or automate a verification challenge. */
+export async function runContainerStep({ action, email, context, confirm, log = () => {}, readSessions = readSignedInEmails, readText = pageText }) {
+  if (!['login', 'shellunlock'].includes(action)) throw Error('未知容器操作');
+  const target = email.trim().toLowerCase();
+  /* scanless 槽位发现：authuser=email 单导航 + marker 复核（逐槽扫描串门死号连坐，已废除）。
+     ok → 带准确槽位；signed_out/其他 → null（无活会话） */
+  const find = async () => {
+    const { verifyContainerAccount } = await import('./google/container-identity.js');
+    const proof = await verifyContainerAccount(context, target);
+    if (proof.ok && Number.isSafeInteger(proof.authuser) && proof.authuser >= 0) return { email: target, authuser: proof.authuser };
+    return null;
+  };
+  const fail = (detail) => ({ ok: false, detail });
+  const page = await context.newPage(); // Intentionally no fallback to the shared session.page.
+  let handedOff = false;
+  try {
+    const before = await find();
+    if (action === 'login' && before) return { ok: true, detail: '已在本容器登录，无需重复登录' };
+    if (action === 'shellunlock' && !before) return fail('本容器没有该邮箱的登录会话，请先执行登录');
+    const login = action === 'login';
+    const url = login ? 'https://accounts.google.com/AddSession?continue=https%3A%2F%2Fmyaccount.google.com%2F'
+      : `https://shell.cloud.google.com/?hl=en&authuser=${before.authuser}`;
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await page.bringToFront().catch(() => {});
+    if (!login) {
+      /* 机械前置自动化：ToS 勾选 + Start + provisioning + 点 Verify 门。
+         只有验证挑战本身交人工——同意条款这种事不该卡住等操作者。 */
+      const pre = await pushShellPreamble(page, { log });
+      if (pre.disabled) return fail('Cloud Shell 已被 TOS 禁用');
+      if (pre.clean) return { ok: true, state: 'clean', source: 'auto', detail: '无验证门，Cloud Shell 已可用' };
+      /* gate：降级出 SMS 页后先跑 smsbower 自动接码（与母号路径同一套）。
+         成功→直接复核 shell 状态返回，不扰人工；失败/无挑战页→掉回人工（watcher 维持 SMS 不变量）。 */
+      if (pre.gate) {
+        const chPage = await challengeToSms(context, { excludePages: pre.prePages, preTls: pre.preTls, log });
+        if (chPage && !/qrcode/.test(chPage.url())) {
+          const { runSmsVerification } = await import('./google/sms-verify.js');
+          const smsr = await runSmsVerification(chPage, { email, log }, { country: { dial: '44', iso: 'GB', name: 'United Kingdom' } }).catch((e) => ({ ok: false, detail: String(e.message || e).slice(0, 80) }));
+          if (smsr?.ok) {
+            // 收码通过：挑战页自闭/跳转，复核 shell 是否放行
+            await sleep(5000);
+            await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+            await sleep(8000);
+            const txt2 = await readText(page).catch(() => '');
+            if (/cloud shell/i.test(txt2) && /shell\.cloud\.google\.com/i.test(page.url()) && !/verify your|start cloud shell|i agree/i.test(txt2)) {
+              return { ok: true, state: 'clean', source: 'sms-auto', detail: 'SMS 自动验证通过，Cloud Shell 解锁' };
+            }
+            return fail('SMS 验证提交后 shell 仍未放行，请人工查看现场');
+          }
+          // 自动接码失败——掉回人工（可能号段被拒/要人脸等）
+        }
+      }
+      // gate/unknown 都交人工：gate=已点开挑战页；unknown=状态不明，让人看现场决定
+    }
+    handedOff = true;
+    const confirmMsg = login ? `请在官方页面登录 ${email}。返回账号页后会自动复核，也可手动复核。` : `请在官方页面确认是 ${email}，按提示验证；看到可用终端后再确认。`;
+    /* 人工期维持 SMS 不变量：操作者自己点 Verify、挑战页晚开/重开，watcher 都会自动降级。
+       confirm 是个长 promise——watcher 跑到它结算为止。 */
+    const cp = confirm(confirmMsg, page);
+    if (!login) watchChallengeToSms(context, cp, { log });
+    const answer = await cp;
+    if (answer !== 'done') {
+      handedOff = false; // Skip/timeout only closes our unfinished tab, never the shared container.
+      return fail(({ skip: '已手动跳过', timeout: '等待人工操作超时', closed: '操作标签页已关闭', stopped: '操作已停止' })[answer] || '未确认');
+    }
+
+    // Use a disposable tab to recheck; never navigate away from the operator's login/challenge/terminal.
+    const probe = await context.newPage();
+    let after;
+    try { after = await find(); } finally { await probe.close().catch(() => {}); }
+    if (!after) return fail('复核未找到目标邮箱，未记为成功');
+    if (login) return { ok: true, detail: '已在容器会话中复核目标邮箱' };
+    const current = new URL(page.url());
+    if (current.origin !== 'https://shell.cloud.google.com' || current.searchParams.get('authuser') !== String(after.authuser) || before.authuser !== after.authuser) {
+      return fail('无法确认终端仍属于目标账号，未记为成功');
+    }
+    const text = await readText(page);
+    const state = classifyCloudShellPage(current.href, text);
+    if (state !== 'clean' || /cloud shell is (?:loading|provisioning)|start cloud shell|i agree to/i.test(text)) {
+      return fail(state === 'disabled' ? 'Cloud Shell 已被禁用' : '尚未确认终端可用；请在官方页面完成操作后重试');
+    }
+    return { ok: true, state: 'clean', source: 'operator', detail: '用户确认此账号的 Cloud Shell 终端已可用' };
+  } finally {
+    if (!handedOff && !page.isClosed()) await page.close().catch(() => {});
+  }
+}

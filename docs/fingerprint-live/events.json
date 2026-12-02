@@ -1,0 +1,157 @@
+{
+  "collectedReal": [
+    {
+      "type": "mousemove",
+      "isTrusted": true,
+      "timeStamp": 7891.900000002235,
+      "clientX": 1269,
+      "clientY": 187,
+      "screenX": 1365,
+      "screenY": 390,
+      "key": null,
+      "detail": 0
+    },
+    {
+      "type": "mousemove",
+      "isTrusted": true,
+      "timeStamp": 7902.10000000149,
+      "clientX": 1287,
+      "clientY": 187,
+      "screenX": 1383,
+      "screenY": 390,
+      "key": null,
+      "detail": 0
+    },
+    {
+      "type": "mousemove",
+      "isTrusted": true,
+      "timeStamp": 7905.800000000745,
+      "clientX": 1296,
+      "clientY": 187,
+      "screenX": 1392,
+      "screenY": 390,
+      "key": null,
+      "detail": 0
+    },
+    {
+      "type": "mousemove",
+      "isTrusted": true,
+      "timeStamp": 7906.10000000149,
+      "clientX": 180,
+      "clientY": 220,
+      "screenX": 276,
+      "screenY": 423,
+      "key": null,
+      "detail": 0
+    },
+    {
+      "type": "mousemove",
+      "isTrusted": true,
+      "timeStamp": 7915.300000000745,
+      "clientX": 1321,
+      "clientY": 189,
+      "screenX": 1417,
+      "screenY": 392,
+      "key": null,
+      "detail": 0
+    },
+    {
+      "type": "mousemove",
+      "isTrusted": true,
+      "timeStamp": 7917.300000000745,
+      "clientX": 1327,
+      "clientY": 190,
+      "screenX": 1423,
+      "screenY": 393,
+      "key": null,
+      "detail": 0
+    },
+    {
+      "type": "mousemove",
+      "isTrusted": true,
+      "timeStamp": 7917.60000000149,
+      "clientX": 240,
+      "clientY": 260,
+      "screenX": 336,
+      "screenY": 463,
+      "key": null,
+      "detail": 0
+    },
+    {
+      "type": "mousemove",
+      "isTrusted": true,
+      "timeStamp": 7926.60000000149,
+      "clientX": 1360,
+      "clientY": 194,
+      "screenX": 1456,
+      "screenY": 397,
+      "key": null,
+      "detail": 0
+    },
+    {
+      "type": "mousemove",
+      "isTrusted": true,
+      "timeStamp": 7929.10000000149,
+      "clientX": 1364,
+      "clientY": 194,
+      "screenX": 1460,
+      "screenY": 397,
+      "key": null,
+      "detail": 0
+    },
+    {
+      "type": "mousedown",
+      "isTrusted": true,
+      "timeStamp": 7930.699999999255,
+      "clientX": 240,
+      "clientY": 260,
+      "screenX": 336,
+      "screenY": 463,
+      "key": null,
+      "detail": 1
+    },
+    {
+      "type": "keydown",
+      "isTrusted": true,
+      "timeStamp": 7934.10000000149,
+      "clientX": null,
+      "clientY": null,
+      "screenX": null,
+      "screenY": null,
+      "key": "Shift",
+      "detail": 0
+    },
+    {
+      "type": "keydown",
+      "isTrusted": true,
+      "timeStamp": 7935.300000000745,
+      "clientX": null,
+      "clientY": null,
+      "screenX": null,
+      "screenY": null,
+      "key": "a",
+      "detail": 0
+    }
+  ],
+  "synthetic": {
+    "syntheticClick": {
+      "type": "click",
+      "isTrusted": false,
+      "screenX": 0,
+      "clientX": 0
+    },
+    "deltaScreenClient": {
+      "screenMinusClientX": 96,
+      "screenMinusClientY": 203,
+      "windowScreenX": 0,
+      "windowScreenY": 0
+    },
+    "visibility": {
+      "hidden": false,
+      "state": "visible",
+      "hasFocus": true
+    },
+    "webdriverAfterInput": false
+  },
+  "beforeCount": 2
+}

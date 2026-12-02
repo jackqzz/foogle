@@ -1,0 +1,61 @@
+// Read-only proof for ONE account in a shared browser. Cookies, a requested
+// authuser, the account chooser and arbitrary body text are not identity proof.
+const details = {
+  signed_out: '账号页转到登录入口，未确认目标会话',
+  verification: '账号页要求验证身份，请由账号持有人在官方页面确认',
+  different_account: '页面当前账号不是目标邮箱，未确认目标会话',
+  no_identity: '未读到可信的当前账号标识，请稍后点「核对」',
+  unavailable: '独立核对标签不可用或加载超时，请稍后点「核对」',
+  wrong_container: '子号容器不匹配或归属已改变，未操作共享窗口'
+};
+export function unconfirmedSession(reason) {
+  return { ok: false, state: 'session_unconfirmed', reason, detail: details[reason] };
+}
+
+// Runs inside the top-level account page. The exact origin and the visible
+// account control are checked in the same DOM read as the slot, never from an
+// address copied out of a query, footer, recovery email or account chooser.
+function activeAccountMarker(expected) {
+  if (location.origin !== 'https://myaccount.google.com') return false;
+  const found = new Set();
+  for (const el of document.querySelectorAll('a[role="button"][aria-label*="@"][href]')) {
+    if (!el.closest('header, [role="banner"], #gb') || !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') continue;
+    const link = new URL(el.href, location.href);
+    if (link.origin !== 'https://accounts.google.com' || link.pathname !== '/SignOutOptions') continue;
+    const emails = (el.getAttribute('aria-label') || '').match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || [];
+    for (const email of emails) found.add(email.toLowerCase());
+  }
+  if (!found.size) return false; // wait for the authenticated header to render
+  if (found.size !== 1 || !found.has(expected)) return { matches: false };
+  const slot = /^\/u\/(\d+)(?:\/|$)/.exec(location.pathname)?.[1];
+  return { matches: true, authuser: slot !== undefined && Number.isSafeInteger(+slot) ? +slot : null };
+}
+
+export async function verifyContainerAccount(context, email) {
+  const expected = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(expected)) return unconfirmedSession('no_identity');
+  let page;
+  try {
+    page = await context.newPage(); // no fallback to the operator's tab
+    /* 无扫描预检（逐槽串门会在死号/封禁号上留活动痕迹，连坐实证——已废除名单扫描）。
+       ?authuser=<email> 在会话活着时准确路由到目标槽；无会话时回落默认槽——
+       用 header marker 复核区分：读到目标=在线；读到别人=回落（无会话，该走登录）。 */
+    const destination = new URL('https://myaccount.google.com/');
+    destination.searchParams.set('authuser', expected);
+    await page.goto(destination.href, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    const landing0 = new URL(page.url());
+    if (landing0.origin === 'https://accounts.google.com') {
+      return unconfirmedSession(/^(?:\/(?:v\d+\/)?signin(?:\/v\d+)?\/identifier|\/ServiceLogin|\/AccountChooser)\/?$/i.test(landing0.pathname) ? 'signed_out' : 'verification');
+    }
+    if (landing0.origin !== 'https://myaccount.google.com') return unconfirmedSession('no_identity');
+    const handle0 = await page.waitForFunction(activeAccountMarker, expected, { timeout: 5000, polling: 150 });
+    let m0;
+    try { m0 = await handle0.jsonValue(); } finally { await handle0.dispose(); }
+    if (!m0?.matches) return unconfirmedSession('signed_out'); // 回落默认槽=无活会话，该登录（不是别人在线）
+    return { ok: true, state: 'logged_in', email: expected, authuser: m0.authuser, detail: '已在容器账号页核对目标邮箱' };
+  } catch {
+    return unconfirmedSession('unavailable');
+  } finally {
+    if (page) await page.close().catch(() => {});
+  }
+}

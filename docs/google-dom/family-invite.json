@@ -1,0 +1,412 @@
+{
+  "name": "family-invite",
+  "requestedUrl": "https://families.google.com/family/invite",
+  "at": "2026-12-01T14:02:59.418Z",
+  "browser": "157.0.8103.81",
+  "headless": true,
+  "screenshot": "C:\\Users\\11818\\Documents\\ChatGPT\\gugugaga\\docs\\google-dom\\family-invite.png",
+  "url": "https://families.google.com/family/invite",
+  "title": "Error 404 (未找到)!!1",
+  "hasLoginForm": false,
+  "counts": {
+    "input": 0,
+    "button": 0,
+    "link": 0,
+    "form": 0,
+    "recaptchaFrame": 0
+  },
+  "inputs": [],
+  "buttons": [],
+  "links": [],
+  "forms": [],
+  "antiSignals": {
+    "hits": [],
+    "recaptchaFrames": []
+  },
+  "selResults": {
+    "emailInput": [
+      {
+        "sel": "input[type=\"email\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#identifierId",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[name=\"identifier\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "emailNext": [
+      {
+        "sel": "#identifierNext button",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#identifierNext",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"下一步\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"Next\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "passwordInput": [
+      {
+        "sel": "input[type=\"password\"]:not([aria-hidden=\"true\"])",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#password input[name=\"Passwd\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[name=\"Passwd\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[type=\"password\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "passwordNext": [
+      {
+        "sel": "#passwordNext button",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#passwordNext",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"下一步\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"Next\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "totpInput": [
+      {
+        "sel": "input[name=\"totpPin\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#totpPin",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[id=\"idvPin\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[aria-label*=\"验证码\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[aria-label*=\"code\" i]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[type=\"tel\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "totpNext": [
+      {
+        "sel": "#totpNext button",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#totpNext",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"下一步\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"Next\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"验证\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "accountTile": [
+      {
+        "sel": "div[data-identifier]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "li[data-identifier]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "div[jsname=\"PLP4Pd\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ]
+  },
+  "needleResults": {
+    "badPassword": [
+      {
+        "needle": "密码不正确",
+        "hit": false
+      },
+      {
+        "needle": "您输入的密码不正确",
+        "hit": false
+      },
+      {
+        "needle": "Wrong password",
+        "hit": false
+      },
+      {
+        "needle": "Incorrect password",
+        "hit": false
+      },
+      {
+        "needle": "密码错误",
+        "hit": false
+      }
+    ],
+    "noAccount": [
+      {
+        "needle": "找不到您的 Google 账号",
+        "hit": false
+      },
+      {
+        "needle": "找不到该 Google 账号",
+        "hit": false
+      },
+      {
+        "needle": "Couldn't find your Google Account",
+        "hit": false
+      },
+      {
+        "needle": "输入有效的电子邮件",
+        "hit": false
+      }
+    ],
+    "blocked": [
+      {
+        "needle": "此浏览器或应用可能不安全",
+        "hit": false
+      },
+      {
+        "needle": "This browser or app may not be secure",
+        "hit": false
+      },
+      {
+        "needle": "无法验证此浏览器",
+        "hit": false
+      },
+      {
+        "needle": "Couldn't sign you in",
+        "hit": false
+      },
+      {
+        "needle": "无法让您登录",
+        "hit": false
+      }
+    ],
+    "suspended": [
+      {
+        "needle": "您的账号已停用",
+        "hit": false
+      },
+      {
+        "needle": "Account disabled",
+        "hit": false
+      },
+      {
+        "needle": "账号已被停用",
+        "hit": false
+      },
+      {
+        "needle": "您的账号已被暂停",
+        "hit": false
+      }
+    ],
+    "suspicious": [
+      {
+        "needle": "异常活动",
+        "hit": false
+      },
+      {
+        "needle": "unusual activity",
+        "hit": false
+      },
+      {
+        "needle": "可疑活动",
+        "hit": false
+      },
+      {
+        "needle": "为了帮助保护您的账号",
+        "hit": false
+      }
+    ],
+    "verify": [
+      {
+        "needle": "确认是您本人",
+        "hit": false
+      },
+      {
+        "needle": "Verify it",
+        "hit": false
+      },
+      {
+        "needle": "Verify it's you",
+        "hit": false
+      },
+      {
+        "needle": "使用您的手机",
+        "hit": false
+      },
+      {
+        "needle": "检查您的手机",
+        "hit": false
+      },
+      {
+        "needle": "两步验证",
+        "hit": false
+      },
+      {
+        "needle": "2-Step Verification",
+        "hit": false
+      },
+      {
+        "needle": "输入您收到的验证码",
+        "hit": false
+      },
+      {
+        "needle": "安全检查",
+        "hit": false
+      },
+      {
+        "needle": "Security check",
+        "hit": false
+      }
+    ],
+    "captcha": [
+      {
+        "needle": "输入您看到的字符",
+        "hit": false
+      },
+      {
+        "needle": "unusual traffic",
+        "hit": false
+      },
+      {
+        "needle": "异常流量",
+        "hit": false
+      },
+      {
+        "needle": "不是机器人",
+        "hit": false
+      },
+      {
+        "needle": "reCAPTCHA",
+        "hit": false
+      },
+      {
+        "needle": "确认您不是机器人",
+        "hit": false
+      }
+    ],
+    "otpPage": [
+      {
+        "needle": "身份验证器",
+        "hit": false
+      },
+      {
+        "needle": "Authenticator",
+        "hit": false
+      },
+      {
+        "needle": "输入验证码",
+        "hit": false
+      },
+      {
+        "needle": "Enter the code",
+        "hit": false
+      },
+      {
+        "needle": "获取验证码",
+        "hit": false
+      }
+    ]
+  },
+  "bodyTextSample": "404. 出现了错误。\n\n在此服务器上找不到请求的网址。 这就是我们所知道的全部信息。",
+  "frames": [
+    "https://families.google.com/family/invite"
+  ],
+  "finalUrl": "https://families.google.com/family/invite",
+  "httpOk": true
+}

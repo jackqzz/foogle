@@ -1,0 +1,3720 @@
+{
+  "meta": {
+    "startedAt": "2026-12-01T15:09:50.397Z",
+    "account": "mahammadrian@gmail.com",
+    "node": "v24.21.0",
+    "os": {
+      "platform": "win32",
+      "release": "10.0.26300",
+      "arch": "x64",
+      "cpus": 16,
+      "totalmemGB": 63.66,
+      "hostname": "yumib650"
+    },
+    "loadavg": [
+      0,
+      0,
+      0
+    ],
+    "kind": "sidecar",
+    "sidecarPort": 9300,
+    "fp": {
+      "seed": "d34458a2ef83b6f9",
+      "seedInt": 3544471714,
+      "browser": "chrome",
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "uaMajor": 157,
+      "brands": [
+        {
+          "brand": "Not_A Brand",
+          "version": "22"
+        },
+        {
+          "brand": "Chromium",
+          "version": "157"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "157"
+        }
+      ],
+      "fullVersion": "157.0.8103.81",
+      "platform": "Win32",
+      "platformHeader": "Windows",
+      "uaPlatformJson": "\"Windows\"",
+      "osVersion": "10.0.0",
+      "architecture": "x86",
+      "bitness": "64",
+      "locale": "zh-CN",
+      "languages": [
+        "zh-CN",
+        "zh"
+      ],
+      "acceptLanguage": "zh-CN,zh",
+      "timezone": "Asia/Shanghai",
+      "timezoneSource": "lang",
+      "proxyCountry": "",
+      "geoConsistency": {
+        "ok": true,
+        "level": "ok",
+        "reasons": []
+      },
+      "screen": {
+        "width": 1440,
+        "height": 900,
+        "availWidth": 1440,
+        "availHeight": 881,
+        "colorDepth": 24,
+        "pixelDepth": 24
+      },
+      "screenOrientation": {
+        "type": "landscape-primary",
+        "angle": 0
+      },
+      "viewport": {
+        "width": 1384,
+        "height": 791
+      },
+      "outer": {
+        "width": 1384,
+        "height": 880
+      },
+      "windowPos": {
+        "x": 0,
+        "y": 0
+      },
+      "hardwareConcurrency": 16,
+      "deviceMemory": 32,
+      "maxTouchPoints": 0,
+      "doNotTrack": null,
+      "pdfViewerEnabled": true,
+      "webgl": {
+        "vendor": "",
+        "renderer": "",
+        "spoof": false,
+        "maxTextureSize": 16384,
+        "maxRenderbufferSize": 16384,
+        "maxViewport": [
+          16384,
+          16384
+        ],
+        "maxVertexAttribs": 16,
+        "maxVertexUniformVectors": 4095,
+        "maxVaryingVectors": 30,
+        "maxFragmentUniformVectors": 1023,
+        "maxCombinedTextureImageUnits": 32,
+        "maxTextureImageUnits": 16,
+        "maxVertexTextureImageUnits": 16,
+        "aliasedLineWidthRange": [
+          1,
+          1
+        ],
+        "aliasedPointSizeRange": [
+          1,
+          1024
+        ],
+        "maxCubeMapTextureSize": 16384,
+        "maxCombinedUniformVectors": 4096,
+        "extensions": [
+          "ANGLE_instanced_arrays",
+          "EXT_blend_minmax",
+          "EXT_clip_control",
+          "EXT_color_buffer_half_float",
+          "EXT_depth_clamp",
+          "EXT_disjoint_timer_query",
+          "EXT_float_blend",
+          "EXT_frag_depth",
+          "EXT_polygon_offset_clamp",
+          "EXT_shader_texture_lod",
+          "EXT_texture_compression_bptc",
+          "EXT_texture_compression_rgtc",
+          "EXT_texture_filter_anisotropic",
+          "EXT_texture_mirror_clamp_to_edge",
+          "EXT_sRGB",
+          "KHR_parallel_shader_compile",
+          "OES_element_index_uint",
+          "OES_fbo_render_mipmap",
+          "OES_standard_derivatives",
+          "OES_texture_float",
+          "OES_texture_float_linear",
+          "OES_texture_half_float",
+          "OES_texture_half_float_linear",
+          "OES_vertex_array_object",
+          "WEBGL_blend_func_extended",
+          "WEBGL_color_buffer_float",
+          "WEBGL_compressed_texture_s3tc",
+          "WEBGL_compressed_texture_s3tc_srgb",
+          "WEBGL_debug_renderer_info",
+          "WEBGL_debug_shaders",
+          "WEBGL_depth_texture",
+          "WEBGL_draw_buffers",
+          "WEBGL_lose_context",
+          "WEBGL_multi_draw",
+          "WEBGL_polygon_mode"
+        ],
+        "shaderPrecision": {
+          "vertex": [
+            127,
+            127,
+            23
+          ],
+          "fragment": [
+            [
+              127,
+              127,
+              23
+            ],
+            [
+              127,
+              127,
+              23
+            ],
+            [
+              127,
+              127,
+              23
+            ]
+          ]
+        }
+      },
+      "connection": {
+        "effectiveType": "3g",
+        "rtt": 200,
+        "downlink": 6.2
+      },
+      "voices": [
+        {
+          "voiceURI": "Microsoft Huihui - Chinese (Simplified, PRC)",
+          "name": "Microsoft Huihui - Chinese (Simplified, PRC)",
+          "lang": "zh-CN",
+          "localService": true,
+          "default": true
+        },
+        {
+          "voiceURI": "Microsoft Yaoyao - Chinese (Simplified, PRC)",
+          "name": "Microsoft Yaoyao - Chinese (Simplified, PRC)",
+          "lang": "zh-CN",
+          "localService": true,
+          "default": false
+        },
+        {
+          "voiceURI": "Google 普通话（中国大陆）",
+          "name": "Google 普通话（中国大陆）",
+          "lang": "zh-CN",
+          "localService": false,
+          "default": false
+        },
+        {
+          "voiceURI": "Microsoft Zira - English (United States)",
+          "name": "Microsoft Zira - English (United States)",
+          "lang": "en-US",
+          "localService": true,
+          "default": false
+        },
+        {
+          "voiceURI": "Microsoft David - English (United States)",
+          "name": "Microsoft David - English (United States)",
+          "lang": "en-US",
+          "localService": true,
+          "default": false
+        },
+        {
+          "voiceURI": "Google US English",
+          "name": "Google US English",
+          "lang": "en-US",
+          "localService": false,
+          "default": false
+        }
+      ],
+      "devices": [
+        {
+          "kind": "audioinput",
+          "label": "麦克风 (Realtek(R) Audio)",
+          "deviceId": "b2bbf5efd6e4774ec0b16289a47bc34b006ccbe439da4147d6872cd4b368cd03",
+          "groupId": "77073636a0c1388e8933daf0d3fa97354d91dcf061275a2c8095e3096e779564"
+        },
+        {
+          "kind": "audiooutput",
+          "label": "扬声器 (Realtek(R) Audio)",
+          "deviceId": "3fbb9899175981228684fff77981929436f4a7650de3b32165547e9d94e6353c",
+          "groupId": "35ac0162018f1a5379dd3424f82919c1979fbbd721686d1b95a095af5f1f17d0"
+        },
+        {
+          "kind": "videoinput",
+          "label": "HD Webcam",
+          "deviceId": "5749964d66bc3bfda605d26b67cf39d8e729e5d4f18642c78635a292d3d2c6ae",
+          "groupId": "b9b2615477cf4e7f6d2aeeec47dd2bf8f3a0a90b9b666b930caf5cb7600ebc51"
+        }
+      ],
+      "battery": {
+        "charging": false,
+        "chargingTime": 0,
+        "dischargingTime": null,
+        "level": 0.73
+      },
+      "notificationPermission": "default",
+      "canvasSeed": 1630855334,
+      "audioSeed": 1583648888,
+      "textSeed": 635446717,
+      "deviceScaleFactor": 1
+    }
+  },
+  "vectors": {
+    "navigator": {
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "appVersion": "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "appName": "Netscape",
+      "appCodeName": "Mozilla",
+      "product": "Gecko",
+      "productSub": "20030107",
+      "vendor": "Google Inc.",
+      "vendorSub": "",
+      "platform": "Win32",
+      "language": "zh-CN",
+      "languages": [
+        "zh-CN",
+        "zh"
+      ],
+      "hardwareConcurrency": 16,
+      "deviceMemory": 32,
+      "maxTouchPoints": 0,
+      "webdriver": false,
+      "doNotTrack": null,
+      "cookieEnabled": true,
+      "onLine": true,
+      "pdfViewerEnabled": true,
+      "javaEnabled": false,
+      "plugins": {
+        "count": 5,
+        "items": [
+          {
+            "name": "PDF Viewer",
+            "filename": "internal-pdf-viewer",
+            "description": "Portable Document Format",
+            "mimeCount": 1
+          },
+          {
+            "name": "Chrome PDF Viewer",
+            "filename": "internal-pdf-viewer",
+            "description": "Portable Document Format",
+            "mimeCount": 1
+          },
+          {
+            "name": "Chromium PDF Viewer",
+            "filename": "internal-pdf-viewer",
+            "description": "Portable Document Format",
+            "mimeCount": 1
+          },
+          {
+            "name": "Microsoft Edge PDF Viewer",
+            "filename": "internal-pdf-viewer",
+            "description": "Portable Document Format",
+            "mimeCount": 1
+          },
+          {
+            "name": "WebKit built-in PDF",
+            "filename": "internal-pdf-viewer",
+            "description": "Portable Document Format",
+            "mimeCount": 1
+          }
+        ]
+      },
+      "mimeTypes": {
+        "count": 2,
+        "items": [
+          "application/pdf|pdf",
+          "text/pdf|pdf"
+        ]
+      }
+    },
+    "uaCh": {
+      "exists": true,
+      "brands": [
+        {
+          "brand": "Not_A Brand",
+          "version": "22"
+        },
+        {
+          "brand": "Chromium",
+          "version": "157"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "157"
+        }
+      ],
+      "mobile": false,
+      "platform": "Windows",
+      "toJSON": {
+        "brands": [
+          {
+            "brand": "Not_A Brand",
+            "version": "22"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157"
+          }
+        ],
+        "mobile": false,
+        "platform": "Windows"
+      },
+      "high": {
+        "architecture": "x86",
+        "bitness": "64",
+        "brands": [
+          {
+            "brand": "Not_A Brand",
+            "version": "22"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157"
+          }
+        ],
+        "formFactors": [
+          "Desktop"
+        ],
+        "fullVersionList": [
+          {
+            "brand": "Not_A Brand",
+            "version": "22"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157.0.8103.81"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157.0.8103.81"
+          }
+        ],
+        "mobile": false,
+        "model": "",
+        "platform": "Windows",
+        "platformVersion": "10.0.0",
+        "uaFullVersion": "157.0.8103.81",
+        "wow64": false
+      },
+      "highErr": null
+    },
+    "screen": {
+      "width": 1440,
+      "height": 900,
+      "availWidth": 1440,
+      "availHeight": 881,
+      "availLeft": 0,
+      "availTop": 0,
+      "colorDepth": 24,
+      "pixelDepth": 24,
+      "isExtended": true,
+      "orientation": {
+        "type": "landscape-primary",
+        "angle": 0
+      },
+      "devicePixelRatio": 1,
+      "outerWidth": 1384,
+      "outerHeight": 880,
+      "innerWidth": 1368,
+      "innerHeight": 640,
+      "screenX": 0,
+      "screenY": 0,
+      "screenLeft": 0,
+      "screenTop": 0,
+      "clientWidth": 1368,
+      "clientHeight": 640,
+      "visualViewport": {
+        "width": 1368,
+        "height": 640,
+        "scale": 1
+      },
+      "mediaQueries": {
+        "min-width:1536px": false,
+        "min-width:1537px": false,
+        "device-width": false,
+        "device-height": false,
+        "resolution:1dppx": true,
+        "prefers-color-scheme:dark": false,
+        "pointer:fine": true,
+        "hover:hover": true,
+        "any-pointer:coarse": true
+      },
+      "deviceWidthMatches": [
+        1920
+      ],
+      "deviceHeightMatches": [
+        1080
+      ]
+    },
+    "intl": {
+      "dateTimeFormatResolved": {
+        "locale": "zh-CN",
+        "calendar": "gregory",
+        "numberingSystem": "latn",
+        "timeZone": "Asia/Shanghai",
+        "year": "numeric",
+        "month": "numeric",
+        "day": "numeric"
+      },
+      "timeZoneOffsetMin": -480,
+      "formatJan1_2026": "2026/1/1",
+      "formatNow": "2026/12/1",
+      "numberFormatResolved": {
+        "locale": "zh-CN",
+        "numberingSystem": "latn",
+        "style": "decimal",
+        "minimumIntegerDigits": 1,
+        "minimumFractionDigits": 0,
+        "maximumFractionDigits": 3,
+        "useGrouping": "auto",
+        "notation": "standard",
+        "signDisplay": "auto",
+        "roundingIncrement": 1,
+        "roundingMode": "halfExpand",
+        "roundingPriority": "auto",
+        "trailingZeroDisplay": "auto"
+      },
+      "numberFormatSample": "1,234,567.891",
+      "collatorResolved": {
+        "locale": "zh-CN",
+        "usage": "sort",
+        "sensitivity": "variant",
+        "ignorePunctuation": false,
+        "collation": "pinyin",
+        "numeric": false,
+        "caseFirst": "false"
+      },
+      "pluralRulesResolved": {
+        "locale": "zh-CN",
+        "type": "cardinal",
+        "notation": "standard",
+        "minimumIntegerDigits": 1,
+        "minimumFractionDigits": 0,
+        "maximumFractionDigits": 3,
+        "pluralCategories": [
+          "other"
+        ],
+        "roundingIncrement": 1,
+        "roundingMode": "halfExpand",
+        "roundingPriority": "auto",
+        "trailingZeroDisplay": "auto"
+      },
+      "relativeTimeResolved": {
+        "locale": "zh-CN",
+        "style": "long",
+        "numeric": "always",
+        "numberingSystem": "latn"
+      },
+      "localeList": [
+        "zh-CN",
+        "en-US",
+        "en-GB",
+        "ja-JP"
+      ],
+      "ianaTimezoneListed": 418
+    },
+    "webgl": {
+      "available": true,
+      "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
+      "shadingLanguageVersion": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)",
+      "vendor": "Google Inc. (NVIDIA)",
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "unmaskedVendor": "Google Inc. (NVIDIA)",
+      "unmaskedRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "MAX_TEXTURE_SIZE": 16384,
+      "MAX_RENDERBUFFER_SIZE": 16384,
+      "MAX_CUBE_MAP_TEXTURE_SIZE": 16384,
+      "MAX_VIEWPORT_DIMS": [
+        32767,
+        32767
+      ],
+      "MAX_VERTEX_ATTRIBS": 16,
+      "ALIASED_LINE_WIDTH_RANGE": [
+        1,
+        1
+      ],
+      "ALIASED_POINT_SIZE_RANGE": [
+        1,
+        1024
+      ],
+      "precisionHighFloat": "127/127/23",
+      "extensionCount": 35,
+      "extensions": [
+        "ANGLE_instanced_arrays",
+        "EXT_blend_minmax",
+        "EXT_clip_control",
+        "EXT_color_buffer_half_float",
+        "EXT_depth_clamp",
+        "EXT_disjoint_timer_query",
+        "EXT_float_blend",
+        "EXT_frag_depth",
+        "EXT_polygon_offset_clamp",
+        "EXT_shader_texture_lod",
+        "EXT_texture_compression_bptc",
+        "EXT_texture_compression_rgtc",
+        "EXT_texture_filter_anisotropic",
+        "EXT_texture_mirror_clamp_to_edge",
+        "EXT_sRGB",
+        "KHR_parallel_shader_compile",
+        "OES_element_index_uint",
+        "OES_fbo_render_mipmap",
+        "OES_standard_derivatives",
+        "OES_texture_float",
+        "OES_texture_float_linear",
+        "OES_texture_half_float",
+        "OES_texture_half_float_linear",
+        "OES_vertex_array_object",
+        "WEBGL_blend_func_extended",
+        "WEBGL_color_buffer_float",
+        "WEBGL_compressed_texture_s3tc",
+        "WEBGL_compressed_texture_s3tc_srgb",
+        "WEBGL_debug_renderer_info",
+        "WEBGL_debug_shaders",
+        "WEBGL_depth_texture",
+        "WEBGL_draw_buffers",
+        "WEBGL_lose_context",
+        "WEBGL_multi_draw",
+        "WEBGL_polygon_mode"
+      ],
+      "isSwiftShader": false,
+      "isSoftwareByVendor": false,
+      "getParameterNative": true,
+      "contextAttributes": {
+        "alpha": true,
+        "antialias": true,
+        "depth": true,
+        "desynchronized": false,
+        "failIfMajorPerformanceCaveat": false,
+        "powerPreference": "default",
+        "premultipliedAlpha": true,
+        "preserveDrawingBuffer": false,
+        "stencil": false,
+        "xrCompatible": false
+      },
+      "webgl2": {
+        "available": true,
+        "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "maxTexture": 16384
+      }
+    },
+    "canvas": {
+      "dataURLLength": 3758,
+      "dataURLTail": "DsPX3ncEPgAAAP//od4tbQAAAAZJREFUAwBD2b21V/sF9AAAAABJRU5ErkJggg==",
+      "dataURL": "data:image/png;base64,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",
+      "pixelsSha256": "a40c247bf0c8bd3f469bec694842956bc2827e43ce359663bbaf2e46853ebba8",
+      "text": {
+        "measureWidth": "77.251395546875",
+        "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAPAAAAA8CAYAAABYfzddAAAKpUlEQVR4Aeyaf4xUVxXHP28XWsACiyYKhabbhtSAkNRUMSr4R0OWBGui/GgqGirI/oCKpRSwVIx/iFQBLbQpsLNYbGqwgdLoPxgpMTHd1BYlNSo0mIogbKlR3IVSKMLu9Hzf7pudGWaW2WVmdmb33Lzz7rvnnnvuud/3vvPOfbsV8TriLgMXA7wMaAQqBvTqfHGOwABHwAk8wG+wL29gI+AEHtj3N/Pq6hqHUhubScP2KZkNrqOtaxxt47/CN3ZVXcfSuwuMwGAmcIGhLWH3V4cMI4h/n3jwZfpS2iurbPxGbvr/or4M9zH5Q+AaAq9nNgGNoexkOtVs4CU+STkXxa91tFBFrkW2C1jCuwzLdUhe7Q5RTRVbEtinr6Ff4/vZkpNG4L3EqaeucRxe+g2BFALrodlMDfvYEd6bJTRzgseZwxuUc1H8Wsd42si1rGYepxiTq3nB7dLXkHN89TsaqN+xK0WGXtluAd9FPJiboo/sljTdY/2gOtKl1x0Vkwk4ZkTecI2PusZtLN12Z+jDTwVFIIXABZ3JnfcPAh0VXzCi3p3j5CPMdh6V7ben2MeDStPPMun2U9HRauT9X5fdUOubbdLd39XhVWERSBBYKdpnWMs5hjOXBmawmmN8jGq6U2il1zNMv8YsojRbaZ7e3CQV+Urul326nXxFNqo1JnKhtDWaR+OifqW0kUgnkZ3so7Hy+0WWI736ZS/fWofSTtmqTzGplo1E1+qT6PqXfJpmJnIbPyJ9fdFcqiN7+YhEc6pP0kIVmlsx0FWiMcl2miNaq/y8SOdLsGtImErLj+5Jb+ILxwfxfTQ2LErIlaFLTf93I2CqPoivNP1Zk85jZ+3hcEysfqEpNpmcZcTFZaEu2V8Qf8r6rposD/ti9cvYvuy4tf0oMAIJAs/hDV7nCUZziX3s4BU2cQuXr5leD/VpxqDtz3keZiotPMp89FDKWA/qYh5EvmTzLM+Zpxp1JWQ9s1GqHtmo1hjpE0Z2EWMGB9iC/Cg+rIhYVoU6za/r2SxPzK/2fqYwiyOhzW52SnWNbKKGRzgY2mj+vzKerdzLSN5Ha/8qf2Q6b3GKx5jGCTIVrVlz30YrilEiX5o/fS2Zxke6Q1RTwwpW2Wrl4zTfYQ/3oB9T0oruSa7xpQ29sWZ75UsQv5ULt3wp1VE8oKPim6b7Cx9677DVfhQRgQSBc53zds6yiRdDcz3sIoEe/jcZix7oJ5mJHsTooRfxRIZwgJ1aqEIfx5JtZKu29Oqnq8zmb6ivqxlW6fP/hL1o/peZFPbrJJtFvKrLrKKYFJsMNIfm+i2fQGuQLhfRmv/Fh1nBQaIyiXfQj9pRbo1U1623MDMc8zC/C23H08ZP2UtJlfDDFbZ3jn+PZc+MTcRW2/RZu77PZCNPrrxktR9FRKCit3PpbTOK9zMOe5OxiEyTOZPSP4/Difbr3EEbI6jhKMlF7TgByQSezNvJJuH15ziOHvCwYaduwoyzVufRU4ydFpDJd9SXay3in2QtqvUWVQo8iq00MzFXF7zLME4xhlkcYSTduE6gFWVDOTvqyTAejLS/+Y5PSGX7OOLcRLr+6hARszKrq8s3P0/AWdorn2D+npvCvwMH8U3m5zc2ptnEjyIj0GsC5yO+cwxH++2ARnseOkVt6fPhv1g+RD7tR7UOxa+3uNL66byVcwjnGRYSOH2AfqSquJiu7mt7jaW5pxMSxI8Z8NPMWaq+ouNPpptgkvn4+aI22zevNcLex5jWdQy9stUMq6xeR6z+il2XwzGgYuwXAuvNor1inHqSpY0VTCPzfpMs5XwWAmQx75NaWUE1G+yZ7/yxEWG111farowjWstuMu+3e5pU2YwyhnQbzdnGiHR1xrZsM8WXMA4s7Y3VB0ayTrk6ZJT1NRMPFiV06q/oEHlPWl/2o7HhDzZuhRk8ZmS+166/xraH3rG2H/2AQF4JnCmd1ZqSv6hOoFUq9CEsvOg6iRB6CPUwdqkyVq9yJ8k2ulbqXcPRjPb5UI6njRM8TvKPjfbPRxmH9rtaN10l2kZ0NROVbKNG8o+O0mYROH3/LXzOMTwa0mOdLb5wUFPdAvsyvD68Tj9VdJxPUe1Y2mKErjZ7+2CV0tPd0N93g/hyU7SZjDZZg/610i78KD4CeSWwHsZHOMhmajhENSoipr4cV3Ex3LvqDbuKAyzmQSIbkXAl81lCc2ijcdnkJB9hNfPCbqWwjzKfz/MP5DdUFvE0mTM0M5GXmRTOGsUj4mlfq3b0hk0mqOLXOsJBdtJHML3J9RXcmkR46LpkRCSta1xv+98/W0xnLG2eZCl5jb2FlYofp37HQtsXZ98/2yA/8o9AXgms8PRm0p+OtCcMaETEfIoX1JWQdexnFQeIbCbwY0Re6RNGWS60vxRB5HsUW9Hbaze9T12zuE+oI1JpDv0IJTqSLrTWH/Br5tJAFM8sjqAv3CKw3rT6UXuBJtSWL9lN5u3QJnI1jROGxhY2UxP6ER73c5jRXCJbySW+bGNz19ufiOoap1Ib221j/m3ygMk8YnVzeOZbZ9lZ+xpDrt5tuueIB9tsX9xib+PvmowznR9FQCCFwNM4gfahejCxEqVmUXsd+3mFTeihtO7wUJ/GaGyosJN0Ubqp1FOEE9H0NrLu8BBZIxvVaocddpJ/zZOsM3XiECE0RpJOXo3RWPmIBigexaH1SK9+2UX9quVHevWrrfVoXZpD46XLJPIjm0jUlq9oPo3RvGqn28hO/ZLk+WS3kX1o/mhu1fIhX1hJtlefqfJ/1DZ93Zy+RtBxl9UP0Drm48TqD0AQJyrbHrpgupXWVMr1tNVKr3/PkqY77NqPAiOQQuAbnauFKqrZwAJ7n9JVpNPfd/VmisjR1eVVfyHw7OILXBk6hxEX9eef7FE01f6CS8M/SqzhU0bSX7H3/vasxrH6/5rND4nVjePmy1Pt7fzPrLbekTcE8krg8bSxhxj7mRKmgkoXJ5B7eoyXIiFgb9Bdi/9z/X+8MLvnF77Xu6BszNPfvty7MW7dVwTySmAFkZzaKRWUKK1U342KUs7kNPdG/fl4R6DcEcg7gcsdkOzxe48jUHoIOIFL7554RI5Azgg4gXOGyg0dgdJDoCKIEbgMXAxK75HziPKJgL+B84nmgPXlCytVBJzApXpnPC5HIAcEnMA5gOQmjkCpIuAELtU743E5Ajkg4ATOASQ3GcwIlPbancClfX88OkegRwScwD3C452OQGkj4AQu7fvj0TkCPSLgBO4RHu90BEobgcISuLTX7tE5AmWPgBO47G+hL2AwI+AEHsx339de9gg4gcv+FvoCBjMCTuBC3X336wgUAQEncBFA9ikcgUIh4AQuFLLu1xEoAgJO4CKA7FM4AoVCwAlcKGQHs19fe9EQcAIXDWqfyBHIPwJO4Pxj6h4dgaIh4AQuGtQ+kSOQfwScwPnH1D0OZgSKvHYncJEB9+kcgXwi4ATOJ5ruyxEoMgJO4CID7tM5AvlEwAmcTzTdlyNQZARKisBFXrtP5wiUPQJO4LK/hb6AwYyAE3gw331fe9kj4AQu+1voCxjMCDiBS+TuexiOQF8QcAL3BTUf4wiUCAJO4BK5ER6GI9AXBJzAfUHNxzgCJYKAE7hEbsRgDsPX3ncEPgAAAP//od4tbQAAAAZJREFUAwBD2b21V/sF9AAAAABJRU5ErkJggg==",
+        "pixelsSha256": "f0f15d8700981e816c471132074c5bdfb9fe78e9307790701ab3dffbd2569da2"
+      },
+      "emoji": {
+        "dataURL": "data:image/png;base64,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"
+      },
+      "supported": {
+        "hasFilter": true,
+        "hasLetterSpacing": true
+      }
+    },
+    "audio": {
+      "available": true,
+      "sampleRate": 44100,
+      "sum_4500_5000": "101.45646752",
+      "sumRaw": 101.45646751567665,
+      "bufferSha256": "f5762da780dad82ca81825fb7e4735a4ed13d22e4fc22c825c056e7882927a5f",
+      "first16": [
+        1.0000000116860974e-7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tail8": [
+        0.3379148840904236,
+        0.3786492347717285,
+        0.39043670892715454,
+        0.3566058874130249,
+        0.3179718852043152,
+        0.2834058105945587,
+        0.24596107006072998,
+        0.20955505967140198
+      ],
+      "audioContextCtor": "AudioContext"
+    },
+    "fonts": {
+      "baseline": {
+        "monospace": 611.998975,
+        "sans-serif": 951.4472171875,
+        "serif": 1002.78461953125
+      },
+      "availableList": [
+        "Arial",
+        "Arial Black",
+        "Calibri",
+        "Cambria",
+        "Candara",
+        "Comic Sans MS",
+        "Consolas",
+        "Courier New",
+        "Georgia",
+        "Impact",
+        "Lucida Console",
+        "Microsoft YaHei",
+        "Microsoft YaHei UI",
+        "Malgun Gothic",
+        "MS Gothic",
+        "Palatino Linotype",
+        "Segoe UI",
+        "Tahoma",
+        "Times New Roman",
+        "Verdana",
+        "SimSun",
+        "SimHei",
+        "NSimSun",
+        "DengXian"
+      ],
+      "availableCount": 24,
+      "probeCount": 25,
+      "rows": {
+        "Arial": {
+          "available": true,
+          "widthFallbackMono": 884.84663125,
+          "widthFallbackSans": 884.84663125,
+          "deltaMono": 272.8477,
+          "fontsCheck": true
+        },
+        "Arial Black": {
+          "available": true,
+          "widthFallbackMono": 1025.2255375,
+          "widthFallbackSans": 1025.2255375,
+          "deltaMono": 413.2266,
+          "fontsCheck": true
+        },
+        "Calibri": {
+          "available": true,
+          "widthFallbackMono": 837.31538125,
+          "widthFallbackSans": 837.31538125,
+          "deltaMono": 225.3164,
+          "fontsCheck": true
+        },
+        "Cambria": {
+          "available": true,
+          "widthFallbackMono": 873.73725625,
+          "widthFallbackSans": 873.73725625,
+          "deltaMono": 261.7383,
+          "fontsCheck": true
+        },
+        "Candara": {
+          "available": true,
+          "widthFallbackMono": 849.79585,
+          "widthFallbackSans": 849.79585,
+          "deltaMono": 237.7969,
+          "fontsCheck": true
+        },
+        "Comic Sans MS": {
+          "available": true,
+          "widthFallbackMono": 856.37006875,
+          "widthFallbackSans": 856.37006875,
+          "deltaMono": 244.3711,
+          "fontsCheck": true
+        },
+        "Consolas": {
+          "available": true,
+          "widthFallbackMono": 672.9599125,
+          "widthFallbackSans": 672.9599125,
+          "deltaMono": 60.9609,
+          "fontsCheck": true
+        },
+        "Courier New": {
+          "available": true,
+          "widthFallbackMono": 734.51850625,
+          "widthFallbackSans": 734.51850625,
+          "deltaMono": 122.5195,
+          "fontsCheck": true
+        },
+        "Georgia": {
+          "available": true,
+          "widthFallbackMono": 918.1396,
+          "widthFallbackSans": 918.1396,
+          "deltaMono": 306.1406,
+          "fontsCheck": true
+        },
+        "Impact": {
+          "available": true,
+          "widthFallbackMono": 795.47944375,
+          "widthFallbackSans": 795.47944375,
+          "deltaMono": 183.4805,
+          "fontsCheck": true
+        },
+        "Lucida Console": {
+          "available": true,
+          "widthFallbackMono": 737.5067875,
+          "widthFallbackSans": 737.5067875,
+          "deltaMono": 125.5078,
+          "fontsCheck": true
+        },
+        "Microsoft YaHei": {
+          "available": true,
+          "widthFallbackMono": 980.54194375,
+          "widthFallbackSans": 980.54194375,
+          "deltaMono": 368.543,
+          "fontsCheck": true
+        },
+        "Microsoft YaHei UI": {
+          "available": true,
+          "widthFallbackMono": 980.54194375,
+          "widthFallbackSans": 980.54194375,
+          "deltaMono": 368.543,
+          "fontsCheck": true
+        },
+        "Malgun Gothic": {
+          "available": true,
+          "widthFallbackMono": 921.19819375,
+          "widthFallbackSans": 921.19819375,
+          "deltaMono": 309.1992,
+          "fontsCheck": true
+        },
+        "Meiryo": {
+          "available": false,
+          "widthFallbackMono": 611.998975,
+          "widthFallbackSans": 951.4472171875,
+          "deltaMono": 0,
+          "fontsCheck": true
+        },
+        "MS Gothic": {
+          "available": true,
+          "widthFallbackMono": 611.998975,
+          "widthFallbackSans": 611.998975,
+          "deltaMono": 0,
+          "fontsCheck": true
+        },
+        "Palatino Linotype": {
+          "available": true,
+          "widthFallbackMono": 912.26850625,
+          "widthFallbackSans": 912.26850625,
+          "deltaMono": 300.2695,
+          "fontsCheck": true
+        },
+        "Segoe UI": {
+          "available": true,
+          "widthFallbackMono": 901.58100625,
+          "widthFallbackSans": 901.58100625,
+          "deltaMono": 289.582,
+          "fontsCheck": true
+        },
+        "Tahoma": {
+          "available": true,
+          "widthFallbackMono": 874.967725,
+          "widthFallbackSans": 874.967725,
+          "deltaMono": 262.9688,
+          "fontsCheck": true
+        },
+        "Times New Roman": {
+          "available": true,
+          "widthFallbackMono": 842.30756875,
+          "widthFallbackSans": 842.30756875,
+          "deltaMono": 230.3086,
+          "fontsCheck": true
+        },
+        "Verdana": {
+          "available": true,
+          "widthFallbackMono": 1005.22163125,
+          "widthFallbackSans": 1005.22163125,
+          "deltaMono": 393.2227,
+          "fontsCheck": true
+        },
+        "SimSun": {
+          "available": true,
+          "widthFallbackMono": 611.998975,
+          "widthFallbackSans": 611.998975,
+          "deltaMono": 0,
+          "fontsCheck": true
+        },
+        "SimHei": {
+          "available": true,
+          "widthFallbackMono": 611.998975,
+          "widthFallbackSans": 611.998975,
+          "deltaMono": 0,
+          "fontsCheck": true
+        },
+        "NSimSun": {
+          "available": true,
+          "widthFallbackMono": 611.998975,
+          "widthFallbackSans": 611.998975,
+          "deltaMono": 0,
+          "fontsCheck": true
+        },
+        "DengXian": {
+          "available": true,
+          "widthFallbackMono": 880.69819375,
+          "widthFallbackSans": 880.69819375,
+          "deltaMono": 268.6992,
+          "fontsCheck": true
+        }
+      },
+      "fontsSize": 0,
+      "fontsStatus": "loaded"
+    },
+    "cdpTraces": {
+      "webdriver": false,
+      "webdriverDescriptorPrototype": {
+        "label": "Navigator.prototype.webdriver",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get webdriver",
+        "getLength": 0,
+        "getStr": "function get webdriver() { [native code] }",
+        "getNative": true
+      },
+      "webdriverDescriptorInstance": {
+        "label": "navigator.webdriver",
+        "present": false
+      },
+      "userAgentDescriptor": {
+        "label": "Navigator.prototype.userAgent",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get userAgent",
+        "getLength": 0,
+        "getStr": "function get userAgent() { [native code] }",
+        "getNative": true
+      },
+      "hardwareConcurrencyDescriptor": {
+        "label": "Navigator.prototype.hardwareConcurrency",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get hardwareConcurrency",
+        "getLength": 0,
+        "getStr": "function get hardwareConcurrency() { [native code] }",
+        "getNative": true
+      },
+      "deviceMemoryDescriptor": {
+        "label": "Navigator.prototype.deviceMemory",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get deviceMemory",
+        "getLength": 0,
+        "getStr": "function get deviceMemory() { [native code] }",
+        "getNative": true
+      },
+      "platformDescriptor": {
+        "label": "Navigator.prototype.platform",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get platform",
+        "getLength": 0,
+        "getStr": "function get platform() { [native code] }",
+        "getNative": true
+      },
+      "languagesDescriptor": {
+        "label": "Navigator.prototype.languages",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get languages",
+        "getLength": 0,
+        "getStr": "function get languages() { [native code] }",
+        "getNative": true
+      },
+      "webdriverViaGetter": "false",
+      "chromeObject": {
+        "exists": true,
+        "keys": [
+          "loadTimes",
+          "csi",
+          "app",
+          "runtime"
+        ],
+        "ownProps": [
+          "loadTimes",
+          "csi",
+          "app",
+          "runtime"
+        ],
+        "runtimeType": "object",
+        "runtimeOwnProps": [
+          "id",
+          "connect",
+          "sendMessage",
+          "onConnect",
+          "onMessage"
+        ],
+        "runtimeId": "undefined",
+        "runtimeSendMessageType": "function",
+        "sendMessageNative": true,
+        "csi": {
+          "startE": 1796137791309,
+          "onloadT": 1796137791321,
+          "pageT": 972.249,
+          "tran": 15
+        },
+        "loadTimes": {
+          "requestTime": 1796137791.309,
+          "startLoadTime": 1796137791.309,
+          "commitLoadTime": 1796137791.312,
+          "finishDocumentLoadTime": 1796137791.321,
+          "finishLoadTime": 1796137791.321,
+          "firstPaintTime": 1796137791.462,
+          "firstPaintAfterLoadTime": 0,
+          "navigationType": "Other",
+          "wasFetchedViaSpdy": false,
+          "wasNpnNegotiated": false,
+          "npnNegotiatedProtocol": "unknown",
+          "wasAlternateProtocolAvailable": false,
+          "connectionInfo": "http/1.1"
+        },
+        "appKeys": [
+          "isInstalled",
+          "getDetails",
+          "getIsInstalled",
+          "installState",
+          "runningState",
+          "InstallState",
+          "RunningState"
+        ],
+        "chromeToString": null
+      },
+      "notification": {
+        "permission": "default",
+        "maxActions": 2,
+        "requestPermissionIsNative": true
+      },
+      "permissionsNotifications": {
+        "state": "prompt",
+        "onchange": "object"
+      },
+      "windowAnomalies": {
+        "outerWidthZero": false,
+        "outerHeightZero": false,
+        "outerEqualsInner": false,
+        "innerLargerThanOuter": false,
+        "screenXNegative": false,
+        "screenSmallerThanWindow": false,
+        "documentHidden": false,
+        "visibilityState": "visible",
+        "hasFocus": true,
+        "outerInnerGap": {
+          "w": 16,
+          "h": 240
+        }
+      },
+      "perf": {
+        "timeOrigin": 1796137791309.9,
+        "nowAtStart": 968.1000000014901,
+        "minPositiveDeltaMs": 0.09999999776482582,
+        "distinctDeltaCount": 1,
+        "sampleDeltas": [
+          0.09999999776482582,
+          0.10000000149011612,
+          0.10000000149011612,
+          0.09999999776482582,
+          0.10000000149011612,
+          0.09999999776482582,
+          0.10000000149011612,
+          0.10000000149011612
+        ],
+        "timingResolutionImplied": "0.09999999776482582",
+        "hardwareConcurrencyViaNavigator": 16
+      },
+      "errorStack": {
+        "text": [
+          "Error: probe-stack",
+          "    at eval (eval at evaluate (:370:30), <anonymous>:392:13)",
+          "    at async <anonymous>:381:23"
+        ],
+        "length": 111,
+        "hasPptr": false,
+        "cdpArtifacts": [],
+        "globalKeysSuspicious": []
+      },
+      "functionToStringPatched": {
+        "toStringStr": "function toString() { [native code] }",
+        "toStringIsNative": true,
+        "ownNames": [
+          "length",
+          "name",
+          "prototype"
+        ],
+        "protoDescriptor": {
+          "label": "Function.prototype.toString",
+          "present": true,
+          "enumerable": false,
+          "configurable": true,
+          "hasGet": false,
+          "hasSet": false,
+          "getType": "undefined",
+          "getName": null,
+          "getLength": null,
+          "getStr": null,
+          "getNative": null
+        },
+        "classToString": "class X {}",
+        "arrowToString": "() => 1",
+        "boundToString": "function () { [native code] }"
+      },
+      "iframeConsistency": {
+        "webdriver": "false",
+        "uaMatches": true,
+        "platform": "Win32",
+        "platformMatches": true,
+        "plugins": 5,
+        "languages": [
+          "zh-CN",
+          "zh"
+        ],
+        "hardwareConcurrency": 16,
+        "deviceMemory": 32,
+        "chromeRuntime": "object",
+        "screen": "1440x900",
+        "outer": "1384x880",
+        "tz": "Asia/Shanghai"
+      },
+      "cspReportOnly": null
+    },
+    "webrtc": {
+      "available": true,
+      "gatheringState": "gathered-after-6s",
+      "candidateCount": 1,
+      "candidates": [
+        {
+          "candidate": "candidate:2507820900 1 udp 2113937151 8f26ac77-eb06-4a83-980d-467d42e80056.local 57235 typ host generation 0 ufrag iWi5 network-cost 999",
+          "address": "8f26ac77-eb06-4a83-980d-467d42e80056.local",
+          "port": 57235,
+          "type": "host",
+          "protocol": "udp",
+          "relatedAddress": null,
+          "relatedPort": null,
+          "usernameFragment": "iWi5",
+          "toJSON": {
+            "candidate": "candidate:2507820900 1 udp 2113937151 8f26ac77-eb06-4a83-980d-467d42e80056.local 57235 typ host generation 0 ufrag iWi5 network-cost 999",
+            "sdpMid": "0",
+            "sdpMLineIndex": 0,
+            "usernameFragment": "iWi5"
+          }
+        }
+      ],
+      "sdpLines": [
+        "o=- 6608295945350891386 2 IN IP4 127.0.0.1\r",
+        "a=candidate:2507820900 1 udp 2113937151 8f26ac77-eb06-4a83-980d-467d42e80056.local 57235 typ host generation 0 network-cost 999\r"
+      ],
+      "stats": [
+        {
+          "type": "local-candidate",
+          "address": null,
+          "ip": null,
+          "port": 9,
+          "relatedAddress": null,
+          "url": null,
+          "candidateType": "host",
+          "protocol": "tcp",
+          "state": null
+        },
+        {
+          "type": "local-candidate",
+          "address": null,
+          "ip": null,
+          "port": 57235,
+          "relatedAddress": null,
+          "url": null,
+          "candidateType": "host",
+          "protocol": "udp",
+          "state": null
+        },
+        {
+          "type": "local-candidate",
+          "address": null,
+          "ip": null,
+          "port": 57236,
+          "relatedAddress": null,
+          "url": null,
+          "candidateType": "host",
+          "protocol": "udp",
+          "state": null
+        },
+        {
+          "type": "local-candidate",
+          "address": null,
+          "ip": null,
+          "port": 9,
+          "relatedAddress": null,
+          "url": null,
+          "candidateType": "host",
+          "protocol": "tcp",
+          "state": null
+        }
+      ],
+      "leak": {
+        "hasPublicIpv4_34_143_254_131": false,
+        "hasRfc5737": false,
+        "hasRfc3849": false,
+        "hasPrivateLan": false,
+        "hasMdns": true,
+        "hasZeroAddr": false,
+        "sample": "candidate:2507820900 1 udp 2113937151 8f26ac77-eb06-4a83-980d-467d42e80056.local 57235 typ host generation 0 ufrag iWi5 network-cost 999|8f26ac77-eb06-4a83-980d-467d42e80056.local|null o=- 6608295945350891386 2 IN IP4 127.0.0.1\r a=candidate:2507820900 1 udp 2113937151 8f26ac77-eb06-4a83-980d-467d42e80056.local 57235 typ host generation 0 network-cost 999\r [{\"type\":\"local-candidate\",\"address\":null,\"ip\":null,\"port\":9,\"relatedAddress\":null,\"url\":null,\"candidateType\":\"host\",\"protocol\":\"tcp\",\"state\":null},{\"type\":\"local-candidate\",\"address\":null,\"ip\":null,\"port\":57235,\"relatedAddress\":null,\"url\":null,\"candidateType\":\"host\",\"protocol\":\"udp\",\"state\":null},{\"type\":\"local-candidate\",\"address\":null,\"ip\":null,\"port\":57236,\"relatedAddress\":null,\"url\":null,\"candidateType\":\"host\",\"protocol\":\"udp\",\"state\":null},{\"type\":\"local-candidate\",\"address\":null,\"ip\":null,\"port\":9,\"relatedAddress\":null,\"url\":null,\"candidateType\":\"host\",\"protocol\":\"tcp\",\"state\":null}]"
+      },
+      "rtcCtorName": "RTCPeerConnection",
+      "iceGatheringStateAtEnd": "n/a"
+    },
+    "permissions": {
+      "geolocation": "prompt",
+      "notifications": "prompt",
+      "camera": "prompt",
+      "microphone": "prompt",
+      "clipboard-read": "prompt",
+      "clipboard-write": "granted",
+      "midi": "prompt",
+      "midi-sysex": "err:Failed to execute 'query' on 'Permissions': Failed to read t",
+      "push": "err:Failed to execute 'query' on 'Permissions': Push Permission ",
+      "background-sync": "granted",
+      "accelerometer": "granted",
+      "gyroscope": "granted",
+      "magnetometer": "granted",
+      "payment-handler": "granted",
+      "idle-detection": "prompt",
+      "storage-access": "granted",
+      "window-management": "prompt",
+      "local-fonts": "prompt",
+      "screen-wake-lock": "granted",
+      "periodic-background-sync": "denied",
+      "ambient-light-sensor": "err:Failed to execute 'query' on 'Permissions': GenericSensorExt",
+      "durable-storage": "err:Failed to execute 'query' on 'Permissions': Failed to read t",
+      "speaker-selection": "err:Failed to execute 'query' on 'Permissions': The Speaker Sele",
+      "top-level-storage-access": "err:Failed to execute 'query' on 'Permissions': The requested or",
+      "captured-surface-control": "prompt",
+      "display-capture": "prompt",
+      "fullscreen": "err:Failed to execute 'query' on 'Permissions': Fullscreen Permi"
+    },
+    "devices": [
+      {
+        "kind": "audioinput",
+        "label": "",
+        "deviceIdLen": 0,
+        "groupIdLen": 0
+      },
+      {
+        "kind": "videoinput",
+        "label": "",
+        "deviceIdLen": 0,
+        "groupIdLen": 0
+      },
+      {
+        "kind": "audiooutput",
+        "label": "",
+        "deviceIdLen": 0,
+        "groupIdLen": 0
+      }
+    ],
+    "capabilities": {
+      "battery": "function",
+      "batteryValue": null,
+      "bluetooth": "object",
+      "usb": "object",
+      "serial": "object",
+      "hid": "object",
+      "nfc": "undefined",
+      "xr": "object",
+      "gpu": "object",
+      "wakeLock": "object",
+      "credentials": "object",
+      "keyboard": "object",
+      "locks": "object",
+      "presentation": "object",
+      "share": "function",
+      "clipboard": "object",
+      "geolocation": "object",
+      "connection": {
+        "effectiveType": "3g",
+        "rtt": 200,
+        "downlink": 6.2,
+        "saveData": false,
+        "type": "wifi",
+        "downlinkMax": null
+      },
+      "performanceMemory": {
+        "jsHeapSizeLimit": 4395630592,
+        "totalJSHeapSize": 7298380,
+        "usedJSHeapSize": 3274520
+      },
+      "deviceMemoryNavigator": 32,
+      "storageEstimate": null,
+      "speechVoices": {
+        "count": 6,
+        "first3": [
+          "Microsoft Huihui - Chinese (Simplified, PRC)|zh-CN|true",
+          "Microsoft Yaoyao - Chinese (Simplified, PRC)|zh-CN|true",
+          "Google 普通话（中国大陆）|zh-CN|false"
+        ]
+      },
+      "webdriverOwnOnWindow": false,
+      "screenMediaDevicesSupported": true,
+      "oscpu": "undefined",
+      "cpuClass": "undefined",
+      "buildID": "undefined"
+    },
+    "battery": {
+      "level": 0.73,
+      "charging": false,
+      "chargingTime": 0,
+      "dischargingTime": null
+    },
+    "worker": {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "maxTex": 16384,
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "platform": "Win32",
+      "cores": 16,
+      "mem": 32,
+      "langs": "zh-CN,zh",
+      "lang": "zh-CN",
+      "tz": "Asia/Shanghai",
+      "tzOffset": -480,
+      "webdriver": "undefined",
+      "uadExists": true,
+      "uadBrands": "Not_A Brand/22 Chromium/157 Google Chrome/157",
+      "uadPlatform": "Windows",
+      "uadMobile": false,
+      "uadHigh": {
+        "architecture": "x86",
+        "bitness": "64",
+        "brands": [
+          {
+            "brand": "Not_A Brand",
+            "version": "22"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157"
+          }
+        ],
+        "fullVersionList": [
+          {
+            "brand": "Not_A Brand",
+            "version": "22"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157.0.8103.81"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157.0.8103.81"
+          }
+        ],
+        "mobile": false,
+        "model": "",
+        "platform": "Windows",
+        "platformVersion": "10.0.0",
+        "uaFullVersion": "157.0.8103.81"
+      },
+      "hasChrome": "undefined"
+    },
+    "events": "listeners-installed",
+    "raw": {
+      "location": "http://127.0.0.1:15105/probe",
+      "secureContext": true,
+      "crossOriginIsolated": false,
+      "cryptoSubtle": true,
+      "userAgentDataAvailable": true,
+      "languageNorm": "zh-CN",
+      "tz": "Asia/Shanghai",
+      "tzOffset": -480,
+      "cores": 16,
+      "mem": 32,
+      "now": "2026-12-01T15:09:59.199Z",
+      "colordepth": 24
+    },
+    "meta": {
+      "capturedAt": "2026-12-01T15:09:59.210Z",
+      "url": "http://127.0.0.1:15105/probe",
+      "kind": "sidecar",
+      "sidecarPort": 9300,
+      "fpPlan": {
+        "seed": "d34458a2ef83b6f9",
+        "seedInt": 3544471714,
+        "browser": "chrome",
+        "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+        "uaMajor": 157,
+        "brands": [
+          {
+            "brand": "Not_A Brand",
+            "version": "22"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157"
+          }
+        ],
+        "fullVersion": "157.0.8103.81",
+        "platform": "Win32",
+        "platformHeader": "Windows",
+        "uaPlatformJson": "\"Windows\"",
+        "osVersion": "10.0.0",
+        "architecture": "x86",
+        "bitness": "64",
+        "locale": "zh-CN",
+        "languages": [
+          "zh-CN",
+          "zh"
+        ],
+        "acceptLanguage": "zh-CN,zh",
+        "timezone": "Asia/Shanghai",
+        "timezoneSource": "lang",
+        "proxyCountry": "",
+        "geoConsistency": {
+          "ok": true,
+          "level": "ok",
+          "reasons": []
+        },
+        "screen": {
+          "width": 1440,
+          "height": 900,
+          "availWidth": 1440,
+          "availHeight": 881,
+          "colorDepth": 24,
+          "pixelDepth": 24
+        },
+        "screenOrientation": {
+          "type": "landscape-primary",
+          "angle": 0
+        },
+        "viewport": {
+          "width": 1384,
+          "height": 791
+        },
+        "outer": {
+          "width": 1384,
+          "height": 880
+        },
+        "windowPos": {
+          "x": 0,
+          "y": 0
+        },
+        "hardwareConcurrency": 16,
+        "deviceMemory": 32,
+        "maxTouchPoints": 0,
+        "doNotTrack": null,
+        "pdfViewerEnabled": true,
+        "webgl": {
+          "vendor": "",
+          "renderer": "",
+          "spoof": false,
+          "maxTextureSize": 16384,
+          "maxRenderbufferSize": 16384,
+          "maxViewport": [
+            16384,
+            16384
+          ],
+          "maxVertexAttribs": 16,
+          "maxVertexUniformVectors": 4095,
+          "maxVaryingVectors": 30,
+          "maxFragmentUniformVectors": 1023,
+          "maxCombinedTextureImageUnits": 32,
+          "maxTextureImageUnits": 16,
+          "maxVertexTextureImageUnits": 16,
+          "aliasedLineWidthRange": [
+            1,
+            1
+          ],
+          "aliasedPointSizeRange": [
+            1,
+            1024
+          ],
+          "maxCubeMapTextureSize": 16384,
+          "maxCombinedUniformVectors": 4096,
+          "extensions": [
+            "ANGLE_instanced_arrays",
+            "EXT_blend_minmax",
+            "EXT_clip_control",
+            "EXT_color_buffer_half_float",
+            "EXT_depth_clamp",
+            "EXT_disjoint_timer_query",
+            "EXT_float_blend",
+            "EXT_frag_depth",
+            "EXT_polygon_offset_clamp",
+            "EXT_shader_texture_lod",
+            "EXT_texture_compression_bptc",
+            "EXT_texture_compression_rgtc",
+            "EXT_texture_filter_anisotropic",
+            "EXT_texture_mirror_clamp_to_edge",
+            "EXT_sRGB",
+            "KHR_parallel_shader_compile",
+            "OES_element_index_uint",
+            "OES_fbo_render_mipmap",
+            "OES_standard_derivatives",
+            "OES_texture_float",
+            "OES_texture_float_linear",
+            "OES_texture_half_float",
+            "OES_texture_half_float_linear",
+            "OES_vertex_array_object",
+            "WEBGL_blend_func_extended",
+            "WEBGL_color_buffer_float",
+            "WEBGL_compressed_texture_s3tc",
+            "WEBGL_compressed_texture_s3tc_srgb",
+            "WEBGL_debug_renderer_info",
+            "WEBGL_debug_shaders",
+            "WEBGL_depth_texture",
+            "WEBGL_draw_buffers",
+            "WEBGL_lose_context",
+            "WEBGL_multi_draw",
+            "WEBGL_polygon_mode"
+          ],
+          "shaderPrecision": {
+            "vertex": [
+              127,
+              127,
+              23
+            ],
+            "fragment": [
+              [
+                127,
+                127,
+                23
+              ],
+              [
+                127,
+                127,
+                23
+              ],
+              [
+                127,
+                127,
+                23
+              ]
+            ]
+          }
+        },
+        "connection": {
+          "effectiveType": "3g",
+          "rtt": 200,
+          "downlink": 6.2
+        },
+        "voices": [
+          {
+            "voiceURI": "Microsoft Huihui - Chinese (Simplified, PRC)",
+            "name": "Microsoft Huihui - Chinese (Simplified, PRC)",
+            "lang": "zh-CN",
+            "localService": true,
+            "default": true
+          },
+          {
+            "voiceURI": "Microsoft Yaoyao - Chinese (Simplified, PRC)",
+            "name": "Microsoft Yaoyao - Chinese (Simplified, PRC)",
+            "lang": "zh-CN",
+            "localService": true,
+            "default": false
+          },
+          {
+            "voiceURI": "Google 普通话（中国大陆）",
+            "name": "Google 普通话（中国大陆）",
+            "lang": "zh-CN",
+            "localService": false,
+            "default": false
+          },
+          {
+            "voiceURI": "Microsoft Zira - English (United States)",
+            "name": "Microsoft Zira - English (United States)",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          },
+          {
+            "voiceURI": "Microsoft David - English (United States)",
+            "name": "Microsoft David - English (United States)",
+            "lang": "en-US",
+            "localService": true,
+            "default": false
+          },
+          {
+            "voiceURI": "Google US English",
+            "name": "Google US English",
+            "lang": "en-US",
+            "localService": false,
+            "default": false
+          }
+        ],
+        "devices": [
+          {
+            "kind": "audioinput",
+            "label": "麦克风 (Realtek(R) Audio)",
+            "deviceId": "b2bbf5efd6e4774ec0b16289a47bc34b006ccbe439da4147d6872cd4b368cd03",
+            "groupId": "77073636a0c1388e8933daf0d3fa97354d91dcf061275a2c8095e3096e779564"
+          },
+          {
+            "kind": "audiooutput",
+            "label": "扬声器 (Realtek(R) Audio)",
+            "deviceId": "3fbb9899175981228684fff77981929436f4a7650de3b32165547e9d94e6353c",
+            "groupId": "35ac0162018f1a5379dd3424f82919c1979fbbd721686d1b95a095af5f1f17d0"
+          },
+          {
+            "kind": "videoinput",
+            "label": "HD Webcam",
+            "deviceId": "5749964d66bc3bfda605d26b67cf39d8e729e5d4f18642c78635a292d3d2c6ae",
+            "groupId": "b9b2615477cf4e7f6d2aeeec47dd2bf8f3a0a90b9b666b930caf5cb7600ebc51"
+          }
+        ],
+        "battery": {
+          "charging": false,
+          "chargingTime": 0,
+          "dischargingTime": null,
+          "level": 0.73
+        },
+        "notificationPermission": "default",
+        "canvasSeed": 1630855334,
+        "audioSeed": 1583648888,
+        "textSeed": 635446717,
+        "deviceScaleFactor": 1
+      }
+    }
+  },
+  "events": {
+    "collectedReal": [
+      {
+        "type": "mousemove",
+        "isTrusted": true,
+        "timeStamp": 7891.900000002235,
+        "clientX": 1269,
+        "clientY": 187,
+        "screenX": 1365,
+        "screenY": 390,
+        "key": null,
+        "detail": 0
+      },
+      {
+        "type": "mousemove",
+        "isTrusted": true,
+        "timeStamp": 7902.10000000149,
+        "clientX": 1287,
+        "clientY": 187,
+        "screenX": 1383,
+        "screenY": 390,
+        "key": null,
+        "detail": 0
+      },
+      {
+        "type": "mousemove",
+        "isTrusted": true,
+        "timeStamp": 7905.800000000745,
+        "clientX": 1296,
+        "clientY": 187,
+        "screenX": 1392,
+        "screenY": 390,
+        "key": null,
+        "detail": 0
+      },
+      {
+        "type": "mousemove",
+        "isTrusted": true,
+        "timeStamp": 7906.10000000149,
+        "clientX": 180,
+        "clientY": 220,
+        "screenX": 276,
+        "screenY": 423,
+        "key": null,
+        "detail": 0
+      },
+      {
+        "type": "mousemove",
+        "isTrusted": true,
+        "timeStamp": 7915.300000000745,
+        "clientX": 1321,
+        "clientY": 189,
+        "screenX": 1417,
+        "screenY": 392,
+        "key": null,
+        "detail": 0
+      },
+      {
+        "type": "mousemove",
+        "isTrusted": true,
+        "timeStamp": 7917.300000000745,
+        "clientX": 1327,
+        "clientY": 190,
+        "screenX": 1423,
+        "screenY": 393,
+        "key": null,
+        "detail": 0
+      },
+      {
+        "type": "mousemove",
+        "isTrusted": true,
+        "timeStamp": 7917.60000000149,
+        "clientX": 240,
+        "clientY": 260,
+        "screenX": 336,
+        "screenY": 463,
+        "key": null,
+        "detail": 0
+      },
+      {
+        "type": "mousemove",
+        "isTrusted": true,
+        "timeStamp": 7926.60000000149,
+        "clientX": 1360,
+        "clientY": 194,
+        "screenX": 1456,
+        "screenY": 397,
+        "key": null,
+        "detail": 0
+      },
+      {
+        "type": "mousemove",
+        "isTrusted": true,
+        "timeStamp": 7929.10000000149,
+        "clientX": 1364,
+        "clientY": 194,
+        "screenX": 1460,
+        "screenY": 397,
+        "key": null,
+        "detail": 0
+      },
+      {
+        "type": "mousedown",
+        "isTrusted": true,
+        "timeStamp": 7930.699999999255,
+        "clientX": 240,
+        "clientY": 260,
+        "screenX": 336,
+        "screenY": 463,
+        "key": null,
+        "detail": 1
+      },
+      {
+        "type": "keydown",
+        "isTrusted": true,
+        "timeStamp": 7934.10000000149,
+        "clientX": null,
+        "clientY": null,
+        "screenX": null,
+        "screenY": null,
+        "key": "Shift",
+        "detail": 0
+      },
+      {
+        "type": "keydown",
+        "isTrusted": true,
+        "timeStamp": 7935.300000000745,
+        "clientX": null,
+        "clientY": null,
+        "screenX": null,
+        "screenY": null,
+        "key": "a",
+        "detail": 0
+      }
+    ],
+    "synthetic": {
+      "syntheticClick": {
+        "type": "click",
+        "isTrusted": false,
+        "screenX": 0,
+        "clientX": 0
+      },
+      "deltaScreenClient": {
+        "screenMinusClientX": 96,
+        "screenMinusClientY": 203,
+        "windowScreenX": 0,
+        "windowScreenY": 0
+      },
+      "visibility": {
+        "hidden": false,
+        "state": "visible",
+        "hasFocus": true
+      },
+      "webdriverAfterInput": false
+    },
+    "beforeCount": 2
+  },
+  "portProbeLocal": {
+    "noCorsFetch": {
+      "ok": true,
+      "type": "opaque",
+      "status": 0
+    },
+    "corsFetch": {
+      "ok": false,
+      "error": "Failed to fetch"
+    }
+  },
+  "serverHeaders": [
+    {
+      "url": "/echo-ch",
+      "method": "GET",
+      "headers": {
+        "host": "127.0.0.1:15105",
+        "connection": "keep-alive",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"22\", \"Chromium\";v=\"157\", \"Google Chrome\";v=\"157\"",
+        "sec-ch-ua-mobile": "?0",
+        "sec-ch-ua-platform": "\"Windows\"",
+        "upgrade-insecure-requests": "1",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+        "accept-language": "zh-CN,zh;q=0.9",
+        "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+        "sec-fetch-site": "none",
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-user": "?1",
+        "sec-fetch-dest": "document",
+        "accept-encoding": "gzip, deflate, br, zstd"
+      },
+      "at": "2026-12-01T15:09:59.561Z"
+    },
+    {
+      "url": "/favicon.ico",
+      "method": "GET",
+      "headers": {
+        "host": "127.0.0.1:15105",
+        "connection": "keep-alive",
+        "sec-ch-ua-full-version-list": "\"Not_A Brand\";v=\"22\", \"Chromium\";v=\"157.0.8103.81\", \"Google Chrome\";v=\"157.0.8103.81\"",
+        "sec-ch-ua-platform": "\"Windows\"",
+        "accept-language": "zh-CN,zh;q=0.9",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"22\", \"Chromium\";v=\"157\", \"Google Chrome\";v=\"157\"",
+        "sec-ch-ua-bitness": "\"64\"",
+        "sec-ch-dpr": "1",
+        "sec-ch-ua-model": "\"\"",
+        "sec-ch-device-memory": "32",
+        "sec-ch-ua-mobile": "?0",
+        "sec-ch-ua-wow64": "?0",
+        "sec-ch-ua-arch": "\"x86\"",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+        "sec-ch-ua-platform-version": "\"10.0.0\"",
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "no-cors",
+        "sec-fetch-dest": "image",
+        "referer": "http://127.0.0.1:15105/echo-ch",
+        "accept-encoding": "gzip, deflate, br, zstd"
+      },
+      "at": "2026-12-01T15:09:59.580Z"
+    },
+    {
+      "url": "/echo-ch?second=1",
+      "method": "GET",
+      "headers": {
+        "host": "127.0.0.1:15105",
+        "connection": "keep-alive",
+        "sec-ch-device-memory": "32",
+        "sec-ch-dpr": "1",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"22\", \"Chromium\";v=\"157\", \"Google Chrome\";v=\"157\"",
+        "sec-ch-ua-mobile": "?0",
+        "sec-ch-ua-arch": "\"x86\"",
+        "sec-ch-ua-platform": "\"Windows\"",
+        "sec-ch-ua-platform-version": "\"10.0.0\"",
+        "sec-ch-ua-model": "\"\"",
+        "sec-ch-ua-bitness": "\"64\"",
+        "sec-ch-ua-wow64": "?0",
+        "sec-ch-ua-full-version-list": "\"Not_A Brand\";v=\"22\", \"Chromium\";v=\"157.0.8103.81\", \"Google Chrome\";v=\"157.0.8103.81\"",
+        "upgrade-insecure-requests": "1",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+        "accept-language": "zh-CN,zh;q=0.9",
+        "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+        "sec-fetch-site": "none",
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-user": "?1",
+        "sec-fetch-dest": "document",
+        "accept-encoding": "gzip, deflate, br, zstd"
+      },
+      "at": "2026-12-01T15:09:59.998Z"
+    },
+    {
+      "url": "/favicon.ico",
+      "method": "GET",
+      "headers": {
+        "host": "127.0.0.1:15105",
+        "connection": "keep-alive",
+        "sec-ch-ua-full-version-list": "\"Not_A Brand\";v=\"22\", \"Chromium\";v=\"157.0.8103.81\", \"Google Chrome\";v=\"157.0.8103.81\"",
+        "sec-ch-ua-platform": "\"Windows\"",
+        "accept-language": "zh-CN,zh;q=0.9",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"22\", \"Chromium\";v=\"157\", \"Google Chrome\";v=\"157\"",
+        "sec-ch-ua-bitness": "\"64\"",
+        "sec-ch-dpr": "1",
+        "sec-ch-ua-model": "\"\"",
+        "sec-ch-device-memory": "32",
+        "sec-ch-ua-mobile": "?0",
+        "sec-ch-ua-wow64": "?0",
+        "sec-ch-ua-arch": "\"x86\"",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+        "sec-ch-ua-platform-version": "\"10.0.0\"",
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "no-cors",
+        "sec-fetch-dest": "image",
+        "referer": "http://127.0.0.1:15105/echo-ch?second=1",
+        "accept-encoding": "gzip, deflate, br, zstd"
+      },
+      "at": "2026-12-01T15:10:00.012Z"
+    }
+  ],
+  "portProbePublicPage": {
+    "noCorsFetch": {
+      "ok": false,
+      "error": "signal timed out"
+    }
+  },
+  "httpHeaders": {
+    "captured": null,
+    "all": [
+      {
+        "url": "https://bot.sannysoft.com/",
+        "headers": {
+          ":authority": "bot.sannysoft.com",
+          ":method": "GET",
+          ":path": "/",
+          ":scheme": "https",
+          "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+          "accept-encoding": "gzip, deflate, br, zstd",
+          "accept-language": "zh-CN,zh;q=0.9",
+          "cookie": "_ym_uid=179613682720023719; _ym_d=1796136827; _ym_isad=2",
+          "downlink": "0.35",
+          "ect": "4g",
+          "priority": "u=0, i",
+          "rtt": "150",
+          "sec-ch-ua": "\"Not_A Brand\";v=\"22\", \"Chromium\";v=\"157\", \"Google Chrome\";v=\"157\"",
+          "sec-ch-ua-mobile": "?0",
+          "sec-ch-ua-platform": "\"Windows\"",
+          "sec-fetch-dest": "document",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-site": "none",
+          "sec-fetch-user": "?1",
+          "upgrade-insecure-requests": "1",
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
+        }
+      },
+      {
+        "url": "https://mc.yandex.ru/metrika/match.html",
+        "headers": {
+          "accept-language": "zh-CN,zh;q=0.9",
+          "referer": "https://bot.sannysoft.com/",
+          "upgrade-insecure-requests": "1",
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+          "sec-ch-ua": "\"Not_A Brand\";v=\"22\", \"Chromium\";v=\"157\", \"Google Chrome\";v=\"157\"",
+          "sec-ch-ua-mobile": "?0",
+          "sec-ch-ua-platform": "\"Windows\""
+        }
+      },
+      {
+        "url": "https://abrahamjuliot.github.io/creepjs/",
+        "headers": {
+          "accept-language": "zh-CN,zh;q=0.9",
+          "upgrade-insecure-requests": "1",
+          "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+          "sec-ch-ua": "\"Not_A Brand\";v=\"22\", \"Chromium\";v=\"157\", \"Google Chrome\";v=\"157\"",
+          "sec-ch-ua-mobile": "?0",
+          "sec-ch-ua-platform": "\"Windows\""
+        }
+      }
+    ]
+  },
+  "browserLevel": {
+    "cdp": {
+      "browserVersion": {
+        "protocolVersion": "1.3",
+        "product": "Chrome/157.0.8103.81",
+        "revision": "@889506582cb857405853ea070cac2e36fcf16534",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+        "jsVersion": "15.7.112.43"
+      },
+      "systemInfo": {
+        "gpu": {
+          "devices": [
+            {
+              "vendorId": 4318,
+              "deviceId": 8710,
+              "subSysId": 2276200515,
+              "revision": 161,
+              "vendorString": "",
+              "deviceString": "NVIDIA GeForce RTX 3080",
+              "driverVendor": "NVIDIA",
+              "driverVersion": "32.0.16.1088"
+            },
+            {
+              "vendorId": 4318,
+              "deviceId": 8710,
+              "subSysId": 2276200515,
+              "revision": 161,
+              "vendorString": "",
+              "deviceString": "NVIDIA GeForce RTX 3080",
+              "driverVendor": "",
+              "driverVersion": "32.0.16.1088"
+            },
+            {
+              "vendorId": 4318,
+              "deviceId": 8710,
+              "subSysId": 2276200515,
+              "revision": 161,
+              "vendorString": "",
+              "deviceString": "NVIDIA GeForce RTX 3080",
+              "driverVendor": "",
+              "driverVersion": "32.0.16.1088"
+            },
+            {
+              "vendorId": 4318,
+              "deviceId": 8710,
+              "subSysId": 2276200515,
+              "revision": 161,
+              "vendorString": "",
+              "deviceString": "NVIDIA GeForce RTX 3080",
+              "driverVendor": "",
+              "driverVersion": "32.0.16.1088"
+            },
+            {
+              "vendorId": 4318,
+              "deviceId": 8710,
+              "subSysId": 2276200515,
+              "revision": 161,
+              "vendorString": "",
+              "deviceString": "NVIDIA GeForce RTX 3080",
+              "driverVendor": "",
+              "driverVersion": "32.0.16.1088"
+            },
+            {
+              "vendorId": 4318,
+              "deviceId": 8710,
+              "subSysId": 2276200515,
+              "revision": 161,
+              "vendorString": "",
+              "deviceString": "NVIDIA GeForce RTX 3080",
+              "driverVendor": "",
+              "driverVersion": "32.0.16.1088"
+            },
+            {
+              "vendorId": 5140,
+              "deviceId": 140,
+              "subSysId": 0,
+              "revision": 0,
+              "vendorString": "",
+              "deviceString": "Microsoft Basic Render Driver",
+              "driverVendor": "",
+              "driverVersion": "10.0.26100.9818"
+            }
+          ],
+          "auxAttributes": {
+            "amdSwitchable": false,
+            "bgra8OverlaySupport": "DIRECT",
+            "canSupportThreadedTextureMailbox": false,
+            "directComposition": true,
+            "directMLFeatureLevel": "Not supported",
+            "directRenderingVersion": "",
+            "displayType": "ANGLE_D3D11",
+            "dx12FeatureLevel": "Not supported",
+            "glExtensions": "GL_AMD_performance_monitor GL_ANGLE_base_vertex_base_instance_shader_builtin GL_ANGLE_blob_cache GL_ANGLE_client_arrays GL_ANGLE_clip_cull_distance GL_ANGLE_copy_texture_3d GL_ANGLE_depth_texture GL_ANGLE_framebuffer_blit GL_ANGLE_framebuffer_multisample GL_ANGLE_get_serialized_context_string GL_ANGLE_get_tex_level_parameter GL_ANGLE_instanced_arrays GL_ANGLE_memory_size GL_ANGLE_multiview_multisample GL_ANGLE_pack_reverse_row_order GL_ANGLE_polygon_mode GL_ANGLE_program_binary_readiness_query GL_ANGLE_program_cache_control GL_ANGLE_provoking_vertex GL_ANGLE_renderability_validation GL_ANGLE_request_extension GL_ANGLE_robust_client_memory GL_ANGLE_shader_pixel_local_storage GL_ANGLE_shader_pixel_local_storage_coherent GL_ANGLE_stencil_texturing GL_ANGLE_texture_compression_dxt3 GL_ANGLE_texture_compression_dxt5 GL_ANGLE_texture_multisample GL_ANGLE_texture_usage GL_ANGLE_translated_shader_source GL_APPLE_clip_distance GL_ARM_rgba8 GL_CHROMIUM_bind_generates_resource GL_CHROMIUM_bind_uniform_location GL_CHROMIUM_copy_compressed_texture GL_CHROMIUM_copy_texture GL_CHROMIUM_lose_context GL_EXT_EGL_image_external_wrap_modes GL_EXT_base_instance GL_EXT_blend_func_extended GL_EXT_blend_minmax GL_EXT_clip_control GL_EXT_clip_cull_distance GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float GL_EXT_conservative_depth GL_EXT_debug_label GL_EXT_debug_marker GL_EXT_depth_clamp GL_EXT_discard_framebuffer GL_EXT_disjoint_timer_query GL_EXT_draw_buffers GL_EXT_draw_buffers_indexed GL_EXT_draw_elements_base_vertex GL_EXT_float_blend GL_EXT_frag_depth GL_EXT_instanced_arrays GL_EXT_map_buffer_range GL_EXT_occlusion_query_boolean GL_EXT_polygon_offset_clamp GL_EXT_read_format_bgra GL_EXT_render_snorm GL_EXT_robustness GL_EXT_sRGB GL_EXT_shader_texture_lod GL_EXT_texture_border_clamp GL_EXT_texture_compression_bptc GL_EXT_texture_compression_dxt1 GL_EXT_texture_compression_rgtc GL_EXT_texture_compression_s3tc_srgb GL_EXT_texture_filter_anisotropic GL_EXT_texture_format_BGRA8888 GL_EXT_texture_mirror_clamp_to_edge GL_EXT_texture_norm16 GL_EXT_texture_rg GL_EXT_texture_storage GL_EXT_texture_type_2_10_10_10_REV GL_EXT_unpack_subimage GL_KHR_debug GL_KHR_parallel_shader_compile GL_KHR_robustness GL_NV_EGL_stream_consumer_external GL_NV_fence GL_NV_framebuffer_blit GL_NV_pack_subimage GL_NV_pixel_buffer_object GL_NV_shader_noperspective_interpolation GL_OES_EGL_image GL_OES_EGL_image_external GL_OES_EGL_image_external_essl3 GL_OES_depth24 GL_OES_depth32 GL_OES_draw_buffers_indexed GL_OES_draw_elements_base_vertex GL_OES_element_index_uint GL_OES_fbo_render_mipmap GL_OES_get_program_binary GL_OES_mapbuffer GL_OES_packed_depth_stencil GL_OES_required_internalformat GL_OES_rgb8_rgba8 GL_OES_sample_variables GL_OES_shader_multisample_interpolation GL_OES_standard_derivatives GL_OES_surfaceless_context GL_OES_texture_border_clamp GL_OES_texture_float GL_OES_texture_float_linear GL_OES_texture_half_float GL_OES_texture_half_float_linear GL_OES_texture_npot GL_OES_texture_stencil8 GL_OES_texture_storage_multisample_2d_array GL_OES_vertex_array_object GL_OVR_multiview GL_OVR_multiview2 ",
+            "glImplementationParts": "(gl=egl-angle,angle=d3d11)",
+            "glRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.1088)",
+            "glResetNotificationStrategy": 33362,
+            "glVendor": "Google Inc. (NVIDIA)",
+            "glVersion": "OpenGL ES 3.0 (ANGLE 2.1.29101 git hash: c56e2a4a9b8c)",
+            "glWsExtensions": "EGL_EXT_create_context_robustness EGL_ANGLE_d3d_share_handle_client_buffer EGL_ANGLE_d3d_texture_client_buffer EGL_ANGLE_surface_d3d_texture_2d_share_handle EGL_ANGLE_query_surface_pointer EGL_ANGLE_window_fixed_size EGL_ANGLE_keyed_mutex EGL_ANGLE_surface_orientation EGL_ANGLE_direct_composition EGL_NV_post_sub_buffer EGL_KHR_create_context EGL_KHR_image EGL_KHR_image_base EGL_KHR_gl_texture_2D_image EGL_KHR_gl_texture_cubemap_image EGL_KHR_gl_renderbuffer_image EGL_KHR_get_all_proc_addresses EGL_KHR_stream EGL_KHR_stream_consumer_gltexture EGL_NV_stream_consumer_gltexture_yuv EGL_ANGLE_stream_producer_d3d_texture EGL_ANGLE_create_context_webgl_compatibility EGL_CHROMIUM_create_context_bind_generates_resource EGL_CHROMIUM_sync_control EGL_EXT_pixel_format_float EGL_KHR_surfaceless_context EGL_ANGLE_display_texture_share_group EGL_ANGLE_display_semaphore_share_group EGL_ANGLE_create_context_client_arrays EGL_ANGLE_program_cache_control EGL_ANGLE_robust_resource_initialization EGL_ANGLE_create_context_extensions_enabled EGL_ANDROID_blob_cache EGL_ANDROID_recordable EGL_ANGLE_image_d3d11_texture EGL_ANGLE_create_context_backwards_compatible EGL_KHR_no_config_context EGL_KHR_create_context_no_error EGL_KHR_reusable_sync EGL_ANGLE_memory_usage_report ",
+            "glWsVendor": "Google Inc. (NVIDIA)",
+            "glWsVersion": "1.5 (ANGLE 2.1.29101 git hash: c56e2a4a9b8c)",
+            "inProcessGpu": false,
+            "initializationTime": 0.314837,
+            "isAsan": false,
+            "isClangCoverage": false,
+            "jpegDecodeAcceleratorSupported": false,
+            "maxMsaaSamples": "8",
+            "nv12OverlaySupport": "DIRECT",
+            "optimus": false,
+            "p010OverlaySupport": "DIRECT",
+            "passthroughCmdDecoder": true,
+            "pixelShaderVersion": "5.0",
+            "processCrashCount": 0,
+            "rgb10a2OverlaySupport": "DIRECT",
+            "sandboxed": true,
+            "skiaBackendType": "GraphiteDawnD3D11",
+            "subpixelFontRendering": true,
+            "supportsD3dSharedImages": true,
+            "supportsDirectML": false,
+            "supportsDx12": false,
+            "supportsOverlays": true,
+            "supportsVulkan": false,
+            "targetCpuBits": 64,
+            "vertexShaderVersion": "5.0",
+            "visibilityCallbackCallCount": 0,
+            "vulkanVersion": "Not supported",
+            "yuy2OverlaySupport": "DIRECT"
+          },
+          "featureStatus": {
+            "2d_canvas": "enabled",
+            "direct_rendering_display_compositor": "disabled_off_ok",
+            "gpu_compositing": "enabled",
+            "multiple_raster_threads": "enabled_on",
+            "opengl": "enabled_on",
+            "rasterization": "enabled",
+            "skia_graphite": "enabled_on",
+            "trees_in_viz": "disabled_off",
+            "video_decode": "enabled",
+            "video_encode": "enabled",
+            "webgl": "enabled",
+            "webgpu": "enabled",
+            "webnn": "disabled_off"
+          },
+          "driverBugWorkarounds": [
+            "disable_d3d11_vp9_ksvc_decoding",
+            "enable_webgl_timer_query_extensions",
+            "exit_on_context_lost",
+            "unpack_overlapping_rows_separately_unpack_buffer",
+            "use_g22_topleft_color_space_for_yuv_vp",
+            "disabled_extension_GL_KHR_blend_equation_advanced",
+            "disabled_extension_GL_KHR_blend_equation_advanced_coherent"
+          ],
+          "videoDecoding": [],
+          "videoEncoding": []
+        },
+        "modelName": "",
+        "modelVersion": "",
+        "commandLine": "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --user-data-dir=\"C:\\Users\\11818\\Documents\\ChatGPT\\gugugaga\\profiles\\mahammadrian@gmail.com\" --remote-debugging-port=9300 --remote-allow-origins=* --lang=zh-CN --no-first-run --no-default-browser-check --disable-extensions --disable-component-extensions-with-background-pages --no-edge-shopping-assistant --disable-blink-features=AutomationControlled --disable-features=Translate,OptimizationHints --password-store=basic --use-mock-keychain --no-service-autorun --window-size=1384,791 --window-position=88,60 --force-webrtc-ip-handling-policy=default_public_interface_only --flag-switches-begin --flag-switches-end about:blank"
+      },
+      "histogramsMatching": [
+        {
+          "name": "Autofill.TimingInterval.UpdateFormCache.OnDevToolsSessionConnectionChanged.AutofillAgentReset",
+          "sum": 1331625,
+          "count": 19,
+          "buckets": [
+            {
+              "low": 43,
+              "high": 50,
+              "count": 2
+            },
+            {
+              "low": 50,
+              "high": 58,
+              "count": 1
+            },
+            {
+              "low": 58,
+              "high": 68,
+              "count": 2
+            },
+            {
+              "low": 68,
+              "high": 79,
+              "count": 1
+            },
+            {
+              "low": 92,
+              "high": 107,
+              "count": 3
+            },
+            {
+              "low": 107,
+              "high": 125,
+              "count": 1
+            },
+            {
+              "low": 170,
+              "high": 198,
+              "count": 1
+            },
+            {
+              "low": 198,
+              "high": 231,
+              "count": 1
+            },
+            {
+              "low": 430,
+              "high": 502,
+              "count": 1
+            },
+            {
+              "low": 798,
+              "high": 932,
+              "count": 1
+            },
+            {
+              "low": 112651,
+              "high": 131497,
+              "count": 2
+            },
+            {
+              "low": 131497,
+              "high": 153496,
+              "count": 1
+            },
+            {
+              "low": 153496,
+              "high": 179176,
+              "count": 1
+            },
+            {
+              "low": 720966,
+              "high": 841582,
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "Autofill.TimingInterval.UpdateFormCache.OnDevToolsSessionConnectionChanged.DOMContentLoaded",
+          "sum": 267997,
+          "count": 19,
+          "buckets": [
+            {
+              "low": 7,
+              "high": 8,
+              "count": 1
+            },
+            {
+              "low": 9,
+              "high": 11,
+              "count": 1
+            },
+            {
+              "low": 11,
+              "high": 13,
+              "count": 4
+            },
+            {
+              "low": 13,
+              "high": 15,
+              "count": 2
+            },
+            {
+              "low": 15,
+              "high": 17,
+              "count": 1
+            },
+            {
+              "low": 17,
+              "high": 20,
+              "count": 1
+            },
+            {
+              "low": 37,
+              "high": 43,
+              "count": 1
+            },
+            {
+              "low": 58,
+              "high": 68,
+              "count": 2
+            },
+            {
+              "low": 79,
+              "high": 92,
+              "count": 2
+            },
+            {
+              "low": 107,
+              "high": 125,
+              "count": 1
+            },
+            {
+              "low": 38147,
+              "high": 44529,
+              "count": 1
+            },
+            {
+              "low": 82675,
+              "high": 96506,
+              "count": 1
+            },
+            {
+              "low": 131497,
+              "high": 153496,
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "Autofill.TimingPrecise.UpdateFormCache.OnDevToolsSessionConnectionChanged",
+          "sum": 97,
+          "count": 19,
+          "buckets": [
+            {
+              "low": 1,
+              "high": 2,
+              "count": 5
+            },
+            {
+              "low": 2,
+              "high": 3,
+              "count": 8
+            },
+            {
+              "low": 3,
+              "high": 4,
+              "count": 1
+            },
+            {
+              "low": 5,
+              "high": 6,
+              "count": 1
+            },
+            {
+              "low": 6,
+              "high": 7,
+              "count": 2
+            },
+            {
+              "low": 28,
+              "high": 32,
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "DevTools.CDPCommandFromDevTools",
+          "sum": -2067689539,
+          "count": 119,
+          "buckets": [
+            {
+              "low": -2120702918,
+              "high": -2120702917,
+              "count": 4
+            },
+            {
+              "low": -2013503780,
+              "high": -2013503779,
+              "count": 3
+            },
+            {
+              "low": -1369223898,
+              "high": -1369223897,
+              "count": 2
+            },
+            {
+              "low": -1357267098,
+              "high": -1357267097,
+              "count": 15
+            },
+            {
+              "low": -1173653183,
+              "high": -1173653182,
+              "count": 2
+            },
+            {
+              "low": -1145539007,
+              "high": -1145539006,
+              "count": 4
+            },
+            {
+              "low": -1137656432,
+              "high": -1137656431,
+              "count": 1
+            },
+            {
+              "low": -1029220989,
+              "high": -1029220988,
+              "count": 2
+            },
+            {
+              "low": -990115402,
+              "high": -990115401,
+              "count": 2
+            },
+            {
+              "low": -609229118,
+              "high": -609229117,
+              "count": 1
+            },
+            {
+              "low": -603976241,
+              "high": -603976240,
+              "count": 4
+            },
+            {
+              "low": -459969447,
+              "high": -459969446,
+              "count": 37
+            },
+            {
+              "low": -277117129,
+              "high": -277117128,
+              "count": 1
+            },
+            {
+              "low": -275022964,
+              "high": -275022963,
+              "count": 3
+            },
+            {
+              "low": 23568337,
+              "high": 23568338,
+              "count": 1
+            },
+            {
+              "low": 187560850,
+              "high": 187560851,
+              "count": 2
+            },
+            {
+              "low": 379903893,
+              "high": 379903894,
+              "count": 2
+            },
+            {
+              "low": 458783544,
+              "high": 458783545,
+              "count": 1
+            },
+            {
+              "low": 618183074,
+              "high": 618183075,
+              "count": 1
+            },
+            {
+              "low": 671757807,
+              "high": 671757808,
+              "count": 1
+            },
+            {
+              "low": 834356206,
+              "high": 834356207,
+              "count": 4
+            },
+            {
+              "low": 916698928,
+              "high": 916698929,
+              "count": 2
+            },
+            {
+              "low": 1234956974,
+              "high": 1234956975,
+              "count": 4
+            },
+            {
+              "low": 1266719444,
+              "high": 1266719445,
+              "count": 2
+            },
+            {
+              "low": 1428875463,
+              "high": 1428875464,
+              "count": 1
+            },
+            {
+              "low": 1510866078,
+              "high": 1510866079,
+              "count": 5
+            },
+            {
+              "low": 1722263252,
+              "high": 1722263253,
+              "count": 2
+            },
+            {
+              "low": 1867970052,
+              "high": 1867970053,
+              "count": 6
+            },
+            {
+              "low": 2035842032,
+              "high": 2035842033,
+              "count": 4
+            }
+          ]
+        },
+        {
+          "name": "DevTools.CDPCommandFromRemoteDebugger",
+          "sum": 367467282,
+          "count": 8,
+          "buckets": [
+            {
+              "low": -2114426720,
+              "high": -2114426719,
+              "count": 1
+            },
+            {
+              "low": -2013503780,
+              "high": -2013503779,
+              "count": 1
+            },
+            {
+              "low": -829268123,
+              "high": -829268122,
+              "count": 1
+            },
+            {
+              "low": -609229118,
+              "high": -609229117,
+              "count": 2
+            },
+            {
+              "low": -277117129,
+              "high": -277117128,
+              "count": 1
+            },
+            {
+              "low": 1262636987,
+              "high": 1262636988,
+              "count": 2
+            }
+          ]
+        },
+        {
+          "name": "Worker.BrowserProcess.DevToolsCreateTime",
+          "sum": 0,
+          "count": 1,
+          "buckets": [
+            {
+              "low": 0,
+              "high": 1,
+              "count": 1
+            }
+          ]
+        },
+        {
+          "name": "Worker.DevTools.AgentHost.Size",
+          "sum": 1,
+          "count": 1,
+          "buckets": [
+            {
+              "low": 1,
+              "high": 2,
+              "count": 1
+            }
+          ]
+        }
+      ],
+      "histogramTotal": 3530,
+      "targets": {
+        "targetInfos": [
+          {
+            "targetId": "27D37DBE60EF4649983282254768516D",
+            "type": "service_worker",
+            "title": "Service Worker https://abrahamjuliot.github.io/creepjs/creep.js",
+            "url": "https://abrahamjuliot.github.io/creepjs/creep.js",
+            "attached": true,
+            "canAccessOpener": false,
+            "browserContextId": "39120225CF0E165CD01DC8261448DA70"
+          },
+          {
+            "targetId": "2361CE42CB7F0CD0A6EAEE15429E7624",
+            "type": "browser_ui",
+            "title": "Omnibox Popup",
+            "url": "chrome://omnibox-popup.top-chrome/omnibox_popup_aim.html",
+            "attached": false,
+            "canAccessOpener": false,
+            "browserContextId": "39120225CF0E165CD01DC8261448DA70"
+          },
+          {
+            "targetId": "E68034ED54333BA1030E22FB3A7A5046",
+            "type": "browser_ui",
+            "title": "Omnibox Popup",
+            "url": "chrome://omnibox-popup.top-chrome/",
+            "attached": false,
+            "canAccessOpener": false,
+            "browserContextId": "39120225CF0E165CD01DC8261448DA70"
+          },
+          {
+            "targetId": "FAC56138A393C92B696073142688D459",
+            "type": "page",
+            "title": "CreepJS",
+            "url": "https://abrahamjuliot.github.io/creepjs/",
+            "attached": true,
+            "canAccessOpener": false,
+            "browserContextId": "39120225CF0E165CD01DC8261448DA70"
+          }
+        ]
+      }
+    },
+    "internalPages": {
+      "version": {
+        "url": "chrome://version",
+        "ok": true,
+        "title": "关于版本",
+        "text": "Google LLC\n版权所有 2026 Google LLC. 保留所有权利。\nGoogle Chrome\t157.0.8103.81 (正式版本) （64 位） (cohort: Control) \n修订版本\t889506582cb857405853ea070cac2e36fcf16534-refs/branch-heads/8103@{#1576}\n操作系统\tWindows 11 Version 26H2 (Build 26300.9974)\nJavaScript\tV8 15.7.112.43\n用户代理\tMozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36\n命令行\t\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --user-data-dir=\"C:\\Users\\11818\\Documents\\ChatGPT\\gugugaga\\profiles\\mahammadrian@gmail.com\" --remote-debugging-port=9300 --remote-allow-origins=* --lang=zh-CN --no-first-run --no-default-browser-check --disable-extensions --disable-component-extensions-with-background-pages --no-edge-shopping-assistant --disable-blink-features=AutomationControlled --disable-features=Translate,OptimizationHints --password-store=basic --use-mock-keychain --no-service-autorun --window-size=1384,791 --window-position=88,60 --force-webrtc-ip-handling-policy=default_public_interface_only --flag-switches-begin --flag-switches-end about:blank\n可执行文件路径\tC:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\n个人资料路径\tC:\\Users\\11818\\Documents\\ChatGPT\\gugugaga\\profiles\\mahammadrian@gmail.com\\Default\n变体版本来源\tvariations server (command line or about flags)\n命令行变体\teyJkaXNhYmxlLWZlYXR1cmVzIjoiQWlNb2RlUGFnZUFjdGlvbk9wdGltaXph...\t\n使用中的变体\t832e9e2-f9e76ac6\nf7adf49b-ca7d8d80\nce94569c-ca7d8d80\n5d6e19f0-3d47f4f4\na9f07d77-ca7d8d80\n5d43ba47-3f4a17df\nee3ae890-ca7d8d80\n16f47e60-ca7d8d80\n49d61dc2-377be55a\n2ad3343-377be55a\ne8565973-ca7d8d80\n4818b5a7-ca7d8d80\n4ce9e3a9-e3b828c5\n9a26d980-8a7d78e8\nda968c94-ca7d8d80\n99fb13df-2c69e280\n92b406bd-424f8b15\ne51c83b-ca7d8d80\n3095aa95-3f4a17df\nc2bfaa56-377be55a\n8eec30b7-33c3eba5\ne4d43646-ca7d8d80\n25014a5f-ca7d8d80\n2a51d0ed-377be55a\n5003ba2c-376e5a1d\n130b435c-25e0\n81df393b-29326d4a\n3db2cff8-d84b0af1\nada18eb5-ca7d8d80\nf314f5b9-97ce6d6e\n238649f0-6930bdbb\nb5c2948-f1a7c7ce\n8095bf60-377be55a\nb1b6eab0-ca7d8d80\n7c696616-1b774345\n38b96156-c9ddf46d\n25d1e44f-3e9e02ee\n52a4deb3-9c275af9\na582a1b8-5ad3f43d\n3b02c079-ca7d8d80\nbd6dd170-ca7d8d80\n56cfb2ff-dd26dc34\n19784e46-377be55a\n8d4c626e-377be55a\n6d423f36-377be55a\nbecf3938-3d47f4f4\nd694b75e-c02a1d4f\n9d5ecd8d-aa2ef118\nb95296ad-ca7d8d80\nb8181361-1877b774\n8ad00b0c-377be55a\nd09c2d9-f54bd3e4\na0d52722-377be55a\n1e12d864-ca7d8d80\n3ca85ee1-8a5c0f95\n334b1a1c-a0c96c17\nb60ea2ed-ca7d8d80\nf181271f-96ee550d\n78049c75-7bc9a52b\nf742db0c-79c2c024\necc218a3-33c3eba5\n4369f1a2-33c3eba5\n5e3a236d-603bc464\n66657049-17464aed\na6ed9bee-377be55a\ncd6cee0e-377be55a\nfca39b9a-e5252e92\n3957ae57-2af8bf00\n5199db31-9eb8c512\ne40bd972-ca7d8d80\n861960c3-377be55a\n70640dfa-1a1d2209\nb252442a-ca7d8d80\nc290aefb-6cf1940e\na015f6e1-a0c96c17\nb706019d-377be55a\n6d31462e-377be55a\nd09b7b7d-ca7d8d80\n4ce582eb-377be55a\nfc74ce3e-29326d4a\n4fac717f-377be55a\n99a615e5-afba8a67\nb6b5ea41-ca7d8d80\n44fe0078-36ec1db6\n8be81a01-ca7d8d80\n81bf947e-377be55a\na524a837-ca7d8d80\n1edcddf4-659d13d5\n6cd68a95-1877b774\n1f490b80-2647078b\nb7b94f0d-aad3b15b\nea0d881d-8862e074\nb6f29041-9af5ba90\na9d1731-217aa130\n2385f431-ca7d8d80\nc526ddf6-377be55a\na374fdf0-bea66037\nbbab4325-70423fa\n29be5797-5f2635af\n53fa9d2a-8b322cb2\ne043b5f9-a0c96c17\n1a6f8066-37f33f6a\nbc0b4e45-377be55a\n593e6f1-c7d910da\nad757a37-377be55a\ndc033963-ca7d8d80\n299dc502-377be55a\neff066ba-ca7d8d80\n3728c466-3d47f4f4\n840120f-8a1671c0\ndb623d30-ca7d8d80\n494d8760-52325d43\n3ac60855-486e2a9c\n63dcb6a3-c96dc8f1\ne706e746-cafb6ece\n4442aae2-75cb33fc\nf690cf64-d7f6b13c\ned1d377-e1cc0f14\n710c3f90-6bdfffe7\ne7e71889-4ad60575\ndd3e94c-25b09272\ncaebfa55-81c1d4be\nd972df90-25b09272\n3e3dd062-25b09272\n16dfca69-25b09272\na2070f60-81c1d4be\n73ddee83-90c36bf7\nfd0aa8ec-c315eb25\n7c7d0db1-37f33f6a\na39574eb-d4a72fae\nf8b97b53-377be55a\n9e2dae42-377be55a\n4776ceb-377be55a\na49a69c3-377be55a\n798ea899-9edfe5cc\n6f9eaf96-377be55a\na2ca4614-6c4beca5\nc5be9d88-377be55a\nf2f8b883-377be55a\n9fbfe1b9-377be55a\nf079e901-ca7d8d80\n1cf7f330-6bb31bca\n3eef4209-4d2fac87\n59a55d14-e1f0c3b7\n77ca3281-377be55a\n26f765ca-ca7d8d80\na4339db7-f9a43703\nb357b792-dcf2ae30\nf4f00e05-ca7d8d80\na35976f5-f23d1dea\na983f698-3dc07a40\n70678518-dee66fa8\nbe338734-dee66fa8\n5f9907a9-206f6a6e\n8eeccb9a-dee66fa8\n2b465683-dee66fa8\n52fc7926-ee3d6169\nbc9b361d-dee66fa8\na41a7188-dee66fa8\nff71bfdc-dee66fa8\n251fc742-dee66fa8\n2159dd0c-dee66fa8\n4330e9a4-dee66fa8\ne7cc79d5-dee66fa8\n4b935545-bb2d3403\n9a38bae3-6046c8a7\n41ad04e1-e4065f40\n2d1e43a3-3d47f4f4\n370ace14-3f4a17df\n386dc267-3d47f4f4\na4406b35-1657e2d6\n408da146-1657e2d6\nd69d967d-dc2df3cf\n3c8f75a1-a6f840a5\naf72106a-be4802a2\n\t",
+        "shadowText": ""
+      },
+      "gpu": {
+        "url": "chrome://gpu",
+        "ok": true,
+        "title": "GPU Internals",
+        "text": "",
+        "shadowText": ""
+      },
+      "extensions": {
+        "url": "chrome://extensions",
+        "ok": true,
+        "title": "扩展程序",
+        "text": "",
+        "shadowText": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"
+      },
+      "histogramsHasDevTools": {
+        "ok": true,
+        "error": null,
+        "containsDevTools": true,
+        "matchingLines": [
+          "- Histogram: Autofill.TimingInterval.UpdateFormCache.OnDevToolsSessionConnectionChanged.AutofillAgentReset recorded 24 samples, mean = 61819.8 (flags = 0x41) [#]",
+          "- Histogram: Autofill.TimingInterval.UpdateFormCache.OnDevToolsSessionConnectionChanged.DOMContentLoaded recorded 24 samples, mean = 11181.0 (flags = 0x41) [#]",
+          "- Histogram: Autofill.TimingPrecise.UpdateFormCache.OnDevToolsSessionConnectionChanged recorded 24 samples, mean = 4.8 (flags = 0x41) [#]",
+          "- Histogram: DevTools.CDPCommandFromDevTools recorded 140 samples (flags = 0x41) [#]",
+          "- Histogram: DevTools.CDPCommandFromRemoteDebugger recorded 8 samples (flags = 0x41) [#]",
+          "- Histogram: Worker.BrowserProcess.DevToolsCreateTime recorded 1 samples, mean = 0.0 (flags = 0x41) [#]",
+          "- Histogram: Worker.DevTools.AgentHost.Size recorded 1 samples, mean = 1.0 (flags = 0x41) [#]"
+        ]
+      }
+    }
+  },
+  "baselineNative": {
+    "navigator": {
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "appVersion": "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "appName": "Netscape",
+      "appCodeName": "Mozilla",
+      "product": "Gecko",
+      "productSub": "20030107",
+      "vendor": "Google Inc.",
+      "vendorSub": "",
+      "platform": "Win32",
+      "language": "zh-CN",
+      "languages": [
+        "zh-CN"
+      ],
+      "hardwareConcurrency": 16,
+      "deviceMemory": 32,
+      "maxTouchPoints": 10,
+      "webdriver": false,
+      "doNotTrack": null,
+      "cookieEnabled": true,
+      "onLine": true,
+      "pdfViewerEnabled": true,
+      "javaEnabled": false,
+      "plugins": {
+        "count": 5,
+        "items": [
+          {
+            "name": "PDF Viewer",
+            "filename": "internal-pdf-viewer",
+            "description": "Portable Document Format",
+            "mimeCount": 2
+          },
+          {
+            "name": "Chrome PDF Viewer",
+            "filename": "internal-pdf-viewer",
+            "description": "Portable Document Format",
+            "mimeCount": 2
+          },
+          {
+            "name": "Chromium PDF Viewer",
+            "filename": "internal-pdf-viewer",
+            "description": "Portable Document Format",
+            "mimeCount": 2
+          },
+          {
+            "name": "Microsoft Edge PDF Viewer",
+            "filename": "internal-pdf-viewer",
+            "description": "Portable Document Format",
+            "mimeCount": 2
+          },
+          {
+            "name": "WebKit built-in PDF",
+            "filename": "internal-pdf-viewer",
+            "description": "Portable Document Format",
+            "mimeCount": 2
+          }
+        ]
+      },
+      "mimeTypes": {
+        "count": 2,
+        "items": [
+          "application/pdf|pdf",
+          "text/pdf|pdf"
+        ]
+      }
+    },
+    "uaCh": {
+      "exists": true,
+      "brands": [
+        {
+          "brand": "Not-A.Brand",
+          "version": "99"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "157"
+        },
+        {
+          "brand": "Chromium",
+          "version": "157"
+        }
+      ],
+      "mobile": false,
+      "platform": "Windows",
+      "toJSON": {
+        "brands": [
+          {
+            "brand": "Not-A.Brand",
+            "version": "99"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157"
+          }
+        ],
+        "mobile": false,
+        "platform": "Windows"
+      },
+      "high": {
+        "architecture": "x86",
+        "bitness": "64",
+        "brands": [
+          {
+            "brand": "Not-A.Brand",
+            "version": "99"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157"
+          }
+        ],
+        "formFactors": [
+          "Desktop"
+        ],
+        "fullVersionList": [
+          {
+            "brand": "Not-A.Brand",
+            "version": "99.0.0.0"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157.0.8103.81"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157.0.8103.81"
+          }
+        ],
+        "mobile": false,
+        "model": "",
+        "platform": "Windows",
+        "platformVersion": "19.0.0",
+        "uaFullVersion": "157.0.8103.81",
+        "wow64": false
+      },
+      "highErr": null
+    },
+    "screen": {
+      "width": 1920,
+      "height": 1080,
+      "availWidth": 1920,
+      "availHeight": 1032,
+      "availLeft": 0,
+      "availTop": 0,
+      "colorDepth": 24,
+      "pixelDepth": 24,
+      "isExtended": true,
+      "orientation": {
+        "type": "landscape-primary",
+        "angle": 0
+      },
+      "devicePixelRatio": 1,
+      "outerWidth": 1440,
+      "outerHeight": 900,
+      "innerWidth": 1424,
+      "innerHeight": 749,
+      "screenX": 40,
+      "screenY": 24,
+      "screenLeft": 40,
+      "screenTop": 24,
+      "clientWidth": 1424,
+      "clientHeight": 749,
+      "visualViewport": {
+        "width": 1424,
+        "height": 749,
+        "scale": 1
+      },
+      "mediaQueries": {
+        "min-width:1536px": false,
+        "min-width:1537px": false,
+        "device-width": true,
+        "device-height": true,
+        "resolution:1dppx": true,
+        "prefers-color-scheme:dark": false,
+        "pointer:fine": true,
+        "hover:hover": true,
+        "any-pointer:coarse": true
+      },
+      "deviceWidthMatches": [
+        1920
+      ],
+      "deviceHeightMatches": [
+        1080
+      ]
+    },
+    "intl": {
+      "dateTimeFormatResolved": {
+        "locale": "zh-CN",
+        "calendar": "gregory",
+        "numberingSystem": "latn",
+        "timeZone": "Asia/Shanghai",
+        "year": "numeric",
+        "month": "numeric",
+        "day": "numeric"
+      },
+      "timeZoneOffsetMin": -480,
+      "formatJan1_2026": "2026/1/1",
+      "formatNow": "2026/12/1",
+      "numberFormatResolved": {
+        "locale": "zh-CN",
+        "numberingSystem": "latn",
+        "style": "decimal",
+        "minimumIntegerDigits": 1,
+        "minimumFractionDigits": 0,
+        "maximumFractionDigits": 3,
+        "useGrouping": "auto",
+        "notation": "standard",
+        "signDisplay": "auto",
+        "roundingIncrement": 1,
+        "roundingMode": "halfExpand",
+        "roundingPriority": "auto",
+        "trailingZeroDisplay": "auto"
+      },
+      "numberFormatSample": "1,234,567.891",
+      "collatorResolved": {
+        "locale": "zh-CN",
+        "usage": "sort",
+        "sensitivity": "variant",
+        "ignorePunctuation": false,
+        "collation": "pinyin",
+        "numeric": false,
+        "caseFirst": "false"
+      },
+      "pluralRulesResolved": {
+        "locale": "zh-CN",
+        "type": "cardinal",
+        "notation": "standard",
+        "minimumIntegerDigits": 1,
+        "minimumFractionDigits": 0,
+        "maximumFractionDigits": 3,
+        "pluralCategories": [
+          "other"
+        ],
+        "roundingIncrement": 1,
+        "roundingMode": "halfExpand",
+        "roundingPriority": "auto",
+        "trailingZeroDisplay": "auto"
+      },
+      "relativeTimeResolved": {
+        "locale": "zh-CN",
+        "style": "long",
+        "numeric": "always",
+        "numberingSystem": "latn"
+      },
+      "localeList": [
+        "zh-CN",
+        "en-US",
+        "en-GB",
+        "ja-JP"
+      ],
+      "ianaTimezoneListed": 418
+    },
+    "webgl": {
+      "available": true,
+      "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
+      "shadingLanguageVersion": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)",
+      "vendor": "Google Inc. (NVIDIA)",
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "unmaskedVendor": "Google Inc. (NVIDIA)",
+      "unmaskedRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "MAX_TEXTURE_SIZE": 16384,
+      "MAX_RENDERBUFFER_SIZE": 16384,
+      "MAX_CUBE_MAP_TEXTURE_SIZE": 16384,
+      "MAX_VIEWPORT_DIMS": [
+        32767,
+        32767
+      ],
+      "MAX_VERTEX_ATTRIBS": 16,
+      "ALIASED_LINE_WIDTH_RANGE": [
+        1,
+        1
+      ],
+      "ALIASED_POINT_SIZE_RANGE": [
+        1,
+        1024
+      ],
+      "precisionHighFloat": "127/127/23",
+      "extensionCount": 35,
+      "extensions": [
+        "ANGLE_instanced_arrays",
+        "EXT_blend_minmax",
+        "EXT_clip_control",
+        "EXT_color_buffer_half_float",
+        "EXT_depth_clamp",
+        "EXT_disjoint_timer_query",
+        "EXT_float_blend",
+        "EXT_frag_depth",
+        "EXT_polygon_offset_clamp",
+        "EXT_shader_texture_lod",
+        "EXT_texture_compression_bptc",
+        "EXT_texture_compression_rgtc",
+        "EXT_texture_filter_anisotropic",
+        "EXT_texture_mirror_clamp_to_edge",
+        "EXT_sRGB",
+        "KHR_parallel_shader_compile",
+        "OES_element_index_uint",
+        "OES_fbo_render_mipmap",
+        "OES_standard_derivatives",
+        "OES_texture_float",
+        "OES_texture_float_linear",
+        "OES_texture_half_float",
+        "OES_texture_half_float_linear",
+        "OES_vertex_array_object",
+        "WEBGL_blend_func_extended",
+        "WEBGL_color_buffer_float",
+        "WEBGL_compressed_texture_s3tc",
+        "WEBGL_compressed_texture_s3tc_srgb",
+        "WEBGL_debug_renderer_info",
+        "WEBGL_debug_shaders",
+        "WEBGL_depth_texture",
+        "WEBGL_draw_buffers",
+        "WEBGL_lose_context",
+        "WEBGL_multi_draw",
+        "WEBGL_polygon_mode"
+      ],
+      "isSwiftShader": false,
+      "isSoftwareByVendor": false,
+      "getParameterNative": true,
+      "contextAttributes": {
+        "alpha": true,
+        "antialias": true,
+        "depth": true,
+        "desynchronized": false,
+        "failIfMajorPerformanceCaveat": false,
+        "powerPreference": "default",
+        "premultipliedAlpha": true,
+        "preserveDrawingBuffer": false,
+        "stencil": false,
+        "xrCompatible": false
+      },
+      "webgl2": {
+        "available": true,
+        "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "maxTexture": 16384
+      }
+    },
+    "canvas": {
+      "dataURLLength": 3682,
+      "dataURLTail": "EMM5DM+9/wj8HwAA//9xWS0fAAAABklEQVQDAKS7xbWw5pDFAAAAAElFTkSuQmCC",
+      "dataURL": "data:image/png;base64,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",
+      "pixelsSha256": "306e59445d2c955417ecdd796dbe3e915bd19d562d39d0cf710947d9b1dc2c3e",
+      "text": {
+        "measureWidth": "77.252685546875",
+        "dataURL": "data:image/png;base64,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",
+        "pixelsSha256": "bcd25753c85d7773661a718b5c90b58a04e673006637d1ed69d7eb7b9557e940"
+      },
+      "emoji": {
+        "dataURL": "data:image/png;base64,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"
+      },
+      "supported": {
+        "hasFilter": true,
+        "hasLetterSpacing": true
+      }
+    },
+    "audio": {
+      "available": true,
+      "sampleRate": 44100,
+      "sum_4500_5000": "101.45646742",
+      "sumRaw": 101.4564674188191,
+      "bufferSha256": "ae71cb9802edbdacef19b077b512bf1dc88712e381295b62feb4d7ad32f1b545",
+      "first16": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tail8": [
+        0.3379148840904236,
+        0.3786492347717285,
+        0.39043670892715454,
+        0.3566058874130249,
+        0.3179718852043152,
+        0.2834058105945587,
+        0.24596107006072998,
+        0.20955505967140198
+      ],
+      "audioContextCtor": "AudioContext"
+    },
+    "fonts": {
+      "baseline": {
+        "monospace": 612,
+        "sans-serif": 951.4482421875,
+        "serif": 1002.78564453125
+      },
+      "availableList": [
+        "Arial",
+        "Arial Black",
+        "Calibri",
+        "Cambria",
+        "Candara",
+        "Comic Sans MS",
+        "Consolas",
+        "Courier New",
+        "Georgia",
+        "Impact",
+        "Lucida Console",
+        "Microsoft YaHei",
+        "Microsoft YaHei UI",
+        "Malgun Gothic",
+        "MS Gothic",
+        "Palatino Linotype",
+        "Segoe UI",
+        "Tahoma",
+        "Times New Roman",
+        "Verdana",
+        "SimSun",
+        "SimHei",
+        "NSimSun",
+        "DengXian"
+      ],
+      "availableCount": 24,
+      "probeCount": 25,
+      "rows": {
+        "Arial": {
+          "available": true,
+          "widthFallbackMono": 884.84765625,
+          "widthFallbackSans": 884.84765625,
+          "deltaMono": 272.8477,
+          "fontsCheck": true
+        },
+        "Arial Black": {
+          "available": true,
+          "widthFallbackMono": 1025.2265625,
+          "widthFallbackSans": 1025.2265625,
+          "deltaMono": 413.2266,
+          "fontsCheck": true
+        },
+        "Calibri": {
+          "available": true,
+          "widthFallbackMono": 837.31640625,
+          "widthFallbackSans": 837.31640625,
+          "deltaMono": 225.3164,
+          "fontsCheck": true
+        },
+        "Cambria": {
+          "available": true,
+          "widthFallbackMono": 873.73828125,
+          "widthFallbackSans": 873.73828125,
+          "deltaMono": 261.7383,
+          "fontsCheck": true
+        },
+        "Candara": {
+          "available": true,
+          "widthFallbackMono": 849.796875,
+          "widthFallbackSans": 849.796875,
+          "deltaMono": 237.7969,
+          "fontsCheck": true
+        },
+        "Comic Sans MS": {
+          "available": true,
+          "widthFallbackMono": 856.37109375,
+          "widthFallbackSans": 856.37109375,
+          "deltaMono": 244.3711,
+          "fontsCheck": true
+        },
+        "Consolas": {
+          "available": true,
+          "widthFallbackMono": 672.9609375,
+          "widthFallbackSans": 672.9609375,
+          "deltaMono": 60.9609,
+          "fontsCheck": true
+        },
+        "Courier New": {
+          "available": true,
+          "widthFallbackMono": 734.51953125,
+          "widthFallbackSans": 734.51953125,
+          "deltaMono": 122.5195,
+          "fontsCheck": true
+        },
+        "Georgia": {
+          "available": true,
+          "widthFallbackMono": 918.140625,
+          "widthFallbackSans": 918.140625,
+          "deltaMono": 306.1406,
+          "fontsCheck": true
+        },
+        "Impact": {
+          "available": true,
+          "widthFallbackMono": 795.48046875,
+          "widthFallbackSans": 795.48046875,
+          "deltaMono": 183.4805,
+          "fontsCheck": true
+        },
+        "Lucida Console": {
+          "available": true,
+          "widthFallbackMono": 737.5078125,
+          "widthFallbackSans": 737.5078125,
+          "deltaMono": 125.5078,
+          "fontsCheck": true
+        },
+        "Microsoft YaHei": {
+          "available": true,
+          "widthFallbackMono": 980.54296875,
+          "widthFallbackSans": 980.54296875,
+          "deltaMono": 368.543,
+          "fontsCheck": true
+        },
+        "Microsoft YaHei UI": {
+          "available": true,
+          "widthFallbackMono": 980.54296875,
+          "widthFallbackSans": 980.54296875,
+          "deltaMono": 368.543,
+          "fontsCheck": true
+        },
+        "Malgun Gothic": {
+          "available": true,
+          "widthFallbackMono": 921.19921875,
+          "widthFallbackSans": 921.19921875,
+          "deltaMono": 309.1992,
+          "fontsCheck": true
+        },
+        "Meiryo": {
+          "available": false,
+          "widthFallbackMono": 612,
+          "widthFallbackSans": 951.4482421875,
+          "deltaMono": 0,
+          "fontsCheck": true
+        },
+        "MS Gothic": {
+          "available": true,
+          "widthFallbackMono": 612,
+          "widthFallbackSans": 612,
+          "deltaMono": 0,
+          "fontsCheck": true
+        },
+        "Palatino Linotype": {
+          "available": true,
+          "widthFallbackMono": 912.26953125,
+          "widthFallbackSans": 912.26953125,
+          "deltaMono": 300.2695,
+          "fontsCheck": true
+        },
+        "Segoe UI": {
+          "available": true,
+          "widthFallbackMono": 901.58203125,
+          "widthFallbackSans": 901.58203125,
+          "deltaMono": 289.582,
+          "fontsCheck": true
+        },
+        "Tahoma": {
+          "available": true,
+          "widthFallbackMono": 874.96875,
+          "widthFallbackSans": 874.96875,
+          "deltaMono": 262.9688,
+          "fontsCheck": true
+        },
+        "Times New Roman": {
+          "available": true,
+          "widthFallbackMono": 842.30859375,
+          "widthFallbackSans": 842.30859375,
+          "deltaMono": 230.3086,
+          "fontsCheck": true
+        },
+        "Verdana": {
+          "available": true,
+          "widthFallbackMono": 1005.22265625,
+          "widthFallbackSans": 1005.22265625,
+          "deltaMono": 393.2227,
+          "fontsCheck": true
+        },
+        "SimSun": {
+          "available": true,
+          "widthFallbackMono": 612,
+          "widthFallbackSans": 612,
+          "deltaMono": 0,
+          "fontsCheck": true
+        },
+        "SimHei": {
+          "available": true,
+          "widthFallbackMono": 612,
+          "widthFallbackSans": 612,
+          "deltaMono": 0,
+          "fontsCheck": true
+        },
+        "NSimSun": {
+          "available": true,
+          "widthFallbackMono": 612,
+          "widthFallbackSans": 612,
+          "deltaMono": 0,
+          "fontsCheck": true
+        },
+        "DengXian": {
+          "available": true,
+          "widthFallbackMono": 880.69921875,
+          "widthFallbackSans": 880.69921875,
+          "deltaMono": 268.6992,
+          "fontsCheck": true
+        }
+      },
+      "fontsSize": 0,
+      "fontsStatus": "loaded"
+    },
+    "cdpTraces": {
+      "webdriver": false,
+      "webdriverDescriptorPrototype": {
+        "label": "Navigator.prototype.webdriver",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get webdriver",
+        "getLength": 0,
+        "getStr": "function get webdriver() { [native code] }",
+        "getNative": true
+      },
+      "webdriverDescriptorInstance": {
+        "label": "navigator.webdriver",
+        "present": false
+      },
+      "userAgentDescriptor": {
+        "label": "Navigator.prototype.userAgent",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get userAgent",
+        "getLength": 0,
+        "getStr": "function get userAgent() { [native code] }",
+        "getNative": true
+      },
+      "hardwareConcurrencyDescriptor": {
+        "label": "Navigator.prototype.hardwareConcurrency",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get hardwareConcurrency",
+        "getLength": 0,
+        "getStr": "function get hardwareConcurrency() { [native code] }",
+        "getNative": true
+      },
+      "deviceMemoryDescriptor": {
+        "label": "Navigator.prototype.deviceMemory",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get deviceMemory",
+        "getLength": 0,
+        "getStr": "function get deviceMemory() { [native code] }",
+        "getNative": true
+      },
+      "platformDescriptor": {
+        "label": "Navigator.prototype.platform",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get platform",
+        "getLength": 0,
+        "getStr": "function get platform() { [native code] }",
+        "getNative": true
+      },
+      "languagesDescriptor": {
+        "label": "Navigator.prototype.languages",
+        "present": true,
+        "enumerable": true,
+        "configurable": true,
+        "hasGet": true,
+        "hasSet": false,
+        "getType": "function",
+        "getName": "get languages",
+        "getLength": 0,
+        "getStr": "function get languages() { [native code] }",
+        "getNative": true
+      },
+      "webdriverViaGetter": "err:Illegal invocation",
+      "chromeObject": {
+        "exists": true,
+        "keys": [
+          "loadTimes",
+          "csi",
+          "app"
+        ],
+        "ownProps": [
+          "loadTimes",
+          "csi",
+          "app"
+        ],
+        "runtimeType": "undefined",
+        "runtimeOwnProps": null,
+        "runtimeId": null,
+        "runtimeSendMessageType": null,
+        "sendMessageNative": null,
+        "csi": {
+          "startE": 1796137869874,
+          "onloadT": 1796137869935,
+          "pageT": 959.078,
+          "tran": 15
+        },
+        "loadTimes": {
+          "requestTime": 1796137869.874,
+          "startLoadTime": 1796137869.874,
+          "commitLoadTime": 1796137869.929,
+          "finishDocumentLoadTime": 1796137869.935,
+          "finishLoadTime": 1796137869.935,
+          "firstPaintTime": 1796137870.119,
+          "firstPaintAfterLoadTime": 0,
+          "navigationType": "Other",
+          "wasFetchedViaSpdy": false,
+          "wasNpnNegotiated": false,
+          "npnNegotiatedProtocol": "unknown",
+          "wasAlternateProtocolAvailable": false,
+          "connectionInfo": "http/1.1"
+        },
+        "appKeys": [
+          "isInstalled",
+          "getDetails",
+          "getIsInstalled",
+          "installState",
+          "runningState",
+          "InstallState",
+          "RunningState"
+        ],
+        "chromeToString": null
+      },
+      "notification": {
+        "permission": "default",
+        "maxActions": 2,
+        "requestPermissionIsNative": true
+      },
+      "permissionsNotifications": {
+        "state": "prompt",
+        "onchange": "object"
+      },
+      "windowAnomalies": {
+        "outerWidthZero": false,
+        "outerHeightZero": false,
+        "outerEqualsInner": false,
+        "innerLargerThanOuter": false,
+        "screenXNegative": false,
+        "screenSmallerThanWindow": false,
+        "documentHidden": false,
+        "visibilityState": "visible",
+        "hasFocus": true,
+        "outerInnerGap": {
+          "w": 16,
+          "h": 151
+        }
+      },
+      "perf": {
+        "timeOrigin": 1796137869874.2,
+        "nowAtStart": 954.2999999970198,
+        "minPositiveDeltaMs": 0.09999999776482582,
+        "distinctDeltaCount": 1,
+        "sampleDeltas": [
+          0.10000000149011612,
+          0.10000000149011612,
+          0.09999999776482582,
+          0.10000000149011612,
+          0.09999999776482582,
+          0.10000000149011612,
+          0.10000000149011612,
+          0.09999999776482582
+        ],
+        "timingResolutionImplied": "0.09999999776482582",
+        "hardwareConcurrencyViaNavigator": 16
+      },
+      "errorStack": {
+        "text": [
+          "Error: probe-stack",
+          "    at eval (eval at evaluate (:370:30), <anonymous>:392:13)",
+          "    at async <anonymous>:381:23"
+        ],
+        "length": 111,
+        "hasPptr": false,
+        "cdpArtifacts": [],
+        "globalKeysSuspicious": []
+      },
+      "functionToStringPatched": {
+        "toStringStr": "function toString() { [native code] }",
+        "toStringIsNative": true,
+        "ownNames": [
+          "length",
+          "name"
+        ],
+        "protoDescriptor": {
+          "label": "Function.prototype.toString",
+          "present": true,
+          "enumerable": false,
+          "configurable": true,
+          "hasGet": false,
+          "hasSet": false,
+          "getType": "undefined",
+          "getName": null,
+          "getLength": null,
+          "getStr": null,
+          "getNative": null
+        },
+        "classToString": "class X {}",
+        "arrowToString": "() => 1",
+        "boundToString": "function () { [native code] }"
+      },
+      "iframeConsistency": {
+        "webdriver": "false",
+        "uaMatches": true,
+        "platform": "Win32",
+        "platformMatches": true,
+        "plugins": 5,
+        "languages": [
+          "zh-CN"
+        ],
+        "hardwareConcurrency": 16,
+        "deviceMemory": 32,
+        "chromeRuntime": "undefined",
+        "screen": "1920x1080",
+        "outer": "1440x900",
+        "tz": "Asia/Shanghai"
+      },
+      "cspReportOnly": null
+    },
+    "webrtc": {
+      "available": true,
+      "gatheringState": "gathered-after-6s",
+      "candidateCount": 2,
+      "candidates": [
+        {
+          "candidate": "candidate:5518078 1 udp 2113937151 0247a560-c5dc-4eba-82a5-90d30daf076b.local 63702 typ host generation 0 ufrag LTQ4 network-cost 999",
+          "address": "0247a560-c5dc-4eba-82a5-90d30daf076b.local",
+          "port": 63702,
+          "type": "host",
+          "protocol": "udp",
+          "relatedAddress": null,
+          "relatedPort": null,
+          "usernameFragment": "LTQ4",
+          "toJSON": {
+            "candidate": "candidate:5518078 1 udp 2113937151 0247a560-c5dc-4eba-82a5-90d30daf076b.local 63702 typ host generation 0 ufrag LTQ4 network-cost 999",
+            "sdpMid": "0",
+            "sdpMLineIndex": 0,
+            "usernameFragment": "LTQ4"
+          }
+        },
+        {
+          "candidate": "candidate:2838155285 1 udp 1677729535 34.143.254.131 38844 typ srflx raddr 0.0.0.0 rport 0 generation 0 ufrag LTQ4 network-cost 999",
+          "address": "34.143.254.131",
+          "port": 38844,
+          "type": "srflx",
+          "protocol": "udp",
+          "relatedAddress": "0.0.0.0",
+          "relatedPort": 0,
+          "usernameFragment": "LTQ4",
+          "toJSON": {
+            "candidate": "candidate:2838155285 1 udp 1677729535 34.143.254.131 38844 typ srflx raddr 0.0.0.0 rport 0 generation 0 ufrag LTQ4 network-cost 999",
+            "sdpMid": "0",
+            "sdpMLineIndex": 0,
+            "usernameFragment": "LTQ4"
+          }
+        }
+      ],
+      "sdpLines": [
+        "o=- 4490577195272439530 2 IN IP4 127.0.0.1\r",
+        "a=candidate:5518078 1 udp 2113937151 0247a560-c5dc-4eba-82a5-90d30daf076b.local 63702 typ host generation 0 network-cost 999\r",
+        "a=candidate:2838155285 1 udp 1677729535 34.143.254.131 38844 typ srflx raddr 0.0.0.0 rport 0 generation 0 network-cost 999\r"
+      ],
+      "stats": [
+        {
+          "type": "local-candidate",
+          "address": null,
+          "ip": null,
+          "port": 63702,
+          "relatedAddress": null,
+          "url": null,
+          "candidateType": "host",
+          "protocol": "udp",
+          "state": null
+        },
+        {
+          "type": "local-candidate",
+          "address": null,
+          "ip": null,
+          "port": 9,
+          "relatedAddress": null,
+          "url": null,
+          "candidateType": "host",
+          "protocol": "tcp",
+          "state": null
+        },
+        {
+          "type": "local-candidate",
+          "address": "34.143.254.131",
+          "ip": "34.143.254.131",
+          "port": 38844,
+          "relatedAddress": null,
+          "url": "stun:stun1.l.google.com:19302",
+          "candidateType": "srflx",
+          "protocol": "udp",
+          "state": null
+        },
+        {
+          "type": "local-candidate",
+          "address": null,
+          "ip": null,
+          "port": 9,
+          "relatedAddress": null,
+          "url": null,
+          "candidateType": "host",
+          "protocol": "tcp",
+          "state": null
+        },
+        {
+          "type": "local-candidate",
+          "address": null,
+          "ip": null,
+          "port": 63703,
+          "relatedAddress": null,
+          "url": null,
+          "candidateType": "host",
+          "protocol": "udp",
+          "state": null
+        }
+      ],
+      "leak": {
+        "hasPublicIpv4_34_143_254_131": true,
+        "hasRfc5737": false,
+        "hasRfc3849": false,
+        "hasPrivateLan": false,
+        "hasMdns": true,
+        "hasZeroAddr": true,
+        "sample": "candidate:5518078 1 udp 2113937151 0247a560-c5dc-4eba-82a5-90d30daf076b.local 63702 typ host generation 0 ufrag LTQ4 network-cost 999|0247a560-c5dc-4eba-82a5-90d30daf076b.local|null candidate:2838155285 1 udp 1677729535 34.143.254.131 38844 typ srflx raddr 0.0.0.0 rport 0 generation 0 ufrag LTQ4 network-cost 999|34.143.254.131|0.0.0.0 o=- 4490577195272439530 2 IN IP4 127.0.0.1\r a=candidate:5518078 1 udp 2113937151 0247a560-c5dc-4eba-82a5-90d30daf076b.local 63702 typ host generation 0 network-cost 999\r a=candidate:2838155285 1 udp 1677729535 34.143.254.131 38844 typ srflx raddr 0.0.0.0 rport 0 generation 0 network-cost 999\r [{\"type\":\"local-candidate\",\"address\":null,\"ip\":null,\"port\":63702,\"relatedAddress\":null,\"url\":null,\"candidateType\":\"host\",\"protocol\":\"udp\",\"state\":null},{\"type\":\"local-candidate\",\"address\":null,\"ip\":null,\"port\":9,\"relatedAddress\":null,\"url\":null,\"candidateType\":\"host\",\"protocol\":\"tcp\",\"state\":null},{\"type\":\"local-candidate\",\"address\":\"34.143.254.131\",\"ip\":\"34.143.254.131\",\"port\":38844,\"relatedAddress\":null,\"url\":\"stun:stun1.l.google.com:19302\",\"candidateType\":\"srflx\",\"protocol\":\"udp\",\"state\":null},{\"type\":\"local-candidate\",\"address\":null,\"ip\":null,\"port\":9,\"relate"
+      },
+      "rtcCtorName": "RTCPeerConnection",
+      "iceGatheringStateAtEnd": "n/a"
+    },
+    "permissions": {
+      "geolocation": "prompt",
+      "notifications": "prompt",
+      "camera": "prompt",
+      "microphone": "prompt",
+      "clipboard-read": "prompt",
+      "clipboard-write": "granted",
+      "midi": "prompt",
+      "midi-sysex": "err:Failed to execute 'query' on 'Permissions': Failed to read t",
+      "push": "err:Failed to execute 'query' on 'Permissions': Push Permission ",
+      "background-sync": "granted",
+      "accelerometer": "granted",
+      "gyroscope": "granted",
+      "magnetometer": "granted",
+      "payment-handler": "granted",
+      "idle-detection": "prompt",
+      "storage-access": "granted",
+      "window-management": "prompt",
+      "local-fonts": "prompt",
+      "screen-wake-lock": "granted",
+      "periodic-background-sync": "denied",
+      "ambient-light-sensor": "err:Failed to execute 'query' on 'Permissions': GenericSensorExt",
+      "durable-storage": "err:Failed to execute 'query' on 'Permissions': Failed to read t",
+      "speaker-selection": "err:Failed to execute 'query' on 'Permissions': The Speaker Sele",
+      "top-level-storage-access": "err:Failed to execute 'query' on 'Permissions': The requested or",
+      "captured-surface-control": "prompt",
+      "display-capture": "prompt",
+      "fullscreen": "err:Failed to execute 'query' on 'Permissions': Fullscreen Permi"
+    },
+    "devices": [
+      {
+        "kind": "audioinput",
+        "label": "",
+        "deviceIdLen": 0,
+        "groupIdLen": 0
+      },
+      {
+        "kind": "videoinput",
+        "label": "",
+        "deviceIdLen": 0,
+        "groupIdLen": 0
+      },
+      {
+        "kind": "audiooutput",
+        "label": "",
+        "deviceIdLen": 0,
+        "groupIdLen": 0
+      }
+    ],
+    "capabilities": {
+      "battery": "function",
+      "batteryValue": null,
+      "bluetooth": "object",
+      "usb": "object",
+      "serial": "object",
+      "hid": "object",
+      "nfc": "undefined",
+      "xr": "object",
+      "gpu": "object",
+      "wakeLock": "object",
+      "credentials": "object",
+      "keyboard": "object",
+      "locks": "object",
+      "presentation": "object",
+      "share": "function",
+      "clipboard": "object",
+      "geolocation": "object",
+      "connection": {
+        "effectiveType": "4g",
+        "rtt": 100,
+        "downlink": 1.45,
+        "saveData": false
+      },
+      "performanceMemory": {
+        "jsHeapSizeLimit": 4395630592,
+        "totalJSHeapSize": 5720927,
+        "usedJSHeapSize": 2796711
+      },
+      "deviceMemoryNavigator": 32,
+      "storageEstimate": null,
+      "speechVoices": {
+        "count": 0,
+        "first3": []
+      },
+      "webdriverOwnOnWindow": false,
+      "screenMediaDevicesSupported": true,
+      "oscpu": "undefined",
+      "cpuClass": "undefined",
+      "buildID": "undefined"
+    },
+    "battery": {
+      "level": 1,
+      "charging": true,
+      "chargingTime": 0,
+      "dischargingTime": null
+    },
+    "worker": {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "maxTex": 16384,
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+      "platform": "Win32",
+      "cores": 16,
+      "mem": 32,
+      "langs": "zh-CN",
+      "lang": "zh-CN",
+      "tz": "Asia/Shanghai",
+      "tzOffset": -480,
+      "webdriver": "undefined",
+      "uadExists": true,
+      "uadBrands": "Not-A.Brand/99 Google Chrome/157 Chromium/157",
+      "uadPlatform": "Windows",
+      "uadMobile": false,
+      "uadHigh": {
+        "architecture": "x86",
+        "bitness": "64",
+        "brands": [
+          {
+            "brand": "Not-A.Brand",
+            "version": "99"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157"
+          }
+        ],
+        "fullVersionList": [
+          {
+            "brand": "Not-A.Brand",
+            "version": "99.0.0.0"
+          },
+          {
+            "brand": "Google Chrome",
+            "version": "157.0.8103.81"
+          },
+          {
+            "brand": "Chromium",
+            "version": "157.0.8103.81"
+          }
+        ],
+        "mobile": false,
+        "model": "",
+        "platform": "Windows",
+        "platformVersion": "19.0.0",
+        "uaFullVersion": "157.0.8103.81"
+      },
+      "hasChrome": "undefined"
+    },
+    "events": "listeners-installed",
+    "raw": {
+      "location": "http://127.0.0.1:15105/probe",
+      "secureContext": true,
+      "crossOriginIsolated": false,
+      "cryptoSubtle": true,
+      "userAgentDataAvailable": true,
+      "languageNorm": "zh-CN",
+      "tz": "Asia/Shanghai",
+      "tzOffset": -480,
+      "cores": 16,
+      "mem": 32,
+      "now": "2026-12-01T15:11:17.768Z",
+      "colordepth": 24
+    },
+    "meta": {
+      "capturedAt": "2026-12-01T15:11:17.775Z",
+      "note": "native baseline: playwright 启动的系统 Chrome，无 stealth 注入、无 CDP UA override",
+      "args": "--window-size=1440,900 --window-position=40,24 --lang=zh-CN"
+    }
+  }
+}

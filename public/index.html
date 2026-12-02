@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Foogle · 多账号编排</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <div class="main-col">
+        <header class="topbar">
+          <div class="brand">
+            <div class="logo">F</div>
+            <div>
+              <h1>Foogle</h1>
+              <p class="sub">多账号隔离 · 代理绑定 · 批量登录 · 家庭邀请 · 支付资料关闭</p>
+            </div>
+          </div>
+          <div class="stats" id="stats"></div>
+          <div class="top-actions">
+            <button class="btn danger" id="btn-stop-all">全部停止</button>
+          </div>
+        </header>
+
+        <div class="pages">
+          <!-- ==================== 账号页 ==================== -->
+          <section class="page" id="page-accounts">
+            <div class="page-head">
+              <h2>账号管理</h2>
+              <div class="page-actions">
+                <button class="btn" id="btn-refresh">刷新</button>
+                <button class="btn primary" id="btn-import">导入账号</button>
+                <button class="btn" id="btn-export">导出</button>
+              </div>
+            </div>
+
+            <section class="toolbar">
+              <input id="q" class="input search" placeholder="搜索邮箱 / 备注 / 代理" />
+              <select id="status-filter" class="input">
+                <option value="">全部状态</option>
+              </select>
+              <!-- 视图切换：树形 / 扁平 / 仅母号 / 仅子号（有 role 数据时才显示） -->
+              <div class="seg" id="view-seg" hidden>
+                <button class="seg-btn active" data-view="tree">树形</button>
+                <button class="seg-btn" data-view="flat">扁平</button>
+                <button class="seg-btn" data-view="masters">仅母号</button>
+                <button class="seg-btn" data-view="children">仅子号</button>
+              </div>
+              <div class="spacer"></div>
+              <span class="pill" id="sel-info">未选择</span>
+              <button class="btn" data-batch="launch">批量启动</button>
+              <button class="btn" data-batch="login">批量登录</button>
+              <button class="btn" data-batch="family">批量邀请</button>
+              <button class="btn" data-batch="payments">批量关支付</button>
+              <button class="btn" data-batch="chain">一键链路</button>
+              <button class="btn" data-batch="verify">核对状态</button>
+              <button class="btn" data-batch="close">关闭实例</button>
+            </section>
+
+            <main class="layout">
+              <div class="table-wrap">
+                <table class="grid">
+                  <thead>
+                    <tr id="head-row">
+                      <th class="c-check"><input type="checkbox" id="check-all" /></th>
+                      <th>账号</th>
+                      <th>状态</th>
+                      <th>代理</th>
+                      <th>指纹</th>
+                      <th>统计</th>
+                      <th class="c-actions">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="rows">
+                    <tr><td colspan="7" class="empty">还没有账号，点右上角「导入账号」</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <aside class="side">
+                <div class="panel">
+                  <div class="panel-head">
+                    <span>任务队列</span>
+                    <span class="mono dim" id="runtime"></span>
+                  </div>
+                  <div class="jobs" id="jobs"></div>
+                </div>
+                <div class="panel logs-panel">
+                  <div class="panel-head">
+                    <span>运行日志</span>
+                    <button class="link" id="btn-clear-log">清屏</button>
+                  </div>
+                  <div class="logs" id="logs"></div>
+                </div>
+              </aside>
+            </main>
+          </section>
+
+          <!-- ==================== 代理页 ==================== -->
+          <section class="page" id="page-proxies" hidden>
+            <div class="page-head">
+              <h2>代理池</h2>
+              <div class="page-actions">
+                <button class="btn mini" id="btn-pool-assign">补齐分配</button>
+                <button class="btn mini" id="btn-pool-check-all">体检全部</button>
+              </div>
+            </div>
+
+            <div class="page-body">
+              <div class="pool-stats" id="pool-stats"></div>
+
+              <details class="pool-import" id="pool-import-box" open>
+                <summary>批量导入代理（每行一条，支持 socks5/http 全格式）</summary>
+                <textarea
+                  id="pool-import-text"
+                  class="input area"
+                  rows="5"
+                  spellcheck="false"
+                  placeholder="socks5://user:pass@1.2.3.4:1080&#10;socks5://user:pass@5.6.7.8:1080&#10;1.2.3.4:8080:user:pass"
+                ></textarea>
+                <div class="imp-foot">
+                  <span class="hint" id="pool-import-hint">重复自动去重；导入后自动给无代理账号分配</span>
+                  <button class="btn primary" id="btn-pool-import">导入</button>
+                </div>
+              </details>
+
+              <div class="pool-toolbar">
+                <span class="pill" id="pool-sel">未选择</span>
+                <button class="btn mini" id="btn-pool-check-sel">体检选中</button>
+                <button class="btn mini" id="btn-pool-unassign">解绑选中</button>
+                <button class="btn mini danger" id="btn-pool-delete">删除选中</button>
+              </div>
+
+              <div class="table-wrap pool-wrap">
+                <table class="grid pool-grid">
+                  <thead>
+                    <tr>
+                      <th class="check"><input type="checkbox" id="pool-check-all" /></th>
+                      <th>代理</th>
+                      <th>状态</th>
+                      <th>出口 IP / 地区</th>
+                      <th>归属账号</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="pool-rows"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== 设置页 ==================== -->
+          <section class="page" id="page-settings" hidden>
+            <div class="page-head">
+              <h2>运行设置</h2>
+              <div class="page-actions">
+                <span class="hint" id="cfg-meta"></span>
+                <button class="btn primary" id="btn-save-config">保存</button>
+              </div>
+            </div>
+
+            <div class="page-body">
+              <div class="grid2">
+                <label>并发实例数
+                  <input id="cfg-concurrency" type="number" min="1" max="16" class="input" />
+                </label>
+                <label>浏览器模式
+                  <select id="cfg-mode" class="input">
+                    <option value="sidecar">sidecar 真实 Chrome（推荐）</option>
+                    <option value="edge">edge（真实 Edge，CDP 接管）</option>
+                    <option value="chrome">Playwright 托管 Chrome</option>
+                    <option value="chromium">内置 Chromium</option>
+                    <option value="attach">接入已有 CDP 端点</option>
+                    <option value="ads">AdsPower 指纹浏览器</option>
+                  </select>
+                </label>
+                <label>AdsPower API 地址
+                  <input id="cfg-ads-base" class="input" placeholder="192.168.1.120:50325" />
+                </label>
+                <label>AdsPower API Key
+                  <input id="cfg-ads-key" class="input" type="password" placeholder="只存本机 config，不进日志" autocomplete="off" />
+                </label>
+                <label>一级代理出口（链式，可留空）
+                  <input id="cfg-proxy-upstream" class="input" placeholder="socks5://host:port 国内可直连的中转" />
+                </label>
+                <label>单代理绑定账号数上限
+                  <input id="cfg-proxy-maxper" class="input" type="number" min="1" max="20" placeholder="3" />
+                </label>
+                <label class="row-check">
+                  <input type="checkbox" id="cfg-headless" /> 无头模式（不显示窗口）
+                </label>
+                <label class="row-check">
+                  <input type="checkbox" id="cfg-keep" /> 失败时保留窗口供人工处理
+                </label>
+                <label>家庭邀请目标邮箱（逗号分隔）
+                  <input id="cfg-invitees" class="input" placeholder="a@x.com,b@x.com" />
+                </label>
+                <label>CDP 端点（attach 模式）
+                  <input id="cfg-attach" class="input" placeholder="http://127.0.0.1:9222" />
+                </label>
+              </div>
+
+              <div class="cfg-section">
+                <div class="cfg-section-head">
+                  <span>接码平台（可选）</span>
+                  <span class="hint">不填就走人工，二维码降级后停在短信页</span>
+                </div>
+                <div class="grid2">
+                  <label class="row-check">
+                    <input type="checkbox" id="cfg-sms-enabled" /> 启用自动接码（SMSBower）
+                  </label>
+                  <label>API Key
+                    <input id="cfg-sms-key" class="input" type="password" placeholder="平台后台的 api_key" autocomplete="off" />
+                  </label>
+                  <label>服务代码
+                    <input id="cfg-sms-service" class="input" placeholder="go（Google）" />
+                  </label>
+                  <label>国家
+                    <select id="cfg-sms-country" class="input">
+                      <option value="0">0 · 默认</option>
+                    </select>
+                  </label>
+                  <label>单号最高价
+                    <input id="cfg-sms-maxprice" class="input" type="number" step="0.01" placeholder="留空不限" />
+                  </label>
+                  <label>等待短信（分钟）
+                    <input id="cfg-sms-timeout" class="input" type="number" min="1" max="60" placeholder="10" />
+                  </label>
+                  <label>最多换几个号
+                    <input id="cfg-sms-numbers" class="input" type="number" min="1" max="10" placeholder="2" />
+                  </label>
+                  <label class="row-check">
+                    <input type="checkbox" id="cfg-sms-cancel" /> 失败自动退款（2 分钟内排队延时取消）
+                  </label>
+                </div>
+                <div class="cfg-sms-foot">
+                  <span class="hint" id="cfg-sms-meta">未检测</span>
+                  <span class="cfg-sms-actions">
+                    <button class="btn mini" id="btn-sms-countries">刷新国家</button>
+                    <button class="btn mini" id="btn-sms-test">测余额</button>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- ==================== 右侧导航栏 ==================== -->
+      <nav class="navrail">
+        <button class="nav-btn active" data-page="accounts">
+          <span class="nav-ico">👤</span>
+          <span class="nav-txt">账号</span>
+        </button>
+        <button class="nav-btn" data-page="proxies">
+          <span class="nav-ico">🌐</span>
+          <span class="nav-txt">代理</span>
+        </button>
+        <button class="nav-btn" data-page="settings">
+          <span class="nav-ico">⚙️</span>
+          <span class="nav-txt">设置</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- 导入：三段式（粘贴 → 预览 → 确认） -->
+    <div class="modal" id="modal-import" hidden>
+      <div class="modal-box wide">
+        <div class="modal-head">
+          <h2>导入账号（先预览再导入）</h2>
+          <button class="x" data-close>×</button>
+        </div>
+        <div class="modal-body">
+          <!-- 第 1 段 -->
+          <div class="imp-step" id="imp-step1">
+            <div class="imp-step-head"><span class="imp-stepno">1</span> 粘贴账号文本</div>
+            <p class="hint">
+              每行一个账号，支持这些写法（自动识别邮箱/密码/2FA/代理）：<br />
+              <code>email@gmail.com|password|TOTP密钥|http://user:pass@1.2.3.4:8080</code><br />
+              <code>email@gmail.com:password</code> · <code>email@gmail.com----password----代理</code> ·
+              <code>email,password,totp,代理</code>，也可直接粘贴 JSON 数组。<br />
+              母号可写成 <code>[parent@gmail.com]</code> 单独一行，其下缩进的账号视为它的子号；也支持
+              <code>parent@gmail.com|密码|2FA</code> 后跟缩进子号。
+            </p>
+            <textarea
+              id="import-text"
+              class="input area"
+              spellcheck="false"
+              placeholder="[master.a@gmail.com]&#10;  child.a1@gmail.com|pass|JBSWY3DPEHPK3PXP&#10;master.b@gmail.com|pass2"
+            ></textarea>
+            <div class="imp-tools">
+              <button class="btn mini" id="btn-sample">填入示例</button>
+              <span class="hint">示例混排了方括号母号 / 缩进子号 / ---- 与 | 分隔，可验证解析容错</span>
+            </div>
+            <div class="grid2">
+              <label>导入为角色（行内写了结构的以行为准）
+                <select id="import-role" class="input">
+                  <option value="">自动识别（按文本结构）</option>
+                  <option value="master">全部作为母号</option>
+                  <option value="child">全部作为子号</option>
+                  <option value="standalone">全部作为独立号</option>
+                </select>
+              </label>
+              <label id="import-parent-row" hidden>归属母号
+                <select id="import-parent" class="input"></select>
+              </label>
+            </div>
+            <div class="grid2">
+              <label>默认代理（行内没写代理时使用；留空则自动从代理池分配）
+                <input id="import-proxy" class="input" placeholder="http://user:pass@host:port" />
+              </label>
+              <label>导入后自动动作
+                <select id="import-action" class="input">
+                  <option value="">不执行</option>
+                  <option value="warmup">预热访问</option>
+                  <option value="login">登录</option>
+                  <option value="chain">全链路（登录→邀请→关支付）</option>
+                </select>
+              </label>
+            </div>
+            <div class="imp-foot">
+              <span class="hint" id="import-preview"></span>
+              <button class="btn" id="btn-preview">预览</button>
+            </div>
+          </div>
+
+          <!-- 第 2 段：预览结果 -->
+          <div class="imp-step" id="imp-step2" hidden>
+            <div class="imp-step-head"><span class="imp-stepno">2</span> 预览结果</div>
+            <div class="imp-degrade" id="imp-degrade" hidden></div>
+            <div class="imp-counts" id="imp-counts"></div>
+            <div class="imp-groups" id="imp-groups"></div>
+            <div class="imp-lists" id="imp-lists"></div>
+          </div>
+
+          <!-- 第 3 段：确认导入 -->
+          <div class="imp-step imp-step3" id="imp-step3">
+            <div class="imp-step-head"><span class="imp-stepno">3</span> 确认导入</div>
+            <div class="imp-foot">
+              <span class="hint" id="imp-confirm-hint">先点「预览」查看新增/更新/冲突，再确认导入</span>
+              <button class="btn primary" id="imp-confirm" disabled>确认导入</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 挂载子号 -->
+    <div class="modal" id="modal-adopt" hidden>
+      <div class="modal-box">
+        <div class="modal-head">
+          <h2>挂载子号</h2>
+          <button class="x" data-close>×</button>
+        </div>
+        <div class="modal-body">
+          <p class="hint" id="adopt-hint"></p>
+          <div class="tree-adopt-list" id="adopt-list"></div>
+          <div class="modal-foot">
+            <span class="hint">只列出未分组（standalone）账号</span>
+            <button class="btn primary" id="btn-adopt-submit">挂载</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 文本格式导出 -->
+    <div class="modal" id="modal-export" hidden>
+      <div class="modal-box wide">
+        <div class="modal-head">
+          <h2>导出账号（文本格式）</h2>
+          <button class="x" data-close>×</button>
+        </div>
+        <div class="modal-body">
+          <div class="grid2">
+            <label>导出范围
+              <select id="export-scope" class="input">
+                <option value="all">全部账号</option>
+                <option value="masters">仅母号</option>
+                <option value="children">仅子号</option>
+                <option value="standalone">仅独立号</option>
+                <option value="by_parent">指定母号下的子号</option>
+              </select>
+            </label>
+            <label id="export-parent-row" hidden>选择母号
+              <select id="export-parent" class="input"></select>
+            </label>
+          </div>
+          <p class="hint">格式：<code>邮箱----密码----辅助邮箱----2fa</code>（空字段输出 null），共 <b id="export-count">0</b> 个账号</p>
+          <textarea id="export-text" class="input area" rows="12" readonly spellcheck="false"></textarea>
+          <div class="modal-foot">
+            <button class="btn" data-close>关闭</button>
+            <button class="btn primary" id="btn-export-copy">复制全部</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 补充子号资料弹窗：把家庭成员纳管为系统子号 -->
+    <div class="modal" id="modal-supplement" hidden>
+      <div class="modal-box">
+        <div class="modal-head">
+          <h2>补充子号资料</h2>
+          <button class="x" data-close>×</button>
+        </div>
+        <div class="modal-body">
+          <p class="hint" id="supp-member-info">—</p>
+          <label style="display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--dim)">粘贴整行自动拆分（email----password----recovery----totp）
+            <input id="supp-paste" class="input" placeholder="email----password----recovery----totp" spellcheck="false" />
+          </label>
+          <div class="grid2">
+            <label>邮箱
+              <input id="supp-email" class="input" spellcheck="false" />
+            </label>
+            <label>密码
+              <input id="supp-password" class="input" spellcheck="false" />
+            </label>
+            <label>恢复邮箱（可空）
+              <input id="supp-recovery" class="input" spellcheck="false" />
+            </label>
+            <label>2FA 密钥（可空）
+              <input id="supp-totp" class="input" spellcheck="false" />
+            </label>
+          </div>
+          <div class="modal-foot">
+            <span class="hint">保存后账号以「已加入」状态挂到母号门下，自动参与代理分配</span>
+            <button class="btn primary" id="btn-supp-save">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 账号详情抽屉：左侧滑出。行只留概览，详细信息和低频操作都在这里 -->
+    <div class="drawer-mask" id="drawer-mask" hidden></div>
+    <aside class="drawer" id="drawer" hidden>
+      <div class="drawer-head">
+        <div style="min-width:0">
+          <div class="drawer-title" id="drawer-email">—</div>
+          <div class="drawer-sub" id="drawer-badges"></div>
+        </div>
+        <button class="x" id="drawer-close" title="关闭">×</button>
+      </div>
+      <div class="drawer-body" id="drawer-body"></div>
+    </aside>
+
+    <div class="imp-toast" id="toast"></div>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

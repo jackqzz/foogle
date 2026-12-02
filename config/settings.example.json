@@ -1,0 +1,114 @@
+{
+  "host": "127.0.0.1",
+  "port": 8787,
+  "browserMode": "sidecar",
+  "adspower": {
+    "baseUrl": "",
+    "apiKey": ""
+  },
+  "roxy": {
+    "baseUrl": "",
+    "apiKey": ""
+  },
+  "attachEndpoint": "http://127.0.0.1:9222",
+  "cdp": {
+    "enabled": false,
+    "timeoutMs": 45000
+  },
+  "headless": false,
+  "maxConcurrentInstances": 3,
+  "launchStaggerMs": 1500,
+  "locale": "zh-CN",
+  "timezoneFallback": "Asia/Shanghai",
+  "keepBrowserOpenOnError": true,
+  "stateSaveAfterTask": true,
+  "traceOnError": false,
+  "slowMo": 0,
+  "profilesDir": "profiles",
+  "dataDir": "data",
+  "artifactsDir": "data/artifacts",
+  "statesDir": "data/states",
+  "proxyCheckUrl": "http://api.ipify.org/?format=json",
+  "proxyCheckTimeoutMs": 12000,
+  "proxy": {
+    "maxAccountsPerProxy": 3,
+    "upstream": "",
+    "requireForLogin": false,
+    "authInSidecar": "switch-chrome",
+    "requireCheckFresh": false,
+    "rebuildOnDirectForLogin": false
+  },
+  "stealth": {
+    "enabled": true
+  },
+  "login": {
+    "retry": 1,
+    "stepTimeoutMs": 45000,
+    "challengeWaitMs": 300000,
+    "watchPollMs": 3000,
+    "otpWaitSeconds": 45,
+    "qrDowngrade": {
+      "enabled": false,
+      "transport": "auto",
+      "smsOpenUa": "auto",
+      "holdEnvUntil": "verifyEnd",
+      "reloadBeforeDecode": true,
+      "ua": null,
+      "rpc": {
+        "init": "MypxBd",
+        "modac": "YDtwf",
+        "okMark": "[3,null,4]"
+      }
+    },
+    "signInUrl": "https://accounts.google.com/signin/v2/identifier?hl=zh-CN&flowName=GlifWebSignIn&flowEntry=ServiceLogin&continue=https%3A%2F%2Fmyaccount.google.com%2F"
+  },
+  "family": {
+    "inviteUrl": "https://families.google.com/family/invite",
+    "detailsUrl": "https://myaccount.google.com/family/details",
+    "invitees": [],
+    "perAccountInviteLimit": 5,
+    "autoInviteChildren": true,
+    "autoAcceptOnChildChain": true,
+    "acceptTimeoutMs": 30000
+  },
+  "payments": {
+    "settingsUrl": "https://pay.google.com/gp/w/u/0/home/settings",
+    "closeReasonIndex": 0
+  },
+  "warmup": {
+    "enabled": true,
+    "visits": [
+      "https://www.google.com/",
+      "https://www.youtube.com/"
+    ]
+  },
+  "sms": {
+    "enabled": false,
+    "provider": "smsbower",
+    "apiKey": "",
+    "baseUrl": "https://smsbower.page/stubs/handler_api.php",
+    "service": "go",
+    "country": 0,
+    "maxPrice": null,
+    "minPrice": null,
+    "providerIds": "",
+    "exceptProviderIds": "",
+    "httpTimeoutMs": 20000,
+    "codeTimeoutMs": 600000,
+    "pollIntervalMs": 5000,
+    "maxNumbers": 2,
+    "autoCancelOnFail": true,
+    "cancelMinAgeMs": 120000,
+    "fillNumberAttempts": 2
+  },
+  "fingerprint": {
+    "uaOverrideMajor": null,
+    "forceTimezone": null,
+    "forceLocale": null,
+    "tzOffsetToleranceHours": 2,
+    "timezoneOutliers": [],
+    "webglSpoof": false,
+    "allowCrossPlatform": false,
+    "varyHardware": false
+  }
+}

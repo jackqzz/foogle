@@ -1,0 +1,38 @@
+{
+  "at": "2026-12-01T14:03:09.931Z",
+  "browser": "157.0.8103.81",
+  "headless": true,
+  "tmpProfile": "C:\\Users\\11818\\AppData\\Local\\Temp\\gsel-ae8935ddc5bb",
+  "pages": [
+    {
+      "name": "signin-v2-identifier",
+      "finalUrl": "https://accounts.google.com/v3/signin/identifier?continue=https://myaccount.google.com/&flowEntry=ServiceLogin&flowName=WebLiteSignIn&hl=zh-CN&dsh=S1295885787:1796133762264148",
+      "title": "登录 - Google 账号",
+      "hasLoginForm": true
+    },
+    {
+      "name": "signin-bare",
+      "finalUrl": "https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn&flowEntry=ServiceLogin&dsh=S-1742235506:1796133767399305",
+      "title": "登录 - Google 账号",
+      "hasLoginForm": true
+    },
+    {
+      "name": "myaccount",
+      "finalUrl": "https://www.google.com/account/about/?hl=zh-CN",
+      "title": "Google 账号",
+      "hasLoginForm": false
+    },
+    {
+      "name": "family-invite",
+      "finalUrl": "https://families.google.com/family/invite",
+      "title": "Error 404 (未找到)!!1",
+      "hasLoginForm": false
+    },
+    {
+      "name": "pay-settings",
+      "finalUrl": "https://accounts.google.com/v3/signin/identifier?continue=https://pay.google.com/gp/w/u/0/home/settings&followup=https://pay.google.com/gp/w/u/0/home/settings&osid=1&passive=1209600&flowName=WebLiteSignIn&flowEntry=ServiceLogin&dsh=S439831178:1796133786140672",
+      "title": "登录 - Google 账号",
+      "hasLoginForm": true
+    }
+  ]
+}

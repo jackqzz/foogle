@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Google 账号管理系统</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">G</span>
+    <h1>账号管理系统</h1>
+  </div>
+  <div class="stats" id="stats">
+    <span class="stat"><em id="stat-parents">0</em> 母号</span>
+    <span class="stat-divider"></span>
+    <span class="stat"><em id="stat-children">0</em> 子号</span>
+    <span class="stat-divider"></span>
+    <span class="stat"><em id="stat-total">0</em> 总计</span>
+  </div>
+  <div class="topbar-actions">
+    <button class="btn btn-primary" id="btn-add">+ 新增账号</button>
+    <button class="btn" id="btn-import">批量导入</button>
+    <button class="btn" id="btn-export">导出</button>
+  </div>
+</header>
+
+<div class="toolbar">
+  <div class="search-wrap">
+    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+    <input type="text" id="search" placeholder="搜索邮箱 / 备注…" autocomplete="off">
+  </div>
+  <label class="filter-check">
+    <input type="checkbox" id="expand-all"> 展开全部
+  </label>
+</div>
+
+<main id="account-list" class="account-list">
+  <div class="empty-state" id="empty-state" hidden>
+    <p>还没有账号</p>
+    <p class="empty-hint">点击右上角「批量导入」，按 <code>邮箱----密码----辅助邮箱----2fa</code> 格式粘贴即可批量录入</p>
+  </div>
+</main>
+
+<!-- 新增/编辑账号弹窗 -->
+<div class="modal-mask" id="modal-account" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="modal-account-title">新增账号</h2>
+      <button class="modal-close" data-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="f-id">
+      <div class="form-row">
+        <label>账号类型</label>
+        <div class="role-switch">
+          <label><input type="radio" name="f-role" value="parent"> 母号</label>
+          <label><input type="radio" name="f-role" value="child" checked> 子号</label>
+        </div>
+      </div>
+      <div class="form-row" id="f-parent-row">
+        <label>归属母号</label>
+        <select id="f-parent"><option value="">— 未归属 —</option></select>
+      </div>
+      <div class="form-row">
+        <label>邮箱 *</label>
+        <input type="text" id="f-email" placeholder="example@gmail.com">
+      </div>
+      <div class="form-row">
+        <label>密码</label>
+        <input type="text" id="f-password">
+      </div>
+      <div class="form-row">
+        <label>辅助邮箱</label>
+        <input type="text" id="f-recovery">
+      </div>
+      <div class="form-row">
+        <label>2FA 密钥</label>
+        <input type="text" id="f-totp" placeholder="base32 密钥">
+      </div>
+      <div class="form-row">
+        <label>备注</label>
+        <input type="text" id="f-note">
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>取消</button>
+      <button class="btn btn-primary" id="btn-save-account">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 批量导入弹窗 -->
+<div class="modal-mask" id="modal-import" hidden>
+  <div class="modal modal-wide">
+    <div class="modal-head">
+      <h2>批量导入</h2>
+      <button class="modal-close" data-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-row">
+        <label>导入为</label>
+        <div class="role-switch">
+          <label><input type="radio" name="i-role" value="parent"> 母号</label>
+          <label><input type="radio" name="i-role" value="child" checked> 子号</label>
+        </div>
+      </div>
+      <div class="form-row" id="i-parent-row">
+        <label>归属母号</label>
+        <select id="i-parent"><option value="">— 未归属 —</option></select>
+      </div>
+      <div class="form-row">
+        <label>账号数据 <span class="label-hint">每行一个，格式：<code>邮箱----密码----辅助邮箱----2fa</code>，辅助邮箱可省略为 <code>邮箱----密码----2fa</code></span></label>
+        <textarea id="i-text" rows="10" placeholder="oquhzbnlcj7@gmail.com----vofb#XMK1----null----ubusv3rxna2njrigk3gqypb2evzaxlyb&#10;oquhzbnlcj7@gmail.com----vofb#XMK1----ubusv3rxna2njrigk3gqypb2evzaxlyb"></textarea>
+      </div>
+      <div class="import-result" id="import-result" hidden></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>关闭</button>
+      <button class="btn btn-primary" id="btn-do-import">开始导入</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导出弹窗 -->
+<div class="modal-mask" id="modal-export" hidden>
+  <div class="modal modal-wide">
+    <div class="modal-head">
+      <h2>导出账号</h2>
+      <button class="modal-close" data-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-row">
+        <label>导出范围</label>
+        <select id="e-scope">
+          <option value="all">全部账号</option>
+          <option value="parents">仅母号</option>
+          <option value="children">仅子号</option>
+          <option value="by_parent">指定母号下的子号</option>
+        </select>
+      </div>
+      <div class="form-row" id="e-parent-row" hidden>
+        <label>选择母号</label>
+        <select id="e-parent"></select>
+      </div>
+      <div class="form-row">
+        <label>导出内容 <span class="label-hint" id="e-count"></span></label>
+        <textarea id="e-text" rows="12" readonly></textarea>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>关闭</button>
+      <button class="btn btn-primary" id="btn-copy-export">复制全部</button>
+    </div>
+  </div>
+</div>
+
+<!-- 批量改归属弹窗 -->
+<div class="modal-mask" id="modal-assign" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <h2>批量改归属</h2>
+      <button class="modal-close" data-close>&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-row">
+        <label>将选中的 <b id="a-count">0</b> 个子号归入：</label>
+        <select id="a-parent"><option value="">— 未归属（移除归属）—</option></select>
+      </div>
+      <p class="assign-hint">注：仅对选中项中的子号生效；母号本身不会被改动。</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>取消</button>
+      <button class="btn btn-primary" id="btn-do-assign">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 批量操作浮动栏 -->
+<div class="batch-bar" id="batch-bar" hidden>
+  <span class="batch-info">已选 <b id="batch-count">0</b> 项</span>
+  <button class="btn btn-sm" id="batch-select-all">全选</button>
+  <button class="btn btn-sm" id="batch-assign-btn">改归属</button>
+  <button class="btn btn-sm" id="batch-export-btn">导出选中</button>
+  <button class="btn btn-sm btn-danger" id="batch-delete-btn">删除</button>
+  <button class="btn btn-sm" id="batch-clear">清空</button>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

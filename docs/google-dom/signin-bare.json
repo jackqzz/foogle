@@ -1,0 +1,639 @@
+{
+  "name": "signin-bare",
+  "requestedUrl": "https://accounts.google.com/signin",
+  "at": "2026-12-01T14:02:47.471Z",
+  "browser": "157.0.8103.81",
+  "headless": true,
+  "screenshot": "C:\\Users\\11818\\Documents\\ChatGPT\\gugugaga\\docs\\google-dom\\signin-bare.png",
+  "url": "https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn&flowEntry=ServiceLogin&dsh=S-1742235506:1796133767399305",
+  "title": "登录 - Google 账号",
+  "hasLoginForm": true,
+  "counts": {
+    "input": 8,
+    "button": 1,
+    "link": 3,
+    "form": 2,
+    "recaptchaFrame": 0
+  },
+  "inputs": [
+    {
+      "type": "text",
+      "name": "identifier",
+      "id": "identifierId",
+      "aria-label": "",
+      "placeholder": "",
+      "autocomplete": "username",
+      "jsname": "Ufn6O",
+      "visible": true,
+      "classSnippet": "xyezD"
+    },
+    {
+      "type": "password",
+      "name": "hiddenPassword",
+      "id": "",
+      "aria-label": "",
+      "placeholder": "",
+      "autocomplete": "",
+      "jsname": "RHeR4d",
+      "visible": false,
+      "classSnippet": "hJIRO"
+    },
+    {
+      "type": "hidden",
+      "name": "usi",
+      "id": "",
+      "aria-label": "",
+      "placeholder": "",
+      "autocomplete": "",
+      "jsname": "",
+      "visible": false,
+      "classSnippet": ""
+    },
+    {
+      "type": "hidden",
+      "name": "domain",
+      "id": "",
+      "aria-label": "",
+      "placeholder": "",
+      "autocomplete": "",
+      "jsname": "",
+      "visible": false,
+      "classSnippet": ""
+    },
+    {
+      "type": "hidden",
+      "name": "region",
+      "id": "",
+      "aria-label": "",
+      "placeholder": "",
+      "autocomplete": "",
+      "jsname": "",
+      "visible": false,
+      "classSnippet": ""
+    },
+    {
+      "type": "hidden",
+      "name": "",
+      "id": "fidoUserHandle",
+      "aria-label": "",
+      "placeholder": "",
+      "autocomplete": "",
+      "jsname": "duMqid",
+      "visible": false,
+      "classSnippet": ""
+    },
+    {
+      "type": "hidden",
+      "name": "bgresponse",
+      "id": "bgresponse",
+      "aria-label": "",
+      "placeholder": "",
+      "autocomplete": "",
+      "jsname": "",
+      "visible": false,
+      "classSnippet": ""
+    },
+    {
+      "type": "hidden",
+      "name": "at",
+      "id": "",
+      "aria-label": "",
+      "placeholder": "",
+      "autocomplete": "",
+      "jsname": "",
+      "visible": false,
+      "classSnippet": ""
+    }
+  ],
+  "buttons": [
+    {
+      "tag": "button",
+      "text": "下一步",
+      "id": "identifierNext",
+      "jsname": "Njthtb",
+      "type": "",
+      "aria-label": "",
+      "visible": true
+    }
+  ],
+  "links": [
+    {
+      "href": "https://accounts.google.com/signin/usernamerecovery?dsh=S-1742235506:1796133767399305&flowEntry=ServiceLogin&flowName=WebLiteSignIn",
+      "text": "忘记了邮箱？",
+      "id": ""
+    },
+    {
+      "href": "https://support.google.com/accounts?p=signin_privatebrowsing&hl=zh-CN",
+      "text": "详细了解如何使用访客模式",
+      "id": ""
+    },
+    {
+      "href": "https://accounts.google.com/lifecycle/flows/signup?dsh=S-1742235506:1796133767399305&flowEntry=SignUp&flowName=GlifWebSignIn",
+      "text": "创建账号",
+      "id": ""
+    }
+  ],
+  "forms": [
+    {
+      "action": "/v3/signin/identifier?dsh=S-1742235506:1796133767399305&flowEntry=ServiceLogin&flowName=WebLiteSignIn",
+      "id": "",
+      "name": "",
+      "method": "post"
+    },
+    {
+      "action": "",
+      "id": "",
+      "name": "",
+      "method": "get"
+    }
+  ],
+  "antiSignals": {
+    "hits": [],
+    "recaptchaFrames": []
+  },
+  "selResults": {
+    "emailInput": [
+      {
+        "sel": "input[type=\"email\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#identifierId",
+        "count": 1,
+        "visibleCount": 1,
+        "sample": [
+          {
+            "tag": "input",
+            "id": "identifierId",
+            "name": "identifier",
+            "type": "text",
+            "jsname": "Ufn6O",
+            "role": "",
+            "aria-label": "",
+            "placeholder": "",
+            "autocomplete": "username",
+            "text": "",
+            "visible": true
+          }
+        ]
+      },
+      {
+        "sel": "input[name=\"identifier\"]",
+        "count": 1,
+        "visibleCount": 1,
+        "sample": [
+          {
+            "tag": "input",
+            "id": "identifierId",
+            "name": "identifier",
+            "type": "text",
+            "jsname": "Ufn6O",
+            "role": "",
+            "aria-label": "",
+            "placeholder": "",
+            "autocomplete": "username",
+            "text": "",
+            "visible": true
+          }
+        ]
+      }
+    ],
+    "emailNext": [
+      {
+        "sel": "#identifierNext button",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#identifierNext",
+        "count": 1,
+        "visibleCount": 1,
+        "sample": [
+          {
+            "tag": "button",
+            "id": "identifierNext",
+            "name": "action",
+            "type": "",
+            "jsname": "Njthtb",
+            "role": "",
+            "aria-label": "",
+            "placeholder": "",
+            "autocomplete": "",
+            "text": "下一步",
+            "visible": true
+          }
+        ]
+      },
+      {
+        "sel": "button:has-text(\"下一步\")",
+        "count": 1,
+        "visibleCount": 1,
+        "sample": [
+          {
+            "tag": "button",
+            "id": "identifierNext",
+            "name": "action",
+            "type": "",
+            "jsname": "Njthtb",
+            "role": "",
+            "aria-label": "",
+            "placeholder": "",
+            "autocomplete": "",
+            "text": "下一步",
+            "visible": true
+          }
+        ]
+      },
+      {
+        "sel": "button:has-text(\"Next\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "passwordInput": [
+      {
+        "sel": "input[type=\"password\"]:not([aria-hidden=\"true\"])",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#password input[name=\"Passwd\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[name=\"Passwd\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[type=\"password\"]",
+        "count": 1,
+        "visibleCount": 0,
+        "sample": [
+          {
+            "tag": "input",
+            "id": "",
+            "name": "hiddenPassword",
+            "type": "password",
+            "jsname": "RHeR4d",
+            "role": "",
+            "aria-label": "",
+            "placeholder": "",
+            "autocomplete": "",
+            "text": "",
+            "visible": false
+          }
+        ]
+      }
+    ],
+    "passwordNext": [
+      {
+        "sel": "#passwordNext button",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#passwordNext",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"下一步\")",
+        "count": 1,
+        "visibleCount": 1,
+        "sample": [
+          {
+            "tag": "button",
+            "id": "identifierNext",
+            "name": "action",
+            "type": "",
+            "jsname": "Njthtb",
+            "role": "",
+            "aria-label": "",
+            "placeholder": "",
+            "autocomplete": "",
+            "text": "下一步",
+            "visible": true
+          }
+        ]
+      },
+      {
+        "sel": "button:has-text(\"Next\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "totpInput": [
+      {
+        "sel": "input[name=\"totpPin\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#totpPin",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[id=\"idvPin\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[aria-label*=\"验证码\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[aria-label*=\"code\" i]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[type=\"tel\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "totpNext": [
+      {
+        "sel": "#totpNext button",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#totpNext",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"下一步\")",
+        "count": 1,
+        "visibleCount": 1,
+        "sample": [
+          {
+            "tag": "button",
+            "id": "identifierNext",
+            "name": "action",
+            "type": "",
+            "jsname": "Njthtb",
+            "role": "",
+            "aria-label": "",
+            "placeholder": "",
+            "autocomplete": "",
+            "text": "下一步",
+            "visible": true
+          }
+        ]
+      },
+      {
+        "sel": "button:has-text(\"Next\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"验证\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "accountTile": [
+      {
+        "sel": "div[data-identifier]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "li[data-identifier]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "div[jsname=\"PLP4Pd\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ]
+  },
+  "needleResults": {
+    "badPassword": [
+      {
+        "needle": "密码不正确",
+        "hit": false
+      },
+      {
+        "needle": "您输入的密码不正确",
+        "hit": false
+      },
+      {
+        "needle": "Wrong password",
+        "hit": false
+      },
+      {
+        "needle": "Incorrect password",
+        "hit": false
+      },
+      {
+        "needle": "密码错误",
+        "hit": false
+      }
+    ],
+    "noAccount": [
+      {
+        "needle": "找不到您的 Google 账号",
+        "hit": false
+      },
+      {
+        "needle": "找不到该 Google 账号",
+        "hit": false
+      },
+      {
+        "needle": "Couldn't find your Google Account",
+        "hit": false
+      },
+      {
+        "needle": "输入有效的电子邮件",
+        "hit": false
+      }
+    ],
+    "blocked": [
+      {
+        "needle": "此浏览器或应用可能不安全",
+        "hit": false
+      },
+      {
+        "needle": "This browser or app may not be secure",
+        "hit": false
+      },
+      {
+        "needle": "无法验证此浏览器",
+        "hit": false
+      },
+      {
+        "needle": "Couldn't sign you in",
+        "hit": false
+      },
+      {
+        "needle": "无法让您登录",
+        "hit": false
+      }
+    ],
+    "suspended": [
+      {
+        "needle": "您的账号已停用",
+        "hit": false
+      },
+      {
+        "needle": "Account disabled",
+        "hit": false
+      },
+      {
+        "needle": "账号已被停用",
+        "hit": false
+      },
+      {
+        "needle": "您的账号已被暂停",
+        "hit": false
+      }
+    ],
+    "suspicious": [
+      {
+        "needle": "异常活动",
+        "hit": false
+      },
+      {
+        "needle": "unusual activity",
+        "hit": false
+      },
+      {
+        "needle": "可疑活动",
+        "hit": false
+      },
+      {
+        "needle": "为了帮助保护您的账号",
+        "hit": false
+      }
+    ],
+    "verify": [
+      {
+        "needle": "确认是您本人",
+        "hit": false
+      },
+      {
+        "needle": "Verify it",
+        "hit": false
+      },
+      {
+        "needle": "Verify it's you",
+        "hit": false
+      },
+      {
+        "needle": "使用您的手机",
+        "hit": false
+      },
+      {
+        "needle": "检查您的手机",
+        "hit": false
+      },
+      {
+        "needle": "两步验证",
+        "hit": false
+      },
+      {
+        "needle": "2-Step Verification",
+        "hit": false
+      },
+      {
+        "needle": "输入您收到的验证码",
+        "hit": false
+      },
+      {
+        "needle": "安全检查",
+        "hit": false
+      },
+      {
+        "needle": "Security check",
+        "hit": false
+      }
+    ],
+    "captcha": [
+      {
+        "needle": "输入您看到的字符",
+        "hit": false
+      },
+      {
+        "needle": "unusual traffic",
+        "hit": false
+      },
+      {
+        "needle": "异常流量",
+        "hit": false
+      },
+      {
+        "needle": "不是机器人",
+        "hit": false
+      },
+      {
+        "needle": "reCAPTCHA",
+        "hit": false
+      },
+      {
+        "needle": "确认您不是机器人",
+        "hit": false
+      }
+    ],
+    "otpPage": [
+      {
+        "needle": "身份验证器",
+        "hit": false
+      },
+      {
+        "needle": "Authenticator",
+        "hit": false
+      },
+      {
+        "needle": "输入验证码",
+        "hit": false
+      },
+      {
+        "needle": "Enter the code",
+        "hit": false
+      },
+      {
+        "needle": "获取验证码",
+        "hit": false
+      }
+    ]
+  },
+  "bodyTextSample": "登录\n\n请使用您的 Google 账号登录。该浏览器中的其他 Google 应用都将可以访问此账号。\n\n邮箱或电话号码\n\n忘记了邮箱？\n\n不是您自己的计算机？请使用无痕浏览窗口进行登录。 详细了解如何使用访客模式\n\n下一步\n创建账号\n繁體中文\n简体中文\n日本語\n中文（香港）\nAfrikaans\nazərbaycan\nbosanski\ncatalà\nČeština\nCymraeg\nDansk\nDeutsch\neesti\nEnglish (United Kingdom)\nEnglish (United States)\nEspañol (España)\nEspañol (Latinoamérica)\neuskara\nFilipino\nFrançais (Canada)\nFrançais (France)\nGaeilge\ngalego\nHrvatski\nIndonesia\nisiZulu\níslenska\nItaliano\nKiswahili\nlatviešu\nlietuvių\nmagyar\nMelayu\nNederlands\nnorsk\no‘zbek\npolski\nPortuguês (Brasil)\nPortuguês (Portugal)\nromână\nshqip\nSlovenčina\nslovenščina\nsrpski (latinica)\nSuomi\nSvenska\nTiếng Việt\nTürkçe\nΕλληνικά\nбеларуская\nбългарски\nкыргызча\nқазақ тілі\nмакедонски\nмонгол\nРусский\nсрпски (ћирилица)\nУкраїнська\nქართული\nհայերեն\n‫עברית‬‎\n‫اردو‬‎\n‫العربية‬‎\n‫فارسی‬‎\nአማርኛ\nनेपाली\nमराठी\nहिन्दी\nঅসমীয়া\nবাংলা\nਪੰਜਾਬੀ\nગુજરાતી\nଓଡ଼ିଆ\nதமிழ்\nతెలుగు\nಕನ್ನಡ\nമലയാളം\nසිංහල\nไทย\nລາວ\nမြန်မာ\nខ្មែរ\n한국어\n帮助隐私权条款",
+  "frames": [
+    "https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn&flowEntry=ServiceLogin&dsh=S-1742235506:1796133767399305",
+    "https://accounts.google.com/_/bscframe"
+  ],
+  "finalUrl": "https://accounts.google.com/v3/signin/identifier?flowName=WebLiteSignIn&flowEntry=ServiceLogin&dsh=S-1742235506:1796133767399305",
+  "httpOk": true
+}

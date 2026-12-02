@@ -1,0 +1,362 @@
+# Foogle · 多账号编排系统
+
+**当前状态**：本项目已从自研 Python/Flask 系统切换为 Node.js 主体（原 Sidecar 源码演化而来）。
+旧 Python 版文件（`app.py` `database.py` `totp.py` `templates/` `static/` `venv/`）已退役，仅作参考留存，可删。
+
+## 启动
+
+```bash
+./start.sh          # 或 npm start / node src/server.js
+```
+
+控制台 http://127.0.0.1:8787 。旧 Python 版用的 8899 端口已废弃。
+
+## 系统概述（详见 README.md 与 docs/）
+
+- **母子模型**：母号 = Google 家庭组管理员投影，1 母 : 5 子容量；第三态 standalone（未分组）
+- **四条自动化**：自动登录（含 TOTP）/ 家庭邀请 / 关闭支付资料 / 二维码降级（非主线）
+- **指纹浏览器**：每号独立 Chrome profile + 指纹 + 代理；sidecar 模式用真实 Chrome + CDP 接管
+- `src/server.js` 控制台服务 · `src/store.js` 账号库（data/db.json）· `public/` 零构建面板
+
+## 本机 macOS 适配（已做的改动，勿回退）
+
+1. **`src/fingerprint.js` 平台选择**：原实现无条件锁 Windows 平台。已改为跟随宿主机
+   （`process.platform === 'darwin'` → mac 画像）。在 mac 上用 Windows 画像会造成
+   UA 与真实 GPU/Worker 平台的自证矛盾，这是反检测设计最忌讳的。
+2. **`src/fingerprint.js` 屏幕探测**：补了 darwin 分支（`system_profiler SPDisplaysDataType`），
+   优先取 "UI Looks like"（逻辑分辨率），Retina 主屏无该行时物理分辨率 ÷2。
+3. Electron 桌面壳（`gugugaga-desktop/`）是 Windows 专用，macOS 直接用网页面板即可。
+
+## UI 布局（2026-12-02 重构）
+
+右侧导航栏 + 三页面结构：`public/index.html`
+- **账号页** `#page-accounts`：账号表格 + 任务队列 + 日志（默认页），页头有 刷新/导入/导出
+- **代理页** `#page-proxies`：代理池全量管理
+- **设置页** `#page-settings`：运行设置（保存后停留本页，toast 反馈）
+- 切换逻辑在 app.js bind() 的「右侧导航」段：进代理页触发 loadPool()、进设置页触发 loadConfig()
+- 仍为弹窗的：导入三段式 / 文本导出 / 挂载子号（这些都是一次性工作流，适合弹窗）
+- 注意 `.page[hidden]` 必须显式 `display:none`（flex 会吃掉 hidden 属性，老坑）
+
+## 代理池（后加，原 Sidecar 基座没有）
+
+- 数据：db.json 顶层 `proxies` 键，与账号同库同锁（分配是原子操作）
+- **1:1 独占 + sticky**：一个代理同时只属于一个账号（多号共用出口 IP = 主动关联，
+  比直连更糟）；已分配关系不被后续分配操作变动
+- 导入：`POST /api/proxies/import` 每行一条，parseProxy 支持的全格式都行，按规范化 key 去重
+- 自动分配触发点：① 账号导入成功后（非 dryRun）② 代理导入后 ③ 面板「补齐分配」按钮；
+  逻辑统一是给所有无代理账号补，不只针对新号
+- 生命周期：删账号 → 代理自动回池；删已分配代理/解绑 → 账号 proxy 字段同步清空（不留悬空）
+- **子号不占代理**：有 parentId 的子号必走母号容器窗（sessionKeyOf → container:<parentId>），
+  出口 = 母号代理；autoAssignChecked 跳过这类子号，且每次运行先回收存量子号绑定
+  （unassignProxy 回池，out.reclaimed 计数）。无母孤儿子号（sessionKey=自身 id 开窗）照常分配
+- **指纹浏览器环境 = 原始代理**：ads/roxy 环境直接配账号 proxy 原文（Roxy 主机直连二级出口）。
+  链式中继（ensureRelay：本机 relay → 一级 upstream → 二级 exit）**不进浏览器配置**，
+  只给 Node 侧协议调用用（antigravity.js chainTunnel、checkProxy/checkProxyGeo 的 upstream）
+- 时区/语言是环境层属性：ads 模式 Roxy 环境 `automatic_timezone:'1'` 自跟代理 IP，
+  账号级 acc.timezone/locale 只作解析参考；表格不再单列「时区/语言」列（指纹格内已含）
+- 体检：`POST /api/proxies/check` 5 路并发，结果落盘 status/info；已分配代理的结果
+  会同步进账号 proxyInfo
+- 面板：顶栏「代理池」弹窗全量管理（统计/导入/体检/解绑/删除）
+- store.js 测试夹具注意：写 fixture 必须带 `proxies: {}`，否则首次 loadDb 触发迁移落盘
+
+## 后加的功能（原 Sidecar 基座没有的）
+
+- **`GET /api/export-text`**：`----` 文本格式导出（email----password----recovery----totp），
+  支持 `scope=all|masters|children|standalone|by_parent&parent=<id>`
+- **面板顶栏「导出」按钮 + 弹窗**：范围选择 + 复制全部
+- **行内「2FA」按钮**：生成当前验证码并复制（后端 `/api/accounts/:id/totp` 原本就有，前端补了消费）
+
+## 导入：角色选择器 + defaults 链路（2026-12-02 大修）
+
+- 导入弹窗「导入为角色」：自动识别 / 全部母号 / 全部子号 / 全部独立号；选子号出现归属母号下拉
+- 优先级：**行内结构（[母号]/缩进/R4 顶格升格）> 选择器 defaults**——选择器只作用于无结构的行
+- 关键不变量：`parentId ≡ idForEmail(parentEmail)`，makeAccount 统一推导，不要在别处各算各的
+- 教训（五个环节曾全漏 defaults 驱动）：outcome 循环顶部必须一次性算 effRole/effParentEmail/effParentId，
+  parentId 推导 / 冲突检测 / 存量更新 / 自动建母号 / 母号升级 全用 eff*；master/standalone 行绝不贴 parentEmail
+
+## 账号详情抽屉 + 行精简（2026-12-02）
+
+- **行内按钮 12 → 3**：启动/关闭（按 live 切换）+ 登录 + 详情；其余全部收进左侧抽屉
+- 抽屉数据：`GET /api/accounts/:id`（带 secrets）现取；SSE account 事件触发 refreshDrawer
+- 动作分发：行与抽屉共用 `sharedActionClick`（data-act/data-adopt/data-release/data-totp 契约），
+  复制走 data-copy-key（密钥不进 DOM 属性，从 drawerState.acc 取）
+- 分区：操作(分组) / 家庭组(含成员名单) / 付款资料 / 订阅 / 账号信息 / 代理 / 指纹 / 统计历史；
+  侦察三分区仅母号渲染
+- **proxyInfo 真实形状 `{ok, exitIp, country, ms, error}`**；fingerprintSummary 形状
+  `{platform, screen, cores, memory, gpu, timezone, locale}`——别凭想象写字段
+
+## 订阅侦察（inspect.js probeSubscription，双源实证校准）
+
+- 源1 `myaccount.google.com/subscriptions`：Google 托管订阅。卡片=名字行/类型行/"Renews on X"，
+  抓续费行，name=i-2 type=i-1
+- 源2 `one.google.com/home`：AI Ultra/Pro 套餐（不进 subscriptions 页）。"Current plan" 后短行拼名，
+  "Member since X"=开通日；**续费日看同窗 YouTube Premium（同计费周期）**
+- evidence 数组留原文便于再校准；manage-membership 是懒加载 SPA 抓不到东西，别走那条路
+
+## 家庭成员移除 familyremove（2026-12-02 实证校准）
+
+- 流程：details 页成员锚点 `family/member/g/<id>` → 成员页点 Remove member → **重验证门**
+  （challenge/pwd → challenge/totp，rapt 有效期内部分或全部跳过）→ `family/remove/g/<id>` 确认页点 Remove
+- **重验证门循环的坑**：点 Next 后必须 `waitForURL` 离开本关——跳转途中 URL 未变会被误判成
+  新一关重复填码，撞导航上下文报 fill 失败（实际已成功）
+- `firstVisible` 返回选择器字符串不是元素，填值用 `fillFirst`（踩过）
+- 成员详情页有成员**邮箱**（名字下一行）——reconciliation 数据源，尚未采集
+- 复核不依赖中间 UI 文案：点完 Remove 回 details 页重扫锚点确认成员消失
+- 参数：`params.memberName/memberHref`，href 精准优先（inspect.family.memberRefs 供弹）；dryRun 走到确认页为止
+- 成功后自动重跑 probeFamily 合并进 inspect（保留付款/订阅）
+
+## 补充子号资料 supplement-child（2026-12-02）
+
+- `POST /api/accounts/:id/supplement-child`：把家庭成员纳管为系统子号。upsert 走 importAccounts
+  （`email----pass----recovery----totp` 单行 + defaults role/parent），然后 patch inviteState='joined'
+  ——人家本来就在家庭里，不需要接受邀请流程
+- 防御：目标是母号拒绝降级；已挂别的母号拒绝抢；母号自己拒绝登记
+- probeFamily 邮箱富化：manager 态逐个访问成员详情页抓邮箱进 memberRefs[].email
+  （顺序+全容错，~4s/成员，仅登录后侦察跑一次）。**这是成员↔子号对账的关联键**
+- 抽屉成员行：邮箱匹配到系统子号显示「已纳管」，否则给「补充」按钮开弹窗
+  （粘贴整行自动拆分四字段，memberName 落 label）
+- 实证：5 个成员邮箱全部抓到（多数就是名字连写 @gmail，典型批量号特征）
+
+## 数据迁移
+
+`node scripts/migrate-from-foogle.mjs [--db=路径] [--dry-run]` — 把旧版 SQLite `accounts.db`
+翻译为 JSON 整树载荷走 `importAccounts()` 入库。role: parent→master / child→child，
+未归属子号→standalone，note→label。
+
+## 验证基线
+
+- `node scripts/test-parser.js` 114/114 · `node scripts/test-totp.js` 36/36（离线）
+- sidecar 模式在 macOS 真实拉起 Chrome 154 + CDP 接管已冒烟通过（2026-12-02）
+
+## 注意
+
+- `data/db.json` 明文存密码，不要提交到任何仓库
+- 明文密钥不出现在日志：TOTP 相关落盘只存 keyHex/码前两位
+
+## 指纹浏览器集成（2026-12-02，Roxy/AdsPower）
+
+- `browserMode: "ads"` = 远端指纹浏览器模式。provider 运行时挑选：**roxy 优先**（`config.roxy`），否则 adspower；两模块导出同名接口（`src/roxy.js` / `src/adspower.js`）
+- **Roxy 关键事实**：`token` 头鉴权；workspaceId 先查 `/browser/workspace` 缓存；窗口=dirId；**`open` 的 `args` 必须带 `--remote-debugging-address=0.0.0.0`**——Roxy 用原生 Chrome 内核该参数生效，绑全接口后 LAN 直连调试端口；AdsPower 改版内核会封死此参数（这就是 AdsPower 路线被放弃的原因）
+- Windows 防火墙需放行动态端口段：`netsh ... localport=49152-65535`（一次性，已配）
+- AdsPower 遗留：portproxy 转发规则还在 Windows 上（39101-39150），如回退 AdsPower 可用；其 active 接口只有 v1 GET 形态
+- 账号字段 `adsProfileId` 存窗口映射，两 provider 不兼容（换 provider 要清掉重建）
+- ads 模式跳过 stealth 注入和 CDP 时区对齐（指纹/时区全归指纹浏览器管，双注入会打架）
+
+## 代理体系 v2（2026-12-02 链式代理时代）
+
+- **1:N 绑定**：`config.proxy.maxAccountsPerProxy`（默认 3，设置页可调）；`assignedTo` 是数组，
+  读侧一律走 `normalizeAssigned()` 规格化（兼容旧版单值字符串，无显式迁移）
+- **分配必体检**：`server.js#autoAssignChecked` 取代裸分配——候选代理先链式拨测出口，
+  通了才 `bindProxyToAccount`（锁内原子绑）；一次运行内体检结果缓存（一条健康代理绑 N 号只测一次）；
+  死的写 status=fail；`exhausted` 非空 = 提示用户补代理。触发点：账号导入/代理导入/手动补齐
+- **链式代理**：`config.proxy.upstream` = 一级出口（可选）。两级 socks5/http 任意组合：
+  `proxy.js#chainTunnel`（第一跳终点=二级 host:port，在其流上做第二跳握手）
+- **中继模式**：浏览器只认单代理 → `chain.js` 在 mac 起无认证 socks5 中继（0.0.0.0），
+  Roxy 窗口填 `socks5://<mac-lan-ip>:<port>`；同一二级代理多号共享一条中继；
+  `lanIpTowards` 用 UDP connect 路由探测（TCP 版本连不上对端 80 是错的）
+- **socks5Tunnel 的深坑（已修）**：服务器把多段响应合在一个 TCP 包推来时，朴素 readN 超读吞字节
+  → 挂死。现在是带残量的缓冲读取器，且握手完成必须拆泵否则隧道数据被吞。
+  这个 bug 意味着旧版 socks5 体检对真实代理从来没工作过
+- 实测：直连美国二级超时（国内 premise 成立）→ 链式 1879ms 连通，窗口出口 = 二级 IP
+
+## 插件屏蔽（QR 短信降级助手 vs Google「浏览器不安全」）
+
+- 机理：Roxy `open` 的 `args` 每次启动现算，加 `--disable-extensions` 全禁扩展（不在官方屏蔽清单）；
+  「禁用」不需要反向操作——下次正常开窗不带这个参数即恢复
+- 触发：母号（role=master）**全程**禁用；`/login/i` 族动作（login/watchlogin）**当次**禁用
+- 复用闸门：login 动作遇到带扩展的存活会话会关掉重建（`runner.js` ensureSession 插件闸门），
+  session.noExt 记录本次开窗状态
+
+## 登录后行为 + 母号状态侦察（2026-12-02）
+
+- **login 成功一律留窗**（runner doLogin keepAlive=true）：窗口是后续操作的工作台；
+  失败仍按 keepBrowserOpenOnError
+- **母号登录成功自动侦察**：`src/google/inspect.js` 纯只读，导航家庭详情页+付款设置页，
+  以「邀请家庭成员」「关闭支付资料」按钮的存在性反推状态（与 family/payments 自动化同源文案），
+  结果存账号 `inspect` 字段 {family, payments}，UI 母号行渲染徽章
+- 侦察选择器已用真实母号校准（2026-12-02）：**满员家庭没有邀请按钮**，主信号是角色行
+  「Family manager/家庭管理员」，成员=独立一行「Member/成员」，名字取其上一行（逐行记索引，
+  indexOf 对重复文本全命中第一行）；付款无资料跳 /home/signup（URL 信号优先于按钮）
+- server.js 账号序列化是**逐字段白名单**：账号新增字段要出 API 必须在那里登记（inspect 曾因此丢失）
+
+## 反重力（Antigravity）封禁检测（2026-12-02）
+
+**判据（社区实证，勿改宽）**：封禁信号只在数据面推理端点暴露——
+`POST daily-cloudcode-pa.googleapis.com/v1internal:generateContent`（兜底 cloudcode-pa）。
+控制面（loadCodeAssist/fetchAvailableModels）对封禁号仍回 200，gemini 网页版同理不可用。
+- `src/google/antigravity.js`：OAuth 常量（官方 installed-app 公开 client）+
+  refresh→access→最小推理探针。分类铁律：2xx+`"candidates"`=clean；
+  403+TOS 文案（violation of terms of service/tos_violation/submit an appeal）=banned；
+  403 含 validation_required/verify=unknown（挑战≠封禁）；429/5xx/401=unknown。
+  **宁 unknown 不误判 banned**——测试钉在 classifyProbeResponse 的 10 条用例上。
+- `src/google/agauth.js`：浏览器内授权流。auth URL 用 `prompt=consent`（保证返 RT）+
+  `redirect_uri=http://localhost:51121/oauth-callback`——回调页必然加载失败
+  （本机/Windows 都没监听），code 用 request 事件 + url 轮询双保险截取。
+  信封体对齐官方客户端：{project,model,userAgent,requestId:agent/…,request{…}}，
+  UA=`antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64; cl=1031268331)`。
+- 动作：`agauth`（浏览器，需登录态）/`agprobe`（纯 HTTP 不开窗）；
+  两动作进 PROXY_REQUIRED_ACTIONS，探测走账号链式隧道（二级代理+一级出口）。
+- 存储：账号 `agy` 字段 {refreshToken, authorizedAt, state, detail, checkedAt, unlock, shell}；
+  RT 只在 secrets 视图下发（drawer 详情接口），列表视图只给 Boolean。
+- UI：抽屉「反重力」分区（状态徽章+授权/探测按钮+RT 粘贴登记 POST /:id/agy-token）；
+  行级红徽章 `反重力封`（state=banned 时）。
+
+**踩过的坑（复现成本高，勿再犯）**：
+- OAuth 同意页驱动绝不能含裸 `button[type="submit"]`——重验证密码页也是 submit，
+  空字段盲点 = 密码页↔报错页死循环。重验证门（challenge/pwd|totp）要先于同意点击识别并填值；
+  OAuth 全程在 accounts.google.com 上，passReauthGate 的"离开该域=过门"判据不适用，要 inline 写。
+- 裸 socket HTTP 读到 `\r\n\r\n` 就 resolve 会丢响应体（Google token 响应 2KB 分段到达）。
+  必须读到 close 事件 + 按 transfer-encoding 正经解 chunked。
+- proxy-policy 测试夹具是动作契约：新增 runner 动作必须同步 REQUIRED/OPTIONAL 两表，
+  测试已改为直接 import ACTIONS 对比，漏登记即红。
+
+实测（mahammadrian796）：授权流密码→TOTP→同意→code→RT 全自动；
+探测返回 403 TOS 原文 → state=banned，与社区判据一致。
+
+## 解锁（onboarding）检测 + Cloud Shell 云检测（2026-12-02 后加）
+
+「解锁」= 账号完成 Code Assist/Antigravity onboarding（onboardUser 绑 tier+project）。
+判据是控制面 `v1internal:loadCodeAssist`：`currentTier`/`cloudaicompanionProject`
+非空=unlocked；`allowedTiers` 非空=eligible（可一键 onboardUser）；全在
+`ineligibleTiers`=ineligible（reasonCode: UNSUPPORTED_LOCATION/FREE_TIER_USER_NOT_ELIGIBLE）。
+`v1internal:fetchUserInfo` 顺带取 regionCode。`probeAntigravityUnlock` 已并入
+doAgProbe 一次双查，落盘 `agy.unlock`。onboard 状态只在 OAuth Bearer 后面，
+cookie 无任何入口可查。
+
+`cloudcheck` 动作（免 OAuth 的账号健康探针）：cookie 态访问
+`shell.cloud.google.com/?hl=en`，分类器 `classifyCloudShellPage`（runner.js 导出）：
+disabled（"has been disabled…/terminated due to"，Google 云服务级 TOS 封禁，与
+反重力封禁同族旗标）→ verify（"Verify your info"/challenge URL，风控门即社区说的
+「未解锁弹验证」）→ clean（留在 shell 域无标记）。**判定顺序不能换**：封禁页同时
+带 "Authorize Cloud Shell" 正常文案，先判 disabled。子号容器窗 + authuser 寻址；
+PROXY_REQUIRED；DEAD_GATE 成员。落盘 `agy.shell`。实测：已解锁两号 clean，
+yezthjxbsu（被当代理烧过）disabled。
+
+## 开启家庭组 + Google One 家庭共享（familysetup，2026-12-02 后加）
+
+母号/独立号专属动作 `familysetup`（PROXY_REQUIRED、DEAD_GATE 成员、子号直接拒），
+两步幂等，family.js 实证校准（yezthjxbsu 无家庭号全程踩过）：
+- `createFamilyGroup`：details 页有管理员标记且无 a[href*="family/create"]=already；
+  否则直达 `family/createconfirmation` 点 Confirm（直达已验证可行），直达失效回退
+  完整链 details「Get started」→create「Set up a Family Group」→createconfirmation。
+  创建是敏感操作，三处都可能撞 challenge/pwd|totp|selection——passReauthGate 全程覆盖。
+  成功判据 = 回 details 页见「Family manager」。
+- `enableOneSharing`：`one.google.com/settings` → [role="switch"]「Share Google One
+  with family」，`aria-checked` 读状态。**点击用 evaluate 精确命中文本匹配的 switch，
+  不能加裸 `div[role="switch"]` 兜底**——设置页有一堆无关开关，误点=改错设置。
+  复核 = switch 重读 或 details 页「being shared」/a[href*="stopgoogleonesharing"]。
+  没开关（no_plan）= 无 Google One 套餐/页面结构变化。
+- 开启后自动重跑 probeFamily 合并 inspect（UI 家庭组分区显示「共享已开」chip）。
+- 侦察增强：probeFamily 的 `sharing` 字段（on/off/unknown），details 页判据同上。
+
+## 先容器后子号（ensureChildrenEnv，2026-12-02 后加）
+
+导入语义：**母号的 childrenProfileId 环境先于子号存在**。`browser.js` 导出
+`ensureChildrenEnv(master)`——ads/roxy 模式直接调 `adsCreateProfile` 建
+「<email> [children]」环境（代理内嵌经 `resolveAdsProxy` 与 openProfile 懒建路径
+完全同构：有 upstream 就起链式中继填本机 LAN IP）；非 ads 模式 skip（本地目录
+启动时自建）。已存在 `childrenProfileId` 幂等返回。挂在两个导入点（都在
+autoAssignChecked 之后跑，容器才能吃到母号刚分到的二级代理）：
+- `/api/accounts/import`：items 里 role=child+parentEmail 的母号去重逐个 ensure，
+  响应带 `childrenEnv[]` 汇报；失败只 warn 不阻塞导入（子号已入库）
+- `/api/accounts/:id/supplement-child`：纳管前 ensure，响应带 `childrenEnv`
+
+openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍能自愈）。
+
+`childenv` 动作（母号专属，PROXY_OPTIONAL/开窗级）：创建（幂等）+启动容器窗
+（sessionKey=`container:<masterId>`，已开则置前），回读 jar 会话名单 +
+名下绑定子号对照（email/inviteState/screen/inContainer/authuser）。
+**语义边界**：容器 = 母号的预备子号池；母号的子号一定住容器，但容器成员
+≠家庭成员——邀请进家庭是独立的 `family`/`familyaccept` 动作，导入子号从不
+自动邀请。UI：母号抽屉「子号容器」分区（容器状态 chip + 创建/启动按钮 +
+绑定子号清单带 inviteState/死号标记）。
+
+**容器窗生命周期（2026-12-02 后）**：容器窗是共享工作台——
+① ads 模式 openProfile 对在跑环境**优先 CDP 接管**（adsActiveEndpoint 拿端点，
+窗口不闪、会话不丢），拿不到端点才退回停+启；② 复用容器会话的动作开**新 tab**
+干活（runner.workPage，现有 tab 不被导航抢走）；③ 动作收尾**永不自动关容器窗**
+（session.profileOwner 豁免，只认显式 close / 母号容器窗整体收）。
+
+## 人机检测门禁与死号（precheck，2026-12-02 后加）
+
+**运营规则**：子号登录撞人机挑战（captcha/二维码/需人工/被拦/密码错/号不存在）
+= 账号已封死号，无任何使用价值。**模型 = 导入自证 + 运行中判死**：
+用户保证导入的是活号，导入时不筛；任何凭据动作中途撞人机 → break + 判死归档。
+
+- **模型**：`account.screen = {state:'ok'|'dead'|'unknown', reason, detail, checkedAt}`，
+  仅容器子号使用；判死同时 `status='dead'`。
+  `ok`=登录跑通过；`dead`=撞人机终局；`unknown`=证据不足。
+- **判定来源**：`runner.markScreenFromLogin` 把 loginGoogle 结果翻译成 screen
+  （SCREEN_DEAD_STATES = captcha|needs_verification|qr_challenge|sms_required|
+  blocked|suspended|bad_password|no_account）。接入点：doLogin 容器分支 /
+  ensureLoggedIn AddSession 补登 / doPrecheck。登录成功自愈写 ok。
+- **break 语义**：容器子号的登录路径（doLogin/ensureLoggedIn/precheck）都传
+  `opts.challengeWaitMs=0`——撞人机立即收口判死，不陪跑全局 300s 人工过码窗
+  （login.js 的 cfg 加了 opts 覆盖；母号/独立号仍保留人工窗）。
+- **门禁**：runner.handle 顶部，DEAD_GATE（login/familyaccept/payments/chain/
+  watchlogin/qrdowngrade/agauth）只拦 `screen.state==='dead'` 的容器子号；
+  未检测/unknown 不拦（导入自证）。precheck 与只读动作不在门禁内；
+  standalone 子号（无母号）不适用。
+- **动作**：`precheck`（必检代理）= 容器窗 AddSession 登录流复核工具——
+  撞人机判死 / 跑通给死号翻案（screen.ok 解锁 + 落 logged_in）/ 无结论 unknown。
+- **UI**：行级红徽章 `死号`；抽屉「人机检测」分区（仅容器子号）+
+  登录检查组「人机检测」按钮。
+
+**坑 / 调研存档（勿再走弯路）**：
+- 官方库（google-auth-library py/js、oauth2l、workspace samples）**没有测活能力**——
+  全是 OAuth 凭据体系（RT→AT、tokeninfo、ID token 验证），验的是 token 不是账号；
+  Google 不开账号存活/登录挑战的公开 API。
+- 自研协议探测不可行（2026-12 实测）：sl/lookup 已下线 → v3 走
+  AccountsSignInUi batchexecute V1UmUe，要过 botguard+指纹+干净住宅 IP 三关；
+  Clash 出口直连/有头 Chrome（navigator.webdriver）均秒拒（v3/signin/rejected），
+  InputValidator 全段 sorry 页。2fa.fun 类第三方后端是共享额度排队服务，
+  fbt_unavailable/rate_limited 常见，不宜入关键路径。
+- 门禁只读 account 快照；死号翻案用 precheck 复检而不是手动改字段。
+
+## 子号容器：串行登录与手动办理 Cloud Shell（2026-12-02 修订）
+
+- 子号登录成功留窗，**不再自动排队 `shellunlock`**。母号详情「子号容器」的勾选/全选只取本母号的完整绑定清单，与首页搜索/选择独立。登录与 Cloud Shell 是两个显式操作。
+- `POST /api/accounts/:master/container-batch` 只接受 `login` / `shellunlock` 和非空子号 ID 列表。先校验整批归属；同号同动作去重；运行前归属变化则不改走其他窗口。同一容器（含母号的 `childenv`）一次一个任务。
+- 容器工作台只开自己的操作标签：已有登录会话不重登；没有则由持有人在 Google 官方页面登录，返回账号页或点「复核邮箱」后按邮箱复核。Cloud Shell 不代登录，身份验证在原页面由持有人完成。任务队列或抽屉可确认/跳过；最长等待 10 分钟。
+- 仅在账号身份复核一致、用户确认终端可用、无禁用或验证页时记录 `agy.shell` 的人工结果；不改 `agy.unlock` 或反重力封禁状态。容器批量入口不走旧的接码逻辑。工作台的开窗、跳过或失败只反映在任务上，不覆盖既有登录状态，也不对共享窗的其他标签做失败截图或 DOM 快照。
+- `src/browser.js#profileTarget` 以字段与会话键区分子号容器和母号本人窗口；母号先点「启动容器」也不可把它登记成母号个人窗。外部共享 `attach` 上下文不作为独立容器处理。
+
+## 子号行登录的会话复核（2026-12-02 晚）
+
+- 子号行 `login`（非母号抽屉批量）及详情 `verify` 用 `src/google/container-identity.js` 在一次性标签访问指定邮箱的 My Account。`authuser=<email>` **只用于寻址**；凭据是 HTTPS 官方账号页顶部可见的当前账号控制项内的完整邮箱。实证：旧连续名单仅 1 项，但目标实际在 `/u/2/`。
+- 复核不是新登录；不更新 `lastLoginAt` 或登录成功/失败计数。当前身份不一致、重验证、加载失败：账号 `session_unconfirmed`，任务终态 `review`；不把部分名单、共享 Cookie 或正文邮箱当作目标号的成功/失败证明。历史失败不回写。
+- 行登录新开任务标签，绝不回退到共享默认页。需要额外身份验证时停止；不把 TOTP 提交到通用电话输入框，不走二维码降级或接码。母号/独立号本人窗口及母号抽屉的原有行为不变；不触发 Cloud Shell。
+
+## shellunlock 双路径（2026-12-03）
+
+- **子号（容器工作台）**：`runContainerStep` —— 机械前置自动（`pushShellPreamble`：ToS 同意框勾选 →
+  Start 点亮后点击 → provisioning → 点 Verify 门），**只有验证挑战本身交人工**（waitForOperator）。
+  无门直通直接判 clean 不扰人工。教训：ToS 同意框未勾时 Start 是 disabled，盲点永远不推进，
+  必须先勾框→回读勾选态（input.checked/aria-checked/mat-checkbox-checked）→等 isEnabled 再点。
+- **母号/独立号**：`doShellUnlock` —— 全自动（同样的前置 + smsbower SMS 收码）。
+- 行内「GCP验证」按钮与登录解耦，手动单发；submit 对子号自动注入 containerParent。
+- **挑战 tab 排旧（坑）**：Roxy 窗口恢复会话会留着上次烧剩的 qrcode 残页（同 TL token），
+  challengeToSms 必须只认 Verify 点击后新开的 tab（prePages 快照排除），否则抓到死 dsh。
+- **QR→SMS 降级**：任何路径落回 challenge/iap/qrcode 一律 idv_xdevice=1 直跳收码页——
+  比选择页点 SMS 选项可靠（无插件时该选项常隐藏，UA 伪装刷新甚至会直接跳成 QR 形态）。
+
+## QR→SMS 武装链（2026-12-03 实证，关键）
+
+- **idv_xdevice=1 跳转只是空壳**：表单渲染但后端无短信会话，提交必弹 something went wrong（RPC 错误 [13]）
+- **真链路（插件 qr-sms-helper-edge 原版）**：QR 页提取 g.co 短链 → 展开取 begin URL → begin HTML 提 at(SNlM0e)/dsh(Qzxixc)/tl → RPC MypxBd(initiate) → GET consent 提 rid(UUID) → RPC YDtwf(modacintro)
+- **移动 UA 是服务端硬门槛**：桌面 UA 展开短链直接被导 devicephoneverification/error；iPhone UA 才进真实流程。武装链必须 iPhone UA（CDP Emulation.setUserAgentOverride）
+- **成功判据**：modacintro 响应必须含 `[3,null,4]`——无错误码≠成功（假成功坑过一次）
+- **重复武装同会话 → initiate 错误 [3]**（可当日志解读：已武装过）
+- **挑战页本身需 iPad UA**（插件规则1：accounts.google.com 全域含 batchexecute 提交），且 sec-ch-ua 要用 userAgentMetadata 一并覆盖否则 UA/客户端提示自相矛盾
+- tl 提取兜底顺序：`key:'ds:0'…data:["…"]` → `ADG-xxx` → `'ds:0':{id:…,request:["…"]}`
+- g.co 跨域 CORS 解法：同源 fetch `accounts.google.com/shorturl?ns=1&sc=<code>`（不用碰 g.co）
+- 已实现：`qr-downgrade.js#armSmsChannel` + `container-workbench.js#downgradeChallengePage` 接线；
+  TL 令牌判新鲜挑战（Verify 常复用僵尸 tab）；`__smsArmed` 防重复武装
+- **定论（2026-12-03 端到端跑通）**：武装成功仍 [13] 的根因是**插件缺失**，不是号段。
+  插件 declarativeNetRequest 的两个能力 CDP 复制不了：① 全域 iPad UA（含 batchexecute 提交）
+  ② **物理删除 sec-ch-ua\* 头**（CDP 只能改 UA 字符串，客户端提示头照旧发=自相矛盾机器人签名）
+- **正确路径=装插件**：shellunlock 不禁扩展（browser.js noExt 已去掉 isContainer 强禁；
+  runner.js 有对称闸门：noExt 会话撞非 login 动作自动重建）。插件在岗时：
+  选择页**点第二项 SMS**（用户实证指示）→ 原生 SMS 表单即可提交，武装链只是无插件兜底
+- 插件在 QR 页注入悬浮按钮「⚡ 一键降级到短信选择框」——DOM 可找可点，是降级入口
+- 实证：选择页点 SMS → smsbower 取号填入 → **6 秒收到码** → 提交 → state=clean 解锁

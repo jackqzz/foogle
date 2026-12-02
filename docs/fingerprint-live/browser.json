@@ -1,0 +1,180 @@
+{
+  "capturedAt": "2026-12-01T23:15:58.4879747+08:00",
+  "chrome": {
+    "product": "Chrome/157.0.8103.81",
+    "jsVersion": "15.7.112.43",
+    "protocolVersion": "1.3",
+    "browserUserAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
+  },
+  "chromeVersionPage": {
+    "source": "chrome://version（经 CDP Page.navigate 读取，文本取自页面 innerText）",
+    "executablePath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "profilePath": "C:\\Users\\11818\\Documents\\ChatGPT\\gugugaga\\profiles\\mahammadrian@gmail.com\\Default",
+    "os": "Windows 11 Version 26H2 (Build 26300.9974)",
+    "jsVersion": "V8 15.7.112.43",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+    "commandLine": "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\" --user-data-dir=\"C:\\Users\\11818\\Documents\\ChatGPT\\gugugaga\\profiles\\mahammadrian@gmail.com\" --remote-debugging-port=9300 --remote-allow-origins=* --lang=zh-CN --no-first-run --no-default-browser-check --disable-extensions --disable-component-extensions-with-background-pages --no-edge-shopping-assistant --disable-blink-features=AutomationControlled --disable-features=Translate,OptimizationHints --password-store=basic --use-mock-keychain --no-service-autorun --window-size=1384,791 --window-position=88,60 --force-webrtc-ip-handling-policy=default_public_interface_only --flag-switches-begin --flag-switches-end about:blank",
+    "commandLineFlags": [
+      "--user-data-dir=",
+      "--remote-debugging-port=9300",
+      "--remote-allow-origins=*",
+      "--lang=zh-CN",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-extensions",
+      "--disable-component-extensions-with-background-pages",
+      "--no-edge-shopping-assistant",
+      "--disable-blink-features=AutomationControlled",
+      "--disable-features=Translate,OptimizationHints",
+      "--password-store=basic",
+      "--use-mock-keychain",
+      "--no-service-autorun",
+      "--window-size=1384,791",
+      "--window-position=88,60",
+      "--force-webrtc-ip-handling-policy=default_public_interface_only",
+      "--flag-switches-begin",
+      "--flag-switches-end"
+    ],
+    "automationRelevantFlags": [
+      "--user-data-dir=",
+      "--remote-debugging-port=9300",
+      "--remote-allow-origins=*",
+      "--disable-extensions",
+      "--disable-blink-features=AutomationControlled",
+      "--force-webrtc-ip-handling-policy=default_public_interface_only"
+    ],
+    "variationSource": "variations server (command line or about flags)"
+  },
+  "gpu": {
+    "source": "CDP SystemInfo.getInfo（chrome://gpu 的数据源；页面本身是 closed shadow DOM，innerText 抓不到）",
+    "glRenderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11-32.0.16.1088)",
+    "glVendor": "Google Inc. (NVIDIA)",
+    "glVersion": "OpenGL ES 3.0 (ANGLE 2.1.29101 git hash: c56e2a4a9b8c)",
+    "displayType": "ANGLE_D3D11",
+    "skiaBackendType": "GraphiteDawnD3D11",
+    "hasSwiftShader": false,
+    "glImplementationParts": "(gl=egl-angle,angle=d3d11)",
+    "devices": [
+      "NVIDIA GeForce RTX 3080",
+      "Microsoft Basic Render Driver"
+    ],
+    "featureStatus": {
+      "2d_canvas": "enabled",
+      "direct_rendering_display_compositor": "disabled_off_ok",
+      "gpu_compositing": "enabled",
+      "multiple_raster_threads": "enabled_on",
+      "opengl": "enabled_on",
+      "rasterization": "enabled",
+      "skia_graphite": "enabled_on",
+      "trees_in_viz": "disabled_off",
+      "video_decode": "enabled",
+      "video_encode": "enabled",
+      "webgl": "enabled",
+      "webgpu": "enabled",
+      "webnn": "disabled_off"
+    },
+    "hardwareAccelerated": true,
+    "driverBugWorkarounds": [
+      "disable_d3d11_vp9_ksvc_decoding",
+      "enable_webgl_timer_query_extensions",
+      "exit_on_context_lost",
+      "unpack_overlapping_rows_separately_unpack_buffer",
+      "use_g22_topleft_color_space_for_yuv_vp",
+      "disabled_extension_GL_KHR_blend_equation_advanced",
+      "disabled_extension_GL_KHR_blend_equation_advanced_coherent"
+    ]
+  },
+  "extensions": {
+    "source": "profile Default/Preferences + CDP Target.getTargets + chrome://version 命令行",
+    "installedCount": 0,
+    "installedIds": [],
+    "disableExtensionsFlagInCommandLine": true,
+    "note": "extensions.settings 为空 + 无 extension target ⇒ 页面里原生不存在 window.chrome.runtime"
+  },
+  "histograms": {
+    "total": 3530,
+    "devToolsRelated": [
+      {
+        "name": "Autofill.TimingInterval.UpdateFormCache.OnDevToolsSessionConnectionChanged.AutofillAgentReset",
+        "count": 19,
+        "sum": 1331625
+      },
+      {
+        "name": "Autofill.TimingInterval.UpdateFormCache.OnDevToolsSessionConnectionChanged.DOMContentLoaded",
+        "count": 19,
+        "sum": 267997
+      },
+      {
+        "name": "Autofill.TimingPrecise.UpdateFormCache.OnDevToolsSessionConnectionChanged",
+        "count": 19,
+        "sum": 97
+      },
+      {
+        "name": "DevTools.CDPCommandFromDevTools",
+        "count": 119,
+        "sum": -2067689539
+      },
+      {
+        "name": "DevTools.CDPCommandFromRemoteDebugger",
+        "count": 8,
+        "sum": 367467282
+      },
+      {
+        "name": "Worker.BrowserProcess.DevToolsCreateTime",
+        "count": 1,
+        "sum": 0
+      },
+      {
+        "name": "Worker.DevTools.AgentHost.Size",
+        "count": 1,
+        "sum": 1
+      }
+    ],
+    "note": "Browser.getHistograms 属于本地/浏览器进程可见的计数；网页 JS 读不到"
+  },
+  "cdpDetectability": {
+    "fromLocalhostPage": {
+      "noCorsFetch": {
+        "ok": true,
+        "type": "opaque",
+        "status": 0
+      },
+      "corsFetch": {
+        "ok": false,
+        "error": "Failed to fetch"
+      }
+    },
+    "fromPublicHttpsPage": {
+      "noCorsFetch": {
+        "ok": false,
+        "error": "signal timed out"
+      }
+    },
+    "note": "本地 origin 可用 no-cors fetch 拿到 opaque 响应（端口存在即可判定）；公网 https 页面被 Private Network Access 挡住/超时"
+  },
+  "targets": [
+    {
+      "type": "service_worker",
+      "url": "https://abrahamjuliot.github.io/creepjs/creep.js",
+      "title": "Service Worker https://abrahamjuliot.github.io/creepjs/creep.js"
+    },
+    {
+      "type": "browser_ui",
+      "url": "chrome://omnibox-popup.top-chrome/omnibox_popup_aim.html",
+      "title": "Omnibox Popup"
+    },
+    {
+      "type": "browser_ui",
+      "url": "chrome://omnibox-popup.top-chrome/",
+      "title": "Omnibox Popup"
+    },
+    {
+      "type": "page",
+      "url": "https://abrahamjuliot.github.io/creepjs/",
+      "title": "CreepJS"
+    }
+  ],
+  "processGroundTruth": {
+    "note": "见 §浏览器级暴露面：Win32_Process 的 CommandLine 与 chrome://version 一致（收尾时该进程已被杀）"
+  }
+}

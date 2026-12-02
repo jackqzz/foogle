@@ -1,0 +1,476 @@
+{
+  "name": "myaccount",
+  "requestedUrl": "https://myaccount.google.com/",
+  "at": "2026-12-01T14:02:51.547Z",
+  "browser": "157.0.8103.81",
+  "headless": true,
+  "screenshot": "C:\\Users\\11818\\Documents\\ChatGPT\\gugugaga\\docs\\google-dom\\myaccount.png",
+  "url": "https://www.google.com/account/about/?hl=zh-CN",
+  "title": "Google 账号",
+  "hasLoginForm": false,
+  "counts": {
+    "input": 0,
+    "button": 7,
+    "link": 0,
+    "form": 0,
+    "recaptchaFrame": 0
+  },
+  "inputs": [],
+  "buttons": [
+    {
+      "tag": "button",
+      "text": "",
+      "id": "",
+      "jsname": "",
+      "type": "",
+      "aria-label": "Open the navigation drawer",
+      "visible": false
+    },
+    {
+      "tag": "button",
+      "text": "",
+      "id": "",
+      "jsname": "",
+      "type": "",
+      "aria-label": "",
+      "visible": false
+    },
+    {
+      "tag": "button",
+      "text": "",
+      "id": "",
+      "jsname": "",
+      "type": "",
+      "aria-label": "",
+      "visible": false
+    },
+    {
+      "tag": "button",
+      "text": "",
+      "id": "",
+      "jsname": "",
+      "type": "",
+      "aria-label": "",
+      "visible": false
+    },
+    {
+      "tag": "button",
+      "text": "",
+      "id": "",
+      "jsname": "",
+      "type": "",
+      "aria-label": "",
+      "visible": false
+    },
+    {
+      "tag": "button",
+      "text": "",
+      "id": "",
+      "jsname": "",
+      "type": "",
+      "aria-label": "",
+      "visible": false
+    },
+    {
+      "tag": "button",
+      "text": "",
+      "id": "",
+      "jsname": "",
+      "type": "",
+      "aria-label": "",
+      "visible": false
+    }
+  ],
+  "links": [],
+  "forms": [],
+  "antiSignals": {
+    "hits": [],
+    "recaptchaFrames": []
+  },
+  "selResults": {
+    "emailInput": [
+      {
+        "sel": "input[type=\"email\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#identifierId",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[name=\"identifier\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "emailNext": [
+      {
+        "sel": "#identifierNext button",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#identifierNext",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"下一步\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"Next\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "passwordInput": [
+      {
+        "sel": "input[type=\"password\"]:not([aria-hidden=\"true\"])",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#password input[name=\"Passwd\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[name=\"Passwd\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[type=\"password\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "passwordNext": [
+      {
+        "sel": "#passwordNext button",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#passwordNext",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"下一步\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"Next\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "totpInput": [
+      {
+        "sel": "input[name=\"totpPin\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#totpPin",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[id=\"idvPin\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[aria-label*=\"验证码\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[aria-label*=\"code\" i]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "input[type=\"tel\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "totpNext": [
+      {
+        "sel": "#totpNext button",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "#totpNext",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"下一步\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"Next\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "button:has-text(\"验证\")",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ],
+    "accountTile": [
+      {
+        "sel": "div[data-identifier]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "li[data-identifier]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      },
+      {
+        "sel": "div[jsname=\"PLP4Pd\"]",
+        "count": 0,
+        "visibleCount": 0,
+        "sample": []
+      }
+    ]
+  },
+  "needleResults": {
+    "badPassword": [
+      {
+        "needle": "密码不正确",
+        "hit": false
+      },
+      {
+        "needle": "您输入的密码不正确",
+        "hit": false
+      },
+      {
+        "needle": "Wrong password",
+        "hit": false
+      },
+      {
+        "needle": "Incorrect password",
+        "hit": false
+      },
+      {
+        "needle": "密码错误",
+        "hit": false
+      }
+    ],
+    "noAccount": [
+      {
+        "needle": "找不到您的 Google 账号",
+        "hit": false
+      },
+      {
+        "needle": "找不到该 Google 账号",
+        "hit": false
+      },
+      {
+        "needle": "Couldn't find your Google Account",
+        "hit": false
+      },
+      {
+        "needle": "输入有效的电子邮件",
+        "hit": false
+      }
+    ],
+    "blocked": [
+      {
+        "needle": "此浏览器或应用可能不安全",
+        "hit": false
+      },
+      {
+        "needle": "This browser or app may not be secure",
+        "hit": false
+      },
+      {
+        "needle": "无法验证此浏览器",
+        "hit": false
+      },
+      {
+        "needle": "Couldn't sign you in",
+        "hit": false
+      },
+      {
+        "needle": "无法让您登录",
+        "hit": false
+      }
+    ],
+    "suspended": [
+      {
+        "needle": "您的账号已停用",
+        "hit": false
+      },
+      {
+        "needle": "Account disabled",
+        "hit": false
+      },
+      {
+        "needle": "账号已被停用",
+        "hit": false
+      },
+      {
+        "needle": "您的账号已被暂停",
+        "hit": false
+      }
+    ],
+    "suspicious": [
+      {
+        "needle": "异常活动",
+        "hit": false
+      },
+      {
+        "needle": "unusual activity",
+        "hit": false
+      },
+      {
+        "needle": "可疑活动",
+        "hit": true
+      },
+      {
+        "needle": "为了帮助保护您的账号",
+        "hit": false
+      }
+    ],
+    "verify": [
+      {
+        "needle": "确认是您本人",
+        "hit": false
+      },
+      {
+        "needle": "Verify it",
+        "hit": false
+      },
+      {
+        "needle": "Verify it's you",
+        "hit": false
+      },
+      {
+        "needle": "使用您的手机",
+        "hit": false
+      },
+      {
+        "needle": "检查您的手机",
+        "hit": false
+      },
+      {
+        "needle": "两步验证",
+        "hit": false
+      },
+      {
+        "needle": "2-Step Verification",
+        "hit": false
+      },
+      {
+        "needle": "输入您收到的验证码",
+        "hit": false
+      },
+      {
+        "needle": "安全检查",
+        "hit": true
+      },
+      {
+        "needle": "Security check",
+        "hit": false
+      }
+    ],
+    "captcha": [
+      {
+        "needle": "输入您看到的字符",
+        "hit": false
+      },
+      {
+        "needle": "unusual traffic",
+        "hit": false
+      },
+      {
+        "needle": "异常流量",
+        "hit": false
+      },
+      {
+        "needle": "不是机器人",
+        "hit": false
+      },
+      {
+        "needle": "reCAPTCHA",
+        "hit": false
+      },
+      {
+        "needle": "确认您不是机器人",
+        "hit": false
+      }
+    ],
+    "otpPage": [
+      {
+        "needle": "身份验证器",
+        "hit": false
+      },
+      {
+        "needle": "Authenticator",
+        "hit": false
+      },
+      {
+        "needle": "输入验证码",
+        "hit": false
+      },
+      {
+        "needle": "Enter the code",
+        "hit": false
+      },
+      {
+        "needle": "获取验证码",
+        "hit": false
+      }
+    ]
+  },
+  "bodyTextSample": "Jump to Content\n账号\n概览\n隐私设置\n通行密钥\n使用 Google 账号登录\n创建账号\n前往 Google 账号\n享用所有 Google 服务\n\n登录 Google 账号可让使用的各项 Google 服务发挥最大潜能。借助 Google 账号，您可获得个性化 Google 体验，随时随地轻松访问自己最重要的信息，从而提高办事效率。\n\n为您提供帮助\n\n登录到 Google 账号之后，您使用的各项 Google 服务可以无缝协同工作，积极地帮助您处理日常事务，例如，将 Gmail 中的信息与 Google 日历和 Google 地图同步，让您随时掌握自己的日程安排。\n\n为您贴心打造\n\n无论正在使用哪一部设备或哪一项 Google 服务，您都可以通过 Google 账号畅享一致的体验，还可随时定制和管理您的体验。\n\n为您保驾护航\n\n我们采用业界领先的安全功能，协助自动检测并拦截各种威胁，保护您的 Google 账号。\n\n随时为您提供帮助\n登录 Google 账号后，Chrome、YouTube 等 Google 服务可以提供更加出色的服务和更多功能。有了 Google 账号，您可以随时在任何设备上畅享自动填充、个性化推荐等各种实用功能。\n自动填充\n互相配合，事半功倍\n全网相通，紧密衔接\n\n您的 Google 账号会使用您保存到账号中的信息自动填写密码、地址和付款信息，帮助您节省时间。\n\n为您量身定制\n凭借 Google 账号，您可对所用的每一项服务进行个性化设置。无论使用什么设备，只要登录 Google 账号，就可以访问您的偏好设置、隐私设置和个性化控制。\n即时访问\n隐私控制项\n安全存放信息\n\n只需依次点按个人资料照片和“管理您的 Google 账号”链接，即可访问您的数据及设置。点按个人资料照片后，还能轻松登录/退出账号或开启无痕模式。\n\n确保您信息的私密性和安全性\n保护您 Google 账号中的所有信息已变得空前重要。因此，我们在每个账号中都内置了强大的保护措施和工具，例如安全检查和 Google 密码管理工具。\n内置安全功能\n安全检查\nGoogle 密码管理工具\n\n您的 Google 账号会自动保护您的个人信息，并保障其私密性和安全性。每个账号都附带各种强大的功能，例如垃圾邮件过滤器可以拦截 99.9％ 的危险电子邮件，而个性化的安全通知可以提醒您注意可疑活动和恶意网站。\n\n从这里开始您的 Google 之旅\n前往 Google 账号\n创建账号\nFooter links\nGoogle 大全\nGoogle 产品\n隐私权\n条款\n帮助\n中文 (简体)\ncatalà\nမြန်မာ\nAfrikaans\nBahasa Melayu\nCymraeg\nDeutsch\nEnglish\nEnglish (United Kingdom)\nFilipino\nGaeilge\nIndonesia\nKiswahili\nNederlands\nNorsk bokmål (Norge)\nTiếng Việt\nTürkçe\nazərbaycan dili\nbosanski\ndansk\neesti\nespañol\neuskara\neuskara\nfrançais\nfrançais (Canada)\ngalego\nhrvatski\nisiZulu\nitaliano\nlatviešu\nlietuvių\nmagyar\no‘zbek\npolski\nportuguês (Brasil)\nportuguês (Portugal)\nromână\nshqip\nslovenčina\nslovenščina\nsuomi\nsvenska\níslenska\nčeština\nΕλληνικά\nбеларуская\nбългарски\nкыргызча\nмакедонски\nмонгол\nрусский\nсрпски\nукраїнська\nқазақ тілі\nհայերեն\nעברית (ישראל)\nاردو\nالعربية\nفارسی\nनेपाली\nमराठी\nहिन्दी\nবাংলা\nਪੰਜਾਬੀ\nગુજરાતી\nଓଡ଼ିଆ\nதமிழ்\nతెలుగు\nಕನ್ನಡ\nമലയാളം\nසිංහල\nไทย\nລາວ\nქართული\nአማርኛ\nខ្មែរ\n中文\n中文 (繁體)\n日本語\n한국어",
+  "frames": [
+    "https://www.google.com/account/about/?hl=zh-CN"
+  ],
+  "finalUrl": "https://www.google.com/account/about/?hl=zh-CN",
+  "httpOk": true
+}

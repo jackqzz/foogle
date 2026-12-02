@@ -1,0 +1,7 @@
+node_modules/
+profiles/
+data/
+config/settings.json
+*.log
+trace-*.zip
+QQ_*.png

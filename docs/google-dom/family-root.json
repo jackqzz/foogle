@@ -1,0 +1,113 @@
+{
+  "name": "family-root",
+  "requestedUrl": "https://families.google.com/",
+  "url": "https://families.google/families/",
+  "title": "Google Family Group - Stay Connected with a Family Account",
+  "inputs": [],
+  "buttons": [
+    {
+      "text": "",
+      "id": "",
+      "jsname": "",
+      "visible": false
+    },
+    {
+      "text": "Expand",
+      "id": "mypanels-toggle-all",
+      "jsname": "",
+      "visible": true
+    },
+    {
+      "text": "How does a family group work?",
+      "id": "mypanels-00000199-e2ee-d9ad-a999-f7fe00c80020-toggle",
+      "jsname": "",
+      "visible": true
+    },
+    {
+      "text": "How much does a family group cost?",
+      "id": "mypanels-00000199-e2ed-d9ad-a999-f7fd91ab0003-toggle",
+      "jsname": "",
+      "visible": true
+    },
+    {
+      "text": "What can I share in a family group?",
+      "id": "mypanels-00000199-e2ee-d9ad-a999-f7fe5d790025-toggle",
+      "jsname": "",
+      "visible": true
+    },
+    {
+      "text": "I have kids in my family group. How are ",
+      "id": "mypanels-00000199-e2ee-d9ad-a999-f7fe00c60013-toggle",
+      "jsname": "",
+      "visible": true
+    },
+    {
+      "text": "Are there any restrictions or requiremen",
+      "id": "mypanels-00000199-e2ee-d9ad-a999-f7fe4f7f00cc-toggle",
+      "jsname": "",
+      "visible": true
+    },
+    {
+      "text": "Are family group and Family Link related",
+      "id": "mypanels-00000199-e2ed-d9ad-a999-f7fd98d80012-toggle",
+      "jsname": "",
+      "visible": true
+    },
+    {
+      "text": "Where can I learn more?",
+      "id": "mypanels-00000199-e2ed-d9ad-a999-f7fd6de00002-toggle",
+      "jsname": "",
+      "visible": true
+    },
+    {
+      "text": "Cookies management controls",
+      "id": "",
+      "jsname": "",
+      "visible": false
+    }
+  ],
+  "links": [
+    {
+      "href": "https://myaccount.google.com/family/create",
+      "text": "Create a family group"
+    },
+    {
+      "href": "https://myaccount.google.com/family/create",
+      "text": "Create a family group"
+    },
+    {
+      "href": "https://myaccount.google.com/family/create",
+      "text": "Get started"
+    },
+    {
+      "href": "https://myaccount.google.com/family/create",
+      "text": "Get started"
+    },
+    {
+      "href": "https://families.google.com/familylink/",
+      "text": "Family Link Guide kids to quality conten"
+    },
+    {
+      "href": "https://www.youtube.com/premium/family",
+      "text": "YouTube Premium family plan Share a fami"
+    },
+    {
+      "href": "https://www.youtube.com/musicpremium/family",
+      "text": "YouTube Music Premium family plans Share"
+    },
+    {
+      "href": "https://play.google.com/store/family/create",
+      "text": "Google Play Family Library Share Google "
+    },
+    {
+      "href": "https://myaccount.google.com/family/create",
+      "text": "Get started by creating your family grou"
+    },
+    {
+      "href": "https://families.google.com/familylink/",
+      "text": "Learn more about Family Link."
+    }
+  ],
+  "forms": [],
+  "bodySnippet": "Jump to Content Families Create a family group Keep your family connected with a family group Share the products you love with the people you love. Set digital ground rules, keep your family entertained, and get more from your products and subscriptions across Google. Get started Getting started is easy Simply create a family group with up to 6 members. Invite the people you love and choose what you share across Google. Get started Get more out of Google with a family group Create healthier digi"
+}

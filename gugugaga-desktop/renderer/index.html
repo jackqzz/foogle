@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none';" />
+    <title>Foogle 指纹浏览器</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="side">
+        <div class="brand">
+          <div class="logo">S</div>
+          <div class="brand-text">
+            <b>Foogle</b>
+            <span>指纹浏览器</span>
+          </div>
+        </div>
+
+        <nav class="nav">
+          <button class="nav-item" data-page="overview"><i>◎</i><span>概览</span></button>
+          <button class="nav-item" data-page="accounts"><i>▤</i><span>账号</span></button>
+          <button class="nav-item" data-page="sms"><i>✆</i><span>接码</span></button>
+          <button class="nav-item" data-page="tasks"><i>≡</i><span>任务队列</span></button>
+          <button class="nav-item" data-page="logs"><i>⌘</i><span>实时日志</span></button>
+          <button class="nav-item" data-page="settings"><i>⚙</i><span>设置</span></button>
+        </nav>
+
+        <div class="side-foot">
+          <div class="svc">
+            <span id="svcDot" class="dot off"></span>
+            <div class="svc-text">
+              <b id="svcText">服务未启动</b>
+              <span id="svcAddr">127.0.0.1:8787</span>
+            </div>
+          </div>
+          <div class="svc-actions">
+            <button id="btnSvcStart" class="mini">启动</button>
+            <button id="btnSvcRestart" class="mini ghost">重启</button>
+            <button id="btnSvcStop" class="mini ghost">停止</button>
+          </div>
+          <div class="ver" id="verLine"></div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="top">
+          <div class="titles">
+            <h1 id="pageTitle">概览</h1>
+            <span id="pageHint" class="hint"></span>
+          </div>
+          <div class="top-actions">
+            <input id="q" class="search" type="search" placeholder="搜索邮箱 / 备注，回车执行" />
+            <button id="btnRefresh" class="btn ghost">刷新</button>
+            <button id="btnPanel" class="btn">打开面板</button>
+          </div>
+        </header>
+
+        <!-- 概览 -->
+        <section class="page" id="page-overview">
+          <div class="cards">
+            <div class="card">
+              <span class="k">服务状态</span>
+              <b class="v" id="ovState">—</b>
+              <span class="s" id="ovUptime"></span>
+            </div>
+            <div class="card">
+              <span class="k">账号总数</span>
+              <b class="v" id="ovAccounts">0</b>
+              <span class="s" id="ovStatuses"></span>
+            </div>
+            <div class="card">
+              <span class="k">在线实例</span>
+              <b class="v" id="ovLive">0</b>
+              <span class="s" id="ovRuntime"></span>
+            </div>
+            <div class="card">
+              <span class="k">Chrome 主版本</span>
+              <b class="v" id="ovChrome">—</b>
+              <span class="s" id="ovMode"></span>
+              <span class="s" id="ovStealth">指纹注入：—</span>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>快捷操作</h2>
+              <span class="hint">动作全部落到本地服务，等价于面板上的同名按钮</span>
+            </div>
+            <div class="quick">
+              <button class="btn" data-quick="chain">一键链路（pending）</button>
+              <button class="btn" data-quick="login">批量登录（pending）</button>
+              <button class="btn" data-quick="launch">批量启动（pending）</button>
+              <button class="btn" data-quick="probe">核对登录态</button>
+              <button class="btn ghost" data-quick="proxy-check">测全部代理</button>
+              <button class="btn danger" data-quick="stop-all">关闭所有实例</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>最近动作</h2>
+              <span class="hint">来自 /api/jobs 的前 20 条</span>
+            </div>
+            <div class="table-wrap">
+              <table class="tbl" id="ovJobs">
+                <thead>
+                  <tr><th>时间</th><th>账号</th><th>动作</th><th>状态</th><th>耗时</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 账号 -->
+        <section class="page" id="page-accounts">
+          <div id="statBar" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
+          <div class="toolbar" id="batchBar" style="margin-bottom:8px">
+            <button class="mini" data-batch-act="launch">批量启动</button>
+            <button class="mini" data-batch-act="login">批量登录</button>
+            <button class="mini" data-batch-act="family">批量邀请</button>
+            <button class="mini" data-batch-act="payments">批量关支付</button>
+            <button class="mini" data-batch-act="chain">一键链路</button>
+            <button class="mini" data-batch-act="probe">核对状态</button>
+            <button class="mini" data-batch-act="close">关闭实例</button>
+            <span class="spacer"></span>
+            <span class="hint" id="batchHint"></span>
+          </div>
+          <div style="display:flex;gap:10px;flex:1;min-height:0">
+            <div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:0">
+          <div class="toolbar bulkbar">
+            <select id="fltStatus" class="select" title="按状态筛选">
+              <option value="">全部状态</option>
+              <option value="pending">pending 待处理</option>
+              <option value="logged_in">logged_in 已登录</option>
+              <option value="otp_required">otp_required</option>
+              <option value="needs_verification">needs_verification</option>
+              <option value="captcha">captcha</option>
+              <option value="blocked">blocked</option>
+              <option value="bad_password">bad_password</option>
+              <option value="suspended">suspended</option>
+              <option value="error">error</option>
+            </select>
+            <input id="fltQ" class="search" type="search" placeholder="关键词：邮箱 / 备注" />
+            <button id="btnSelAll" class="mini" type="button" title="全选当前列表">全选</button>
+            <button id="btnSelNone" class="mini ghost" type="button" title="反选当前列表">反选</button>
+            <select id="bulkAction" class="select" title="批量动作">
+              <option value="">批量动作…</option>
+              <option value="launch">启动实例</option>
+              <option value="login">自动登录</option>
+              <option value="family">邀请家庭</option>
+              <option value="payments">关闭支付资料</option>
+              <option value="chain">一键链路</option>
+              <option value="probe">核对登录态</option>
+              <option value="warmup">养号预热</option>
+              <option value="qrdowngrade">QR 降级</option>
+              <option value="close">关闭实例</option>
+            </select>
+            <label class="mini-field" title="只对前 N 个账号执行，留空 = 全部">限
+              <input id="bulkLimit" type="number" min="1" step="1" placeholder="全部" />
+              个
+            </label>
+            <button id="btnBulk" class="btn" type="button">对选中执行</button>
+            <button id="btnBulkStatus" class="btn ghost" type="button">对当前筛选执行</button>
+            <span class="hint" id="bulkCount">将作用于 0 个账号</span>
+            <span class="spacer"></span>
+            <label class="mini-field" title="开启后撞到二维码会自动降级成短信验证；期间会把浏览器 UA 临时改成 iPad"><input id="setQrDowngrade" type="checkbox" /> QR降级</label>
+            <span class="hint" id="qrHint">关</span>
+            <button id="btnImport" class="btn">导入账号</button>
+            <button id="btnDelete" class="btn danger ghost">删除选中</button>
+          </div>
+
+          <div class="table-wrap grow">
+            <table class="tbl" id="tblAccounts">
+              <thead>
+                <tr>
+                  <th class="c-check"><input type="checkbox" id="checkAll" /></th>
+                  <th>邮箱</th>
+                  <th>状态</th>
+                  <th>时区 / 语言</th>
+                  <th>代理</th>
+                  <th>指纹</th>
+                  <th>最近动作</th>
+                  <th class="c-act">操作</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+
+            </div>
+            <aside id="accSide" style="width:320px;flex:0 0 320px;display:flex;flex-direction:column;gap:8px;min-height:0">
+              <div class="panel" style="flex:0 0 auto">
+                <div class="panel-head"><h2>任务队列</h2><span class="spacer"></span><span class="hint" id="sideJobsHint">—</span></div>
+                <div id="sideJobs" style="max-height:240px;overflow:auto;padding:6px 10px;font-size:12px"></div>
+              </div>
+              <div class="panel" style="flex:1;min-height:0;display:flex;flex-direction:column">
+                <div class="panel-head"><h2>运行日志</h2></div>
+                <pre id="sideLogs" style="flex:1;min-height:0;margin:0;overflow:auto;padding:6px 10px;font-size:11px;line-height:1.5;font-family:ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all"></pre>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- 接码 -->
+        <section class="page" id="page-sms">
+          <div class="toolbar">
+            <span class="hint">余额 <b id="smsBalance" class="mono">—</b></span>
+            <button id="btnSmsBalance" class="mini ghost" type="button">刷新余额</button>
+            <span class="spacer"></span>
+            <label class="mini-field" title="取号国家">国家
+              <select id="smsCountry" class="select"></select>
+            </label>
+            <label class="mini-field" title="取号服务（any = 不限）">服务
+              <select id="smsService" class="select"></select>
+            </label>
+            <button id="btnSmsBuy" class="btn" type="button">买一个号码</button>
+            <button id="btnSmsRefresh" class="mini ghost" type="button">查当前</button>
+          </div>
+          <div class="hint" id="smsHint">还没有号码</div>
+          <div id="smsCards" style="display:flex;flex-direction:column;gap:10px;overflow:auto;flex:1;min-height:0;padding-bottom:8px"></div>
+        </section>
+
+        <!-- 任务 -->
+        <section class="page" id="page-tasks">
+          <div class="toolbar">
+            <span class="hint" id="taskSummary">—</span>
+            <span class="spacer"></span>
+            <button id="btnJobsRefresh" class="btn ghost">刷新</button>
+          </div>
+          <div class="table-wrap grow">
+            <table class="tbl" id="tblJobs">
+              <thead>
+                <tr><th>#</th><th>账号</th><th>动作</th><th>状态</th><th>开始</th><th>耗时</th><th>错误</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 日志 -->
+        <section class="page" id="page-logs">
+          <div class="toolbar">
+            <input id="logFilter" class="search" placeholder="过滤关键字" />
+            <button id="btnLogPause" class="btn ghost">暂停滚动</button>
+            <button id="btnLogClear" class="btn ghost">清空</button>
+            <span class="spacer"></span>
+            <span class="hint" id="logCount">0 行</span>
+          </div>
+          <pre id="logBox" class="logbox grow"></pre>
+        </section>
+
+        <!-- 设置 -->
+        <section class="page" id="page-settings">
+          <div class="sets">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>服务配置</h2>
+                <span class="hint">按功能分组 · 只写入 config/settings.json 里改过的键</span>
+              </div>
+              <details class="grp" id="grpBrowser" open>
+                <summary>浏览器</summary>
+                <p class="hint">用哪个浏览器跑任务、开几个、启动间隔多久；headless 关掉窗口但保留行为。</p>
+                <div class="form">
+                  <label>浏览器模式
+                    <select id="setMode" class="select">
+                      <option value="sidecar">sidecar（真实 Chrome，接管）</option>
+                      <option value="edge">edge（真实 Edge，CDP 接管）</option>
+                      <option value="chrome">chrome（Playwright 起）</option>
+                      <option value="chromium">chromium（Playwright 内置）</option>
+                      <option value="attach">attach（接入已开端口）</option>
+                    </select>
+                  </label>
+                  <label style="grid-column:1/-1">attach 接管地址 <input id="setAttach" type="text" placeholder="http://127.0.0.1:9222" /></label>
+                  <label>并发实例上限 <input id="setConcurrency" type="number" min="1" max="12" /></label>
+                  <label>启动间隔 ms <input id="setStagger" type="number" min="0" max="10000" step="100" /></label>
+                  <label>界面语言 <input id="setLocale" type="text" placeholder="zh-CN" /></label>
+                  <label class="row"><input id="setHeadless" type="checkbox" /> headless（无窗口）</label>
+                  <label class="row"><input id="setKeepOpen" type="checkbox" /> 任务出错时保留窗口</label>
+                  <label class="row"><input id="setSaveState" type="checkbox" /> 任务后落盘登录态</label>
+                  <label class="row"><input id="setStealth" type="checkbox" /> 注入指纹（关掉 = 纯原生浏览器）</label>
+                  <label class="row"><input id="setWarmupEnabled" type="checkbox" /> 养号预热启用</label>
+                  <label style="grid-column:1/-1">当前账号 profile 大小 <b id="setProfileBytes" class="mono">—</b></label>
+                </div>
+              </details>
+
+              <details class="grp" id="grpLogin">
+                <summary>登录</summary>
+                <p class="hint">登录流程的等待窗口：卡在验证码 / 二次验证时给人工留多少时间。</p>
+                <div class="form">
+                  <label>人工挑战等待 ms <input id="setChallengeWait" type="number" min="0" step="1000" placeholder="300000" /></label>
+                  <label>OTP 等待秒 <input id="setOtpWait" type="number" min="0" step="5" placeholder="45" /></label>
+                  <label>单步超时 ms <input id="setStepTimeout" type="number" min="5000" step="1000" placeholder="45000" /></label>
+                  <label>失败重试次数 <input id="setLoginRetry" type="number" min="0" max="5" step="1" placeholder="1" /></label>
+                </div>
+              </details>
+
+              <details class="grp" id="grpFamily">
+                <summary>家庭</summary>
+                <p class="hint">家庭组邀请的额度与自动化的边界：自动邀请子号、子号自动接受邀请。</p>
+                <div class="form">
+                  <label>单账号邀请上限 <input id="setInviteLimit" type="number" min="1" max="5" step="1" placeholder="5" /></label>
+                  <label class="row"><input id="setAutoInvite" type="checkbox" /> 母号链路自动邀请名下子号</label>
+                  <label class="row"><input id="setAutoAccept" type="checkbox" /> 子号链路自动接受邀请</label>
+                </div>
+              </details>
+
+              <details class="grp" id="grpPayments">
+                <summary>支付</summary>
+                <p class="hint">关闭支付资料时选哪个关闭原因，以及支付设置页地址。</p>
+                <div class="form">
+                  <label>关闭原因序号 <input id="setCloseReason" type="number" min="0" max="8" step="1" placeholder="0" /></label>
+                  <label style="grid-column:1/-1">支付设置页 <input id="setPaymentsUrl" type="text" placeholder="https://pay.google.com/gp/w/u/0/home/settings" /></label>
+                </div>
+              </details>
+
+              <details class="grp" id="grpProxy">
+                <summary>代理</summary>
+                <p class="hint">代理是否强制、带认证时怎么走，以及测代理用的回显地址。</p>
+                <div class="form">
+                  <label class="row"><input id="setRequireProxy" type="checkbox" /> 登录必须有代理（否则拒绝启动）</label>
+                  <label>带认证代理时
+                    <select id="setAuthInSidecar" class="select">
+                      <option value="switch-chrome">switch-chrome（换成 Chrome 才真走代理）</option>
+                      <option value="error">error（直接报错）</option>
+                      <option value="direct">direct（放弃代理走直连）</option>
+                    </select>
+                  </label>
+                  <label class="row"><input id="setRebuildDirect" type="checkbox" /> 直连实例撞上必检动作时重建窗口</label>
+                  <label style="grid-column:1/-1">测代理回显地址 <input id="setProxyCheckUrl" type="text" placeholder="http://api.ipify.org/?format=json" /></label>
+                </div>
+              </details>
+
+              <details class="grp" id="grpFingerprint">
+                <summary>指纹</summary>
+                <p class="hint">强制时区/语言（空 = 跟随代理出口与系统），以及几个一致性开关。</p>
+                <div class="form">
+                  <label>强制时区 <input id="setForceTz" type="text" placeholder="空 = 不强制，例 Asia/Shanghai" /></label>
+                  <label>强制语言 <input id="setForceLocale" type="text" placeholder="空 = 不强制，例 zh-CN" /></label>
+                  <label class="row"><input id="setWebgl" type="checkbox" /> WebGL 改写（关掉更一致）</label>
+                  <label class="row"><input id="setVaryHw" type="checkbox" /> 每号硬件参数随机化</label>
+                  <label class="row"><input id="setWebrtcLegacy" type="checkbox" /> WebRTC 旧开关（彻底禁 UDP）</label>
+                </div>
+              </details>
+              <div class="panel-foot">
+                <span class="hint" id="cfgSavedHint"></span>
+                <button id="btnSaveCfg" class="btn">保存服务配置</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head"><h2>客户端</h2><span class="hint">本机行为，存在 userData</span></div>
+              <details class="grp" id="grpClient" open>
+                <summary>客户端</summary>
+                <p class="hint">只影响这个 Electron 窗口，不改服务端行为。</p>
+                <div class="form">
+                  <label class="row"><input id="setLogin" type="checkbox" /> 开机自启</label>
+                  <label class="row"><input id="setTray" type="checkbox" /> 关窗最小化到托盘</label>
+                  <label>全局唤起快捷键 <input id="setHotkey" type="text" placeholder="Control+Alt+G" /></label>
+                  <label>界面缩放 <input id="setZoom" type="number" min="0.7" max="1.6" step="0.05" /></label>
+                </div>
+              </details>
+              <div class="panel-foot">
+                <button id="btnSaveDesk" class="btn">保存客户端设置</button>
+                <button class="btn ghost" data-desk="openData">打开 data 目录</button>
+                <button class="btn ghost" data-desk="openRoot">打开仓库目录</button>
+                <button class="btn ghost" data-desk="devtools">开发者工具</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <footer class="status">
+          <span id="stLeft">就绪</span>
+          <span class="spacer"></span>
+          <span id="stRight"></span>
+        </footer>
+      </main>
+    </div>
+
+    <!-- 导入弹窗 -->
+    <div class="modal" id="modalImport" hidden>
+      <div class="modal-card">
+        <div class="modal-head"><h3>导入账号</h3><button class="x" data-close>✕</button></div>
+        <p class="hint">一行一个：邮箱|密码|2FA密钥|代理，分隔符支持 | ---- 制表符 , ; :；也支持 JSON 数组</p>
+        <textarea id="importText" rows="12" placeholder="a@gmail.com|password|JBSWY3DPEHPK3PXP|http://user:pass@1.2.3.4:8080"></textarea>
+        <input id="importProxy" class="search" placeholder="可选：统一默认代理 http://user:pass@ip:port" />
+        <div class="toolbar" style="gap:10px;margin-top:8px;flex-wrap:wrap">
+          <label class="mini-field" title="行内写了 role= / 母号 / 子号 时以行为准；这里只是给没写角色的行兜底">
+            默认角色
+            <select id="importRole" class="select">
+              <option value="">按行内容判断</option>
+              <option value="master">母号</option>
+              <option value="child">子号</option>
+              <option value="standalone">独立</option>
+            </select>
+          </label>
+          <label class="mini-field" title="给本批全部账号打同一个分组；行内写了 组= / [X] 时以行为准">
+            默认分组 <input id="importGroup" class="search" placeholder="留空 = 不分组" />
+          </label>
+          <label class="mini-field" title="仅当行内没写母号时使用">
+            默认母号邮箱 <input id="importParent" class="search" placeholder="可选，例 master@gmail.com" />
+          </label>
+        </div>
+        <div class="modal-foot">
+          <span class="hint" id="importResult"></span>
+          <span class="spacer"></span>
+          <button class="btn ghost" data-close>取消</button>
+          <button class="btn" id="btnDoImport">导入</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" hidden></div>
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,96 @@
+# ============================================================================
+# gugugaga · 母子账号导入样例（v2 格式，直接粘进面板「账号导入」）
+# 用法：整份粘进面板；或 node scripts/cli.js import samples/accounts.tree.example.txt
+# 文档：docs/IMPORT-FORMAT.md（格式规范） · docs/ACCOUNT-MODEL.md（母子模型）
+# 解析器：src/store.js · parseImportText / importAccounts（本文件逐行跑过，见下）
+# ----------------------------------------------------------------------------
+# 期望解析结果（importAccounts(dryRun) 实测，不落盘）
+#   账号 16 = 母号 3（a / b / c）+ 子号 11 + 独立号 2
+#   errors  2 ：unknown_parent（child.e3 的 parent=masterA 不是邮箱）
+#               no_email（----orphan-no-email----pwE4 整行没有邮箱）
+#   warnings 4 ：unknown_parent 1（与 errors 同条重复记一次）
+#                empty_password 2（master.a 段头没地方写密码；solo.g3 只给了邮箱）
+#                over_capacity 1（master.b 名下 6 个子号 > 容量 5）
+#   conflicts 0 · groups：a=2/5 · b=6/5（超容）· c=3/5
+#   重复导入同一份：added 0 / updated 0 / skipped 16（幂等）
+#   注：parseImportText 的 meta.children 是 12（把被 errors 剔除的 child.e3 也算进去），
+#       入库口径以 importAccounts 的 groups 为准 = 11
+# ============================================================================
+
+# ---------------------------------------------------------------------------
+# 组 1 · 段头式：[母号邮箱] 开一段，# end 收一段
+#   段头行本身是一条母号记录（没有密码位），所以会带一条 empty_password 警告
+# ---------------------------------------------------------------------------
+[master.a@gmail.com]
+  child.a1@gmail.com----pwA1----JBSWY3DPEHPK3PXP
+  child.a2@gmail.com----pwA2--------1.2.3.4:8080
+# end
+
+# ---------------------------------------------------------------------------
+# 组 2 · 裸母号行 + 缩进子号（不开段头，子号跟「上一个顶层行」）
+#   分隔符混用：竖线 / 分号；otpauth:// 形态只在 | ; , 后面才安全
+# ---------------------------------------------------------------------------
+master.b@gmail.com|pwB0|GEZDGNBVGY3TQOJQ
+  child.b1@gmail.com|pwB1|otpauth://totp/b1?secret=JBSWY3DPEHPK3PXP&issuer=ggg
+  child.b2@gmail.com;pwdB2;JBSWY3DPEHPK3PXP
+
+# ---------------------------------------------------------------------------
+# 组 3 · 空占位词：null / N/A 等价于空字段，不占位置
+#   仍然缩进，所以挂在上一个顶层行 master.b 下面
+# ---------------------------------------------------------------------------
+  child.f1@gmail.com----pwF1----null----JBSWY3DPEHPK3PXP
+  child.f2@gmail.com----pwF2----N/A--------1.2.3.4:1080
+
+# ---------------------------------------------------------------------------
+# 组 4 · 键值式：显式 role= / parent=，不靠缩进也能归组
+#   键值片段必须以「行首或空白/| ; , 、 」开头，紧跟在 ---- 后面不认
+#   2fa= / totp= / 二次验证= 都认（键名允许数字开头）
+# ---------------------------------------------------------------------------
+child.e1@gmail.com 密码=pwE1 2fa=JBSWY3DPEHPK3PXP role=child parent=master.b@gmail.com
+child.e2@gmail.com role=child parent=master.b@gmail.com password=pwE2
+
+# ---------------------------------------------------------------------------
+# 组 5 · 制表符 / IP:PORT:USER:PASS / 树形符 / 每 4 位分组的 base32 密钥
+#   代理用 | 分隔：如果写成 ----socks5://… ，scheme 掩码会把前面整段吞掉（见文末反例）
+# ---------------------------------------------------------------------------
+master.c@gmail.com|pwC0|socks5://U:P@1.1.1.1:1080
+    child.c1@gmail.com----pwC1----1.2.3.4:9000:usr:pwd
+	child.c2@gmail.com	pwC2	JBSW-Y3DP-EHPK-3PXP
+└─ child.c3@gmail.com----pwC3----GEZD-GNBV-GY3T-QOJQ
+
+# ---------------------------------------------------------------------------
+# 组 6 · 反例：parent 不是邮箱 → unknown_parent；整行没有邮箱 → no_email
+# ---------------------------------------------------------------------------
+child.e3@gmail.com role=child parent=masterA password=pwE3
+----orphan-no-email----pwE4
+
+# ---------------------------------------------------------------------------
+# 组 7 · 独立号：单冒号形态 / 只有邮箱（空密码）
+# ---------------------------------------------------------------------------
+solo.g1@gmail.com:pwG1
+solo.g3@example.com
+
+# ============================================================================
+# 文末附录：这些都是「看着合理、实际会坏」的写法，已注释掉，不影响上面的结果。
+# 去掉行首 # 再预览一次，就能看到它们各自坏在哪。
+# ----------------------------------------------------------------------------
+# 🚫 代理紧跟在 ---- 后面：scheme 掩码从 gmail.com----pwC0----socks5 一路吞到 //
+# a@gmail.com----pw----socks5://U:P@1.1.1.1:1080
+#   实测 → 整行只剩一个 token，邮箱被认成 "a@gmail.com----pw----socks5"
+#
+# 🚫 键值紧跟在 ---- 后面：键名前面必须是空白或分隔符，- 不算
+# a@gmail.com----pw----role=child----parent=b@gmail.com
+#   实测 → role/parent 没被识别，落到 password 之后的 recovery 位
+#
+# 🚫 不闭合段头：段头一旦开出，会一直吃到下一个段头或 # end
+# [a@gmail.com]
+#   a1@gmail.com----pw1
+# b@gmail.com----pw2
+#   b1@gmail.com----pw3      ← 这个会被挂到 a 名下，不是 b
+#
+# 🚫 非法 role 值：认不出就整行报 bad_role（不是静默降级）
+# a@gmail.com----pw----role=owner2
+#
+# 🚫 行尾写注释：行首 # 才是注释，行尾 # 会算进最后一个字段
+# a@gmail.com----pw    # 这是密码
+# ============================================================================
