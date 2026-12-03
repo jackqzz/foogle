@@ -28,7 +28,11 @@ function activeAccountMarker(expected) {
   if (!found.size) return false; // wait for the authenticated header to render
   if (found.size !== 1 || !found.has(expected)) return { matches: false };
   const slot = /^\/u\/(\d+)(?:\/|$)/.exec(location.pathname)?.[1];
-  return { matches: true, authuser: slot !== undefined && Number.isSafeInteger(+slot) ? +slot : null };
+  /* 根路径无 /u/N/ 前缀 = 默认号 u/0——multi-signin 语义里 myaccount 根路径就是 0 号槽
+     （2026-12-03 实证：markworth 居 u/0，authuser=email 导航落地 pathname="/"，
+     slot 提取 null 被误判"不在容器"白走补登） */
+  if (slot === undefined) return { matches: true, authuser: 0 };
+  return { matches: true, authuser: Number.isSafeInteger(+slot) ? +slot : null };
 }
 
 export async function verifyContainerAccount(context, email) {

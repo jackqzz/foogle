@@ -80,3 +80,83 @@ export async function cancelInvitationRpc(page, invitationId, { authuser = 0 } =
     return { ok: r.status === 200 && !errCode, status: r.status, errCode, snippet: text.slice(0, 180) };
   }, { invitationId, authuser }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 100) }));
 }
+
+/** 子号侧：接受家庭邀请。rpcids=SZ903d（2026-12-03 现场抓包逆向，gabouerfritz 实证进组）。
+ * 链路（两段都实证过）：
+ *   1. pendinginvitations 服务端 HTML 里有邀请卡片，Join href 指向
+ *      families.google.com/join/promo/t/<promoToken>——**整串 HTML 实体编码**（&#47;=/ &#45;=- &#61;==），
+ *      必须先实体解码再提取，这是第一版"无 token"假阴性的根因
+ *   2. promo 跳转用**真实浏览器导航**（跨域 fetch 会被 CORS 挡；且导航流量形状与真人点击一致、
+ *      窗口里可见）——重定向链终态是 myaccount family/join/t/<token> 确认页
+ *   3. 确认页同源上下文注入 SZ903d，一次到位，免 rapt
+ * 调用方只需保证 page 在容器/本会话里；函数内部自导航。 */
+export async function acceptInvitationRpc(page, { authuser = 0, navigate = true } = {}) {
+  const decode = (h) => h
+    .replace(/&#47;/g, '/').replace(/&#45;/g, '-').replace(/&#61;/g, '=')
+    .replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  const u = 'https://myaccount.google.com/u/' + authuser;
+
+  // 1) 注入提取：令牌 + promo join 链接（同源 myaccount 上下文）
+  if (!page.url().includes('myaccount.google.com')) {
+    await page.goto(`${u}/family/pendinginvitations?hl=en`, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+  }
+  const step1 = await page.evaluate(async ({ authuser }) => {
+    const decodeIn = (h) => h
+      .replace(/&#47;/g, '/').replace(/&#45;/g, '-').replace(/&#61;/g, '=')
+      .replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    const u = 'https://myaccount.google.com/u/' + authuser;
+    const html0 = await (await fetch(`${u}/family/pendinginvitations?hl=en`, { credentials: 'include' })).text();
+    const html = decodeIn(html0);
+    const at = html0.match(/"SNlM0e":"([^"]+)"/)?.[1];
+    const fSid = html0.match(/"FdrFJe":"([^"]+)"/)?.[1];
+    const bl = html0.match(/"cfb2h":"([^"]+)"/)?.[1];
+    if (!at) return { error: '无 at 令牌（会话死/未登录）', state: 'unknown' };
+    const promoM = html.match(/families\.google\.com\/join\/promo\/t\/([A-Za-z0-9_-]+)/);
+    if (!promoM) {
+      const dh = decodeIn(await (await fetch(`${u}/family/details?hl=en`, { credentials: 'include' })).text());
+      if ((dh.match(/family\/member\/g\//g) || []).length >= 2) {
+        return { ok: true, state: 'joined', detail: '已在家庭组（details 页有成员锚点）' };
+      }
+      return { ok: false, state: 'no_invite', error: 'pendinginvitations 无 promo join 链接' };
+    }
+    return { promoToken: promoM[1], at, fSid, bl };
+  }, { authuser }).catch((e) => ({ ok: false, state: 'unknown', error: String(e.message || e).slice(0, 100) }));
+  if (!step1.promoToken) return step1;
+
+  // 2) promo 真实导航：重定向链终态 = myaccount join 确认页，token 在 URL 里
+  const promoUrl = `https://families.google.com/join/promo/t/${step1.promoToken}?hl=en&authuser=${authuser}`;
+  if (navigate) {
+    await page.goto(promoUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(2500);
+  }
+  const urlM = page.url().match(/family\/join\/t\/([A-Za-z0-9_-]+)/);
+  const token = urlM?.[1] || step1.promoToken;
+
+  // 3) 确认页同源注入 SZ903d（抓包实证形状，原样复刻）
+  const step3 = await page.evaluate(async ({ authuser, token, at, fSid, bl }) => {
+    const decodeIn = (h) => h
+      .replace(/&#47;/g, '/').replace(/&#45;/g, '-').replace(/&#61;/g, '=')
+      .replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    const u = 'https://myaccount.google.com/u/' + authuser;
+    const inner = [[null, null, ['v2', 18, null, ['googleaccount']]], null, null, null, token];
+    const outer = [[['SZ903d', JSON.stringify(inner), null, 'generic']]];
+    const qs = new URLSearchParams({
+      rpcids: 'SZ903d', 'source-path': `/u/${authuser}/family/join/t/${token}`,
+      'f.sid': fSid || '', bl: bl || '', hl: 'en', 'soc-app': '1', 'soc-platform': '1', 'soc-device': '1'
+    });
+    const body = 'f.req=' + encodeURIComponent(JSON.stringify(outer)) + '&at=' + encodeURIComponent(at) + '&';
+    const r = await fetch(`${u}/_/AccountSettingsUi/data/batchexecute?${qs}`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body
+    });
+    const text = await r.text();
+    const errCode = text.match(/null,null,null,\[(\d+)\]/)?.[1];
+    if (r.status !== 200 || errCode) return { ok: false, state: 'unknown', error: `RPC ${r.status} err=${errCode || '-'}`, snippet: text.slice(0, 200) };
+    // 复核：promo 链接消失 = 真进组
+    await new Promise((res) => setTimeout(res, 1500));
+    const re = decodeIn(await (await fetch(`${u}/family/pendinginvitations?hl=en`, { credentials: 'include' })).text());
+    const stillThere = /families\.google\.com\/join\/promo/.test(re);
+    return { ok: !stillThere, state: stillThere ? 'unknown' : 'joined', detail: stillThere ? 'RPC 200 但邀请仍在（未生效？）' : '已加入家庭组' };
+  }, { authuser, token, at: step1.at, fSid: step1.fSid, bl: step1.bl }).catch((e) => ({ ok: false, state: 'unknown', error: String(e.message || e).slice(0, 100) }));
+  return { ...step3, token, promoToken: step1.promoToken };
+}

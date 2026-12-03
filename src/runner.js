@@ -1616,7 +1616,18 @@ export class Runner {
         }
       }
 
-      const r = await acceptFamilyInvite(account, await this.workPage(session, !opened), { authuser });
+      // 协议注入优先（2026-12-03 抓包逆向 SZ903d，gabouerfritz 实证进组）；失败回落 UI 驱动
+      const wp = await this.workPage(session, !opened);
+      const au = authuser ?? 0;
+      await wp.goto(`https://myaccount.google.com/u/${au}/family/pendinginvitations?hl=en`, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+      await sleep(1500);
+      const { acceptInvitationRpc } = await import('./google/family-proto.js');
+      let r = await acceptInvitationRpc(wp, { authuser: au });
+      logger.info(`[${account.email}] 协议接受邀请: ${r.state || (r.ok ? 'ok' : 'fail')} ${r.detail || r.error || ''}`);
+      if (!r.ok && r.state !== 'no_invite' && r.state !== 'joined') {
+        logger.warn(`[${account.email}] 协议接受未果，回落 UI 驱动`);
+        r = await acceptFamilyInvite(account, wp, { authuser });
+      }
 
       let inviteState = null;
       if (r.state === 'joined') {
