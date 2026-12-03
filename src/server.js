@@ -1224,6 +1224,48 @@ const server = http.createServer(async (req, res) => {
     }
 
     /* ---------------- 批量 ---------------- */
+    /* CPA（CLIProxyAPI）antigravity 凭证导出：勾选的账号 → 每号一个 auth JSON → zip。
+       access_token 导出时用 RT 现刷（CPA antigravity 不自动刷 token，project 发现也靠活 token）；
+       project_id 取 agprobe 落盘的 agy.unlock.project。 */
+    if (method === 'POST' && p === '/api/export-cpa') {
+      const body = await readBody(req);
+      const ids = Array.isArray(body.ids) ? body.ids : [];
+      const targets = ids.length ? listAccounts({ ids }) : listAccounts({});
+      const { refreshAccessToken } = await import('./google/antigravity.js');
+      const { zipStore } = await import('./util/zip.js');
+      const files = [];
+      const skipped = [];
+      for (const acc of targets) {
+        const rt = acc.agy?.refreshToken;
+        if (!rt) { skipped.push({ email: acc.email, reason: '无 refreshToken（未跑过授权）' }); continue; }
+        let accessToken = '', expired = '';
+        try {
+          const r = await refreshAccessToken(rt, acc, { timeoutMs: 12000 });
+          if (r.ok) {
+            accessToken = r.accessToken;
+            expired = new Date(Date.now() + (r.expiresIn || 3600) * 1000).toISOString();
+          }
+        } catch (e) {
+          logger.dim(`[export-cpa] ${acc.email} token 刷新异常: ${String(e.message || e).slice(0, 80)}`);
+        }
+        if (!accessToken) { skipped.push({ email: acc.email, reason: 'access_token 刷新失败（RT 可能已死/被撤）' }); continue; }
+        const auth = { type: 'antigravity', email: acc.email, access_token: accessToken, refresh_token: rt };
+        if (expired) auth.expired = expired;
+        const project = acc.agy?.unlock?.project;
+        if (project) auth.project_id = project;
+        files.push({ name: `antigravity-${acc.email}.json`, content: JSON.stringify(auth, null, 2) });
+      }
+      if (!files.length) return sendJson(res, 400, { ok: false, error: '没有可导出的账号', skipped });
+      const zip = zipStore(files);
+      return sendJson(res, 200, {
+        ok: true,
+        zip: zip.toString('base64'),
+        count: files.length,
+        exported: files.map((f) => f.name),
+        skipped
+      });
+    }
+
     if (method === 'POST' && p === '/api/batch') {
       const body = await readBody(req);
       const action = body.action;

@@ -2173,6 +2173,31 @@ function bind() {
 
   $$('[data-batch]').forEach((b) => (b.onclick = () => runBatch(b.dataset.batch)));
 
+  /* CPA 凭证导出：勾选账号 → zip 下载（base64 → blob） */
+  $('#btn-export-cpa').onclick = async () => {
+    const ids = [...state.selected];
+    if (!ids.length) { toast('先勾选要导出的账号', 'error'); return; }
+    try {
+      toast('正在导出 CPA 凭证（逐号刷新 access token）…', 'info', 2500);
+      const r = await api('/api/export-cpa', { method: 'POST', body: { ids } });
+      const bin = atob(r.zip);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: 'application/zip' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `cpa-antigravity-${r.count}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      const skipNote = r.skipped?.length ? `，跳过 ${r.skipped.length}（${r.skipped.map((x) => x.email.split('@')[0]).join('、')}）` : '';
+      appendLog({ ts: Date.now(), level: 'ok', msg: `CPA 导出 ${r.count} 个账号${skipNote}` });
+      toast(`CPA 导出 ${r.count} 个账号${skipNote}`, 'ok', 5000);
+    } catch (e) {
+      toast(`CPA 导出失败：${e.message}`, 'error');
+      appendLog({ ts: Date.now(), level: 'error', msg: `CPA 导出失败: ${e.message}` });
+    }
+  };
+
   /* 导入弹窗 */
   $('#btn-sample').onclick = () => {
     $('#import-text').value = IMPORT_SAMPLE;
