@@ -925,7 +925,7 @@ async function loadConfig() {
     $('#cfg-sms-service').value = sms.service || 'go';
     $('#cfg-sms-country').innerHTML = `<option value="${sms.country ?? 0}">${sms.country ?? 0} · 当前</option>`;
     $('#cfg-sms-maxprice').value = sms.maxPrice ?? '';
-    $('#cfg-sms-timeout').value = Math.round((sms.codeTimeoutMs || 600000) / 60000);
+    $('#cfg-sms-timeout').value = Math.round((sms.codeTimeoutMs || 90000) / 1000);
     $('#cfg-sms-numbers').value = sms.maxNumbers ?? 2;
     $('#cfg-sms-cancel').checked = sms.autoCancelOnFail !== false;
     loadSmsCountries(false, sms.country ?? 0);
@@ -2443,7 +2443,7 @@ function bind() {
         service: $('#cfg-sms-service').value.trim() || 'go',
         country: Number($('#cfg-sms-country').value) || 0,
         maxPrice: $('#cfg-sms-maxprice').value === '' ? null : Number($('#cfg-sms-maxprice').value),
-        codeTimeoutMs: Math.max(1, Number($('#cfg-sms-timeout').value) || 10) * 60000,
+        codeTimeoutMs: Math.max(30, Number($('#cfg-sms-timeout').value) || 90) * 1000,
         maxNumbers: Math.max(1, Number($('#cfg-sms-numbers').value) || 2),
         autoCancelOnFail: $('#cfg-sms-cancel').checked
       },

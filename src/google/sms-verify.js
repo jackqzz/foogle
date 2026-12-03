@@ -137,13 +137,18 @@ export async function detectSmsStep(page) {
 
   const codeInput = await waitAny(page, SMS_SEL.codeInput, { timeout: 300 });
   const phoneInput = await waitAny(page, SMS_SEL.phoneInput, { timeout: 300 });
+  const methodVisible = await anyVisible(page, SMS_SEL.smsMethod);
 
   if (has(NEEDLE.codePage) || (codeInput && !has(NEEDLE.phonePage) && (await anyVisible(page, SMS_SEL.resend)))) {
     return { step: 'code', text };
   }
+  /* 方式项可见 = 方式选择页，必须判在 phone 文本针之前——真实方法页的选项文案
+     就是 "Verify your phone number"，phonePage 文本针在方法页上必然误中，
+     误判 phone 步 = 跳过方式选择直接填号 = 往不存在的输入框填空（christekus474 r2 实证） */
+  if (methodVisible && !phoneInput) return { step: 'method', text };
   if (phoneInput) return { step: 'phone', text };
   if (has(NEEDLE.phonePage)) return { step: 'phone', text };
-  if (await anyVisible(page, SMS_SEL.smsMethod)) return { step: 'method', text };
+  if (methodVisible) return { step: 'method', text };
   if (codeInput) return { step: 'code', text };
   return { step: 'unknown', text };
 }
@@ -260,18 +265,22 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
   const attemptsPerNumber = Math.max(1, Number(cfg.fillNumberAttempts || 1));
   const rounds = [];
 
-  // 0) 停在「选择验证方式」页时先点短信
+  // 0) 起始步骤只记日志——方式选择必须在每个轮次内做：
+  //    换号退回（backToPhoneStep）经常落在 method 选择页而非填号页，
+  //    不重选短信就直接填号 = 往没有输入框的页面填空（christekus474 实证 r2 死因）
   const step0 = await detectSmsStep(page);
   logger.dim(`  [${tag}] 短信环节起始步骤: ${step0.step}`);
-  if (step0.step === 'method') {
-    const picked = await chooseSmsMethod(page);
-    if (!picked) logger.warn(`  [${tag}] 没点到短信方式，继续尝试直接填号`);
-    await sleep(800);
-  }
 
   for (let round = 1; round <= maxNumbers; round++) {
     let act = null;
     try {
+      /* 每轮开头重新定位步骤：method → 点短信；code（上一轮的残页）→ 退 phone */
+      const stepNow0 = await detectSmsStep(page);
+      if (stepNow0.step === 'method') {
+        const picked = await chooseSmsMethod(page);
+        if (!picked) logger.warn(`  [${tag}] 第 ${round} 轮没点到短信方式，继续尝试直接填号`);
+        await sleep(800);
+      }
       progress({ phase: 'get-number', round, maxNumbers });
       logger.step(`[${tag}] 第 ${round}/${maxNumbers} 次取号（${cli.service} / country=${cli.country}）`);
       act = await cli.getNumber(opts.getNumber || {});
@@ -358,18 +367,22 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
   return { ok: false, state: 'exhausted', detail: '号码用尽', rounds };
 }
 
-/** 换号重试前，尽力退回「填手机号」这一步 */
+/** 换号重试前，尽力退回「填手机号」这一步。
+ *  method 也算成功——方式选择由轮次开头的 chooseSmsMethod 负责。
+ *  goBack 是最后手段且慎用：单页挑战流里它会把页面导航没（fixture 实证回空白页），
+ *  只有 otherWay 点不动时才走，且落地后 method/phone 都认。 */
 export async function backToPhoneStep(page) {
+  const ok = (s) => s === 'phone' || s === 'method';
   const step = await detectSmsStep(page);
-  if (step.step === 'phone') return true;
+  if (ok(step.step)) return true;
   const back = await clickFirst(page, SMS_SEL.otherWay, { timeout: 3000, label: '换一种验证方式' });
   if (back) {
     await sleep(900);
-    if ((await detectSmsStep(page)).step === 'phone') return true;
+    if (ok((await detectSmsStep(page)).step)) return true;
   }
   await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
   await sleep(700);
-  return (await detectSmsStep(page)).step === 'phone';
+  return ok((await detectSmsStep(page)).step);
 }
 export default {
   SMS_SEL,

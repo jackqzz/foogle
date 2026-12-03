@@ -94,7 +94,7 @@
     "providerIds": "",
     "exceptProviderIds": "",
     "httpTimeoutMs": 20000,
-    "codeTimeoutMs": 600000,
+    "codeTimeoutMs": 90000,
     "pollIntervalMs": 5000,
     "maxNumbers": 2,
     "autoCancelOnFail": true,

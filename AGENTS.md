@@ -449,3 +449,16 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
 - 测试契约滞后教训：根路径=0 号槽语义（multi-signin 实证）修复后，
   "query hint 不信任"用例仍期望 null。已改为错误 hint=5+根路径→期望 0
   （既认根语义又证 hint 不被读取）
+
+## SMS 接码超时换号（2026-12-03 实证三连坑）
+
+- **单号等码上限默认 90s**（原 600s）：收不到码的号不值得等——英国号 0.062$ 重租比干等划算。
+  超时 → cancelRespectingWindow 退款（2 分钟窗口内登记延时退，持久化跨重启）→ 换号重走。设置页粒度改秒
+- **三连坑实证（christekus474 解锁失败复盘）**：
+  ① 方式选择页的选项文案就是 "Verify your phone number"——phonePage 文本针在方法页上必误中，
+     detectSmsStep 把方法页误判 phone 步。修复：方式项可见性判定必须排在 phone 文本针之前
+  ② 换号重试不在轮次开头重选短信方式——退回方法页后往不存在的输入框填空。
+     修复：chooseSmsMethod 从循环外挪进每个轮次开头
+  ③ backToPhoneStep 不识 method 态，乱用 page.goBack()——单页挑战流里直接把页面导航没。
+     修复：method 算退回成功（选方式归轮次开头管），goBack 仅 otherWay 点不动时的最后手段
+- 回归：`node scripts/sms-verify-retry-e2e.js` 6/6——一轮超时退款 + 二轮重选通关全链

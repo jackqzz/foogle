@@ -118,7 +118,7 @@ const DEFAULTS = {
     providerIds: '',
     exceptProviderIds: '',
     httpTimeoutMs: 20000,
-    codeTimeoutMs: 600000, // 接码可能等很久，默认 10 分钟
+    codeTimeoutMs: 90000, // 单号码等码上限：90s 不到就弃号换租（超时还占着等平台短信是浪费——英国号 0.06$ 重租更划算）
     pollIntervalMs: 5000,
     maxNumbers: 2, // 一个号失败就换号重试几次
     autoCancelOnFail: true, // 失败路径都尝试退款
