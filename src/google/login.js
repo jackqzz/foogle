@@ -282,9 +282,28 @@ export async function pumpSkipButtons(page, { rounds = 8, log = () => {} } = {})
 async function captchaDomHints(page) {
   try {
     return await page.evaluate((sels) => {
+      /* 可见性门禁（mohlkescharmann 实证）：Google v3 登录是单页应用，
+         所有挑战类型（captcha 输入/音频元素/密码框）预渲染在同一个 DOM 里靠显隐切换——
+         input#ca 与 <audio> 在正常密码页也物理存在，只是祖先 display:none。
+         纯存在性探测 = 每个账号必判死。必须只数可见元素：
+         有渲染框 + 祖先链无 display:none/visibility:hidden */
+      const isVisible = (el) => {
+        try {
+          if (!el.getClientRects().length) return false;
+          let node = el;
+          while (node && node !== document.body) {
+            const s = getComputedStyle(node);
+            if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false;
+            node = node.parentElement;
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      };
       const probe = (sel) => {
         try {
-          return document.querySelector(sel);
+          return [...document.querySelectorAll(sel)].find((el) => isVisible(el)) || null;
         } catch {
           return null;
         }

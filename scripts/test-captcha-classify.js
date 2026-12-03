@@ -301,6 +301,18 @@ try {
 }
 console.log(`\n\x1b[33m[NOTE]\x1b[0m ${effectiveLine}`);
 
+/* 可见性门禁契约（mohlkescharmann 误判死实证）：
+   v3 登录 SPA 把 captcha 输入/audio/密码框预渲染在同一 DOM 靠显隐切换，
+   captchaDomHints 纯存在性探测 = 每个账号必误判死。源码必须含可见性检查 */
+check('captchaDomHints 必须做可见性检查（getClientRects + 祖先链显隐）', () => {
+  const fnStart = src.indexOf('async function captchaDomHints');
+  assert.ok(fnStart >= 0, 'captchaDomHints 不存在');
+  const body = src.slice(fnStart, fnStart + 2600);
+  assert.ok(body.includes('getClientRects'), '缺 getClientRects 渲染框检查');
+  assert.ok(body.includes('display') && body.includes('visibility'), '缺祖先链 display/visibility 检查');
+  assert.ok(body.includes('querySelectorAll'), '必须遍历全部匹配（first-match 可能是隐藏的那个）');
+});
+
 const total = pass + fail;
 console.log(`\n通过 ${pass}/${total}`);
 process.exit(fail ? 1 : 0);

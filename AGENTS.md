@@ -470,3 +470,13 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
 - **`minPrice` 是排低质档的开关**（文档原义"愿意支付的最低价"）：config.sms.minPrice=0.065
   排除 0.062/0.064 命中 0.067 优质档。实证：带 minPrice 租号扣款精确 = 0.067
 - 设置页已暴露 minPrice 输入；maxPrice 仍留空（可靠性优先，不设顶——优质档断货就该报错而非降级）
+
+## v3 登录 SPA 的隐藏 captcha 元素陷阱（2026-12-03 mohlkescharmann 实证）
+
+- **Google v3 登录是单页应用：captcha 输入（input#ca）、<audio>、密码框全部预渲染在同一 DOM**，
+  靠祖先 display:none 显隐切换。密码页的 DOM 里 captcha 元素物理存在但零渲染框
+- captchaDomHints 曾用纯存在性探测（querySelector 无可见性检查）→ **任何账号登录必误判 captcha 判死**
+- 修复：可见性门禁——渲染框（getClientRects）+ 祖先链 display/visibility 双重检查，
+  且必须 querySelectorAll 遍历（first-match 可能是隐藏的那个）。测试契约有门禁条款，删了即红
+- 同一陷阱的第二战场（第一战场是短信页双 tel 输入）——**凡 Google 挑战页探测，存在性不等于在场**
+- 平反流程：screen.state 改回 unknown + status=pending，重跑登录自证（28s 全自动通关实证）
