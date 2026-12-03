@@ -18,8 +18,8 @@ import { downgradeQr, isQrChallengeUrl } from './google/qr-downgrade.js';
 import { runSmsVerification } from './google/sms-verify.js';
 import { planChain, applyPlanQueue, countsAsClosed, paymentsStatDecision } from './chain-plan.js';
 import { authorizeAntigravity } from './google/agauth.js';
-import { runContainerStep, classifyCloudShellPage, challengeToSms } from './container-workbench.js';
-export { classifyCloudShellPage } from './container-workbench.js';
+import { runContainerStep, classifyCloudShellPage, detectBoundPhoneChallenge, challengeToSms } from './container-workbench.js';
+export { classifyCloudShellPage, detectBoundPhoneChallenge } from './container-workbench.js';
 import { probeAntigravityBan, probeAntigravityUnlock } from './google/antigravity.js';
 
 // 纯判定层从 runner 再导出，调用方/测试都能 `import { planChain } from './runner.js'`
@@ -503,16 +503,11 @@ export class Runner {
         } else {
           logger.dim(`[${account.email}] 复用现有实例（kind=${existing.kind || '?'}${target.container ? ' 容器' : ''}）：${verdict.reason}`);
         }
-        // 插件闸门：login 需要无扩展环境，而现有实例带扩展 → 不能复用，关掉重建
-        if (!/login/i.test(action) && existing.kind === 'ads' && existing.noExt) {
-          logger.warn(`[${account.email}] 现有实例禁用了扩展，${action} 需要插件环境，关闭重建`);
-          await closeSession(target.key);
-        } else if (/login/i.test(action) && existing.kind === 'ads' && !existing.noExt) {
-          logger.warn(`[${account.email}] 现有实例带扩展，${action} 需要无扩展环境，关闭重建`);
-          await closeSession(target.key);
-        } else {
-          return { session: existing, opened: false };
+        // 浏览器与子号容器保持常开：运行中的实例直接复用，不再因动作切换自动关窗重建
+        if (action === 'shellunlock' && (existing.kind === 'roxy' || existing.kind === 'ads') && existing.noExt) {
+          logger.warn(`[${account.email}] 现有实例启动时禁用了扩展（继续复用不关窗；如需插件请手动关闭实例后重开）`);
         }
+        return { session: existing, opened: false };
       } else {
         logger.warn(`[${account.email}] 现有实例是直连建立的，${action} 要求代理，关闭后按代理重建（${verdict.reason}）`);
         await closeSession(target.key);
@@ -523,8 +518,8 @@ export class Runner {
     const policy = proxyPolicyFor(action, config);
     logger.dim(`[${account.email}] ${describePolicy(action, config)}`);
     if (publishLaunching && !target.container) await setStatus(account.id, 'launching', '正在启动实例');
-    // login 族动作（含 watchlogin）需要无扩展环境：QR 降级助手插件会被 Google 判「浏览器不安全」
-    const disableExtensions = /login/i.test(action);
+    // 非容器的 login 族动作新开窗时禁扩展；子号容器保持常开统一环境，不反复切换重建
+    const disableExtensions = !target.container && /login/i.test(action);
     const session = await openProfile(account, {
       requireProxy: policy.requireProxy,
       disableExtensions,
@@ -637,8 +632,7 @@ export class Runner {
     // 等待/开窗进度显示在任务上；只有复核成功的登录才更新账号登录状态。
     const { session, opened } = await this.ensureSession(account, job.action, { publishLaunching: false });
     if (job.cancelRequested) {
-      if (opened && getSession(session.sessionKey) === session) await closeSession(session.sessionKey);
-      return { ok: false, detail: '操作已停止' };
+      return { ok: false, detail: '操作已停止', keepOpen: true };
     }
     if (session.profileOwner?.id !== account.parentId || session.sessionKey !== sessionKeyOf(account) || session.kind === 'attach') {
       return { ok: false, detail: '不是本母号的独立子号容器，未操作窗口' };
@@ -655,8 +649,8 @@ export class Runner {
       await markScreenFromLogin(account, result);
       await patchAccount(account.id, { status: 'logged_in', statusDetail: result.detail, lastLoginAt: Date.now(), lastCheckAt: Date.now() });
       await bumpStat(account.id, 'loginOk');
-    } else if (result.ok && job.action === 'shellunlock') {
-      await this.markShellState(account, result.state, result.detail, result.source);
+    } else if (job.action === 'shellunlock' && (result.ok || result.state === 'bound_phone' || result.state === 'disabled')) {
+      await this.markShellState(account, result.state, result.detail, result.source || 'auto');
     }
     await addHistory(account.id, { action: job.action, ok: result.ok, detail: result.detail });
     return result;
@@ -726,7 +720,7 @@ export class Runner {
       await addHistory(account.id, { action: 'verify', ok: false, detail: '未登录' });
       return { ok: false, detail: '未登录', probe };
     } finally {
-      if (opened && !target.container && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key);
+      // 保持浏览器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }
 
@@ -806,8 +800,7 @@ export class Runner {
       }
       return { ...r, keepOpen: keepAlive };
     } finally {
-      // 容器窗（session.profileOwner）永不自动关——共享工作台，只认显式 close
-      if (opened && !keepAlive && !target.container && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 保持浏览器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }
 
@@ -864,8 +857,10 @@ export class Runner {
       keepAlive = r.reason !== 'page_closed';
       return { ok: false, keepOpen: keepAlive, detail: r.reason, waitedMs: r.waitedMs };
     } finally {
-      // 容器窗（session.profileOwner）永不自动关——共享工作台，只认显式 close
-      if (opened && !keepAlive && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 保持浏览器常开供连续操作（仅当用户自己关了窗口 page_closed 时清理死表项）
+      if (opened && !keepAlive && !session?.profileOwner && !isSessionAlive(session)) {
+        await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      }
     }
   }
 
@@ -901,8 +896,7 @@ export class Runner {
       if (!keepAlive && r.finalize) await r.finalize().catch(() => {});
       return { ok: r.ok, detail: r.detail, stage: r.stage, rid: r.rid, nextUrl: r.nextUrl, keepOpen: keepAlive };
     } finally {
-      // 容器窗（session.profileOwner）永不自动关——共享工作台，只认显式 close
-      if (opened && !keepAlive && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 保持浏览器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }
 
@@ -961,6 +955,16 @@ export class Runner {
     if (account.parentId || account.role === 'child') {
       return { ok: false, detail: '家庭邀请只能由母号发出——请对母号执行 family（批量端已自动重定向）' };
     }
+    /* 只邀请明确选中的子号：不再兜底拉出容器内全部未加入子号，避免误邀未勾选成员。 */
+    const rawList = job?.params?.explicitInvitees
+      ? job?.params?.invitees || []
+      : job?.params?.invitees?.length
+        ? job.params.invitees
+        : config.family?.invitees || [];
+    const invitees = [...new Set(rawList.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean))];
+    if (!invitees.length) {
+      return { ok: false, detail: '未选择要邀请的子号——请先勾选具体成员后再邀请' };
+    }
     const { session, opened } = await this.ensureSession(account, 'family');
     let keepAlive = false;
     try {
@@ -970,28 +974,14 @@ export class Runner {
         return { ok: false, detail: `登录失败，未执行邀请: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
       }
 
-      let invitees = (job?.params?.invitees?.length ? job.params.invitees : config.family?.invitees || [])
-        .map((s) => String(s).trim())
-        .filter(Boolean);
-      /* 无手填清单时默认邀请名下子号（2026-12-03 用户心智对齐：勾母号点邀请=请它自己的子号，
-         与 doChainMaster 的 autoInviteChildren 同语义；已 joined 的不重复请） */
-      if (!invitees.length && config.family?.autoInviteChildren !== false) {
-        invitees = listAccounts()
-          .filter((a) => a.parentId === account.id && String(a.inviteState || 'none') !== 'joined')
-          .map((a) => String(a.email || '').trim().toLowerCase())
-          .filter(Boolean);
-      }
-      if (!invitees.length) {
-        const overview = await readFamilyOverview(account, session.page);
-        return { ok: false, detail: '没有配置被邀请邮箱且名下无待邀请子号（家庭概况已读取）', overview };
-      }
-
       const overview = await readFamilyOverview(account, session.page);
       /* 协议直发（2026-12-03，用户实证：UI 驱动找不到按钮反复失败）。
          xN05r batchexecute 不需要 rapt——UI 那条路死就死在按钮定位/重验证门。 */
-      const { inviteViaRpc } = await import('./google/family-proto.js');
+      const { inviteViaRpc, listFamilyEntries } = await import('./google/family-proto.js');
       await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
       await sleep(1500);
+      const serverEntries = await listFamilyEntries(session.page, { authuser: 0 }).catch(() => ({ entries: [] }));
+      const pendingOnServer = (serverEntries.entries || []).filter((e) => e.kind === 'invitation' && e.email).map((e) => e.email);
       const results = [];
       for (const email of invitees) {
         const r = await inviteViaRpc(session.page, email, { authuser: 0, log: (m) => logger.dim(`[${account.email}] ${m}`) });
@@ -1001,28 +991,63 @@ export class Runner {
         await sleep(1800); // 协议很快，节奏上别太机枪
       }
       const sent = results.filter((r) => r.ok).length;
-      // 裸 family 也标 sent（原来只有 chain 标——子号 accept 依赖这个状态才合理排队）
+      // 邀请发出成功的子号立即标 sent
       for (const r of results.filter((x) => x.ok)) {
         const child = listAccounts().find((a) => sameGoogleAccount(a.email, r.invitee) && a.parentId === account.id);
         if (child) await patchAccount(child.id, { inviteState: 'sent', lastCheckAt: Date.now() });
       }
       // 母号链路里由 doChainMaster 逐个成功子号 +1，这里不重复计（countStat:false）
       if (sent && job?.params?.countStat !== false) await bumpStat(account.id, 'familySent', sent);
+
+      // 连续「邀请并加入」：母号发完邀请（或目标子号本就有待处理邀请）后，自动给所选子号入队 familyaccept 完成加入
+      const queuedAccept = [];
+      if (job?.params?.autoAccept !== false) {
+        for (const r of results) {
+          const child = listAccounts().find((a) => sameGoogleAccount(a.email, r.invitee) && a.parentId === account.id);
+          if (!child || child.screen?.state === 'dead') continue;
+          const alreadyPending =
+            child.inviteState === 'sent' ||
+            pendingOnServer.some((em) => sameGoogleAccount(em, child.email));
+          if (!r.ok && !alreadyPending) continue;
+          if (!r.ok && alreadyPending) {
+            logger.info(`[${account.email}] ${child.email} 已有待处理邀请，继续推进子号自动接受加入`);
+          }
+          try {
+            const aj = this.submit({ accountId: child.id, action: 'familyaccept', params: { masterId: account.id } });
+            queuedAccept.push(aj);
+          } catch (e) {
+            if (e && e.code === 'DUPLICATE_JOB' && e.existingJobId) {
+              queuedAccept.push({ id: e.existingJobId, accountId: child.id, duplicate: true });
+            } else {
+              logger.warn(`[${account.email}] 子号 ${child.email} 自动加入入队失败: ${e.message}`);
+            }
+          }
+        }
+        if (queuedAccept.length) {
+          logger.info(`[${account.email}] 邀请并加入：已自动排入 ${queuedAccept.length} 个子号接受并加入家庭组`);
+        }
+      }
+
+      const ok = sent > 0 || queuedAccept.length > 0;
+      const summary = queuedAccept.length
+        ? `邀请 ${sent}/${results.length} 成功 · 已排入 ${queuedAccept.length} 个子号加入`
+        : `邀请 ${sent}/${results.length} 成功`;
       await patchAccount(account.id, {
-        status: sent ? 'logged_in' : account.status === 'logged_in' ? 'logged_in' : account.status,
-        statusDetail: `邀请 ${sent}/${results.length} 成功`,
+        status: ok ? 'logged_in' : account.status === 'logged_in' ? 'logged_in' : account.status,
+        statusDetail: summary,
         lastCheckAt: Date.now()
       });
       await addHistory(account.id, {
         action: 'family',
-        ok: sent > 0,
+        ok,
         detail: results.map((r) => `${r.invitee}:${r.state}`).join(', ').slice(0, 300)
       });
       keepAlive = true; // 母号窗一律留开：用户要实时盯操作纠错
       return {
-        ok: sent > 0,
-        detail: `邀请成功 ${sent}/${results.length}`,
+        ok,
+        detail: summary,
         results,
+        queuedAccept: queuedAccept.map((j) => j.id),
         overview,
         keepOpen: keepAlive
       };
@@ -1203,43 +1228,76 @@ export class Runner {
    */
   async doAgAuth(account) {
     const { session, opened } = await this.ensureSession(account, 'agauth');
-    let keepAlive = false;
+    let tempPage = null;
     try {
-      // 容器子号：先 scanless 取证本号槽位——OAuth 同意流必须带 authuser 靶向，
-      // 否则静默落 u/0 串号（userinfo 反查兜底，但带对参数才是一等正确）
       const target = this.resolveSessionTarget(account);
       let authuser = null;
       if (target.container) {
+        // 容器子号：单次 scanless 取证即同时确认登录态 + 拿到 authuser，不再重复跑第二遍
         const { verifyContainerAccount } = await import('./google/container-identity.js');
         const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
-        if (proof?.ok && Number.isSafeInteger(proof.authuser)) authuser = proof.authuser;
+        if (proof?.ok && Number.isSafeInteger(proof.authuser)) {
+          authuser = proof.authuser;
+        } else {
+          const auth = await this.ensureLoggedIn(account, session, { fresh: !opened });
+          if (!auth.ok) {
+            return { ok: false, detail: `登录失败，未执行授权: ${auth.login?.detail || ''}`, keepOpen: true };
+          }
+          const proof2 = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+          if (proof2?.ok && Number.isSafeInteger(proof2.authuser)) authuser = proof2.authuser;
+        }
+        tempPage = await session.context.newPage().catch(() => null);
+      } else {
+        // 母号/独立号：先用零导航 cookie 指纹快检，免掉每次预刷 myaccount 的 5~8s 开销
+        const quick = await probeLogin(session.page, session.context, { navigate: false });
+        if (!quick.loggedIn) {
+          const auth = await this.ensureLoggedIn(account, session);
+          if (!auth.ok) {
+            return { ok: false, detail: `登录失败，未执行授权: ${auth.login?.detail || ''}`, keepOpen: true };
+          }
+        }
       }
-      const auth = await this.ensureLoggedIn(account, session);
-      if (!auth.ok) {
-        keepAlive = this.keepOnError();
-        return { ok: false, detail: `登录失败，未执行授权: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
-      }
-      // 补登后槽位可能变化（新会话进新槽）——复核一次
-      if (target.container && authuser == null) {
-        const { verifyContainerAccount } = await import('./google/container-identity.js');
-        const proof2 = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
-        if (proof2?.ok && Number.isSafeInteger(proof2.authuser)) authuser = proof2.authuser;
-      }
-      // 子号容器模型：全家同 IP——子号没带代理时回退母号的代理（与 doAgProbe 同款，
-      // token 交换/userinfo 反查的隧道都必须走家庭共享出口，与浏览器流量一致）
+
       const owner = account.parentId ? getAccount(account.parentId) : null;
       const effAccount = !account.proxy && owner?.proxy ? { ...account, proxy: owner.proxy } : account;
-      const r = await authorizeAntigravity(effAccount, session.page, { authuser });
+      const authPage = tempPage || session.page;
+      let r = await authorizeAntigravity(effAccount, authPage, { authuser });
+      // 若快检误判（旧 cookie 已失效落回输号页），自动补登并重跑一次
+      if (!r.ok && r.needLogin && !target.container) {
+        const auth = await this.ensureLoggedIn(account, session);
+        if (!auth.ok) {
+          return { ok: false, detail: `登录失败，未执行授权: ${auth.login?.detail || ''}`, keepOpen: true };
+        }
+        r = await authorizeAntigravity(effAccount, authPage, { authuser });
+      }
+      const prev = getAccount(account.id)?.agy || {};
       if (r.ok) {
-        const prev = getAccount(account.id)?.agy || {};
-        await patchAccount(account.id, { agy: { ...prev, refreshToken: r.refreshToken, authorizedAt: Date.now(), state: prev.state || 'unknown' } });
+        await patchAccount(account.id, {
+          status: 'logged_in',
+          statusDetail: r.detail,
+          lastCheckAt: Date.now(),
+          agy: {
+            ...prev,
+            refreshToken: r.refreshToken,
+            authorizedAt: Date.now(),
+            state: prev.state || 'unknown',
+            lastAuthStats: r.telemetry || null
+          }
+        });
+      } else if (r.telemetry) {
+        await patchAccount(account.id, { agy: { ...prev, lastAuthStats: r.telemetry } });
       }
       await addHistory(account.id, { action: 'agauth', ok: r.ok, detail: r.detail });
-      keepAlive = r.ok || this.keepOnError();
-      return { ok: r.ok, detail: r.detail, keepOpen: keepAlive };
+      return { ok: r.ok, detail: r.detail, telemetry: r.telemetry || null, keepOpen: true };
     } finally {
-      // 容器窗（session.profileOwner）永不自动关——共享工作台，只认显式 close
-      if (opened && !keepAlive && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 容器里用完临时授权 tab 即收掉（保留至少 1 个存活 tab，容器窗本身常开）
+      if (tempPage && typeof tempPage.isClosed === 'function' && !tempPage.isClosed()) {
+        const liveTabs =
+          typeof session?.context?.pages === 'function'
+            ? session.context.pages().filter((p) => (typeof p?.isClosed === 'function' ? !p.isClosed() : true))
+            : null;
+        if (!liveTabs || liveTabs.length > 1) await tempPage.close().catch(() => {});
+      }
     }
   }
 
@@ -1288,7 +1346,6 @@ export class Runner {
         const { verifyContainerAccount } = await import('./google/container-identity.js');
         const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
         if (!proof?.ok || !Number.isSafeInteger(proof.authuser)) {
-          keepAlive = Boolean(opened);
           return { ok: false, detail: '不在容器会话（scanless 单导航复核），无法以本号身份访问', keepOpen: keepAlive };
         }
         url += `&authuser=${proof.authuser}`;
@@ -1312,7 +1369,7 @@ export class Runner {
     } catch (e) {
       return { ok: false, detail: String(e.message || e).slice(0, 140), keepOpen: keepAlive };
     } finally {
-      if (!keepAlive && opened && !session?.profileOwner) await closeSession(session.sessionKey || account.id).catch(() => {});
+      // 保持浏览器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }
 
@@ -1323,8 +1380,8 @@ export class Runner {
    * 验证门点了 Verify 会开新 tab 落在 challenge/iap/qrcode。
    */
   async doShellUnlock(account) {
-    const { session, opened } = await this.ensureSession(account, 'probe');
-    let keepAlive = false;
+    const { session, opened } = await this.ensureSession(account, 'shellunlock');
+    const keepAlive = true;
     try {
       const target = this.resolveSessionTarget(account);
       let url = 'https://shell.cloud.google.com/?hl=en';
@@ -1333,7 +1390,6 @@ export class Runner {
         const { verifyContainerAccount } = await import('./google/container-identity.js');
         const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
         if (!proof?.ok || !Number.isSafeInteger(proof.authuser)) {
-          keepAlive = Boolean(opened);
           return { ok: false, detail: '不在容器会话（scanless 单导航复核），无法以本号身份访问', keepOpen: keepAlive };
         }
         url += `&authuser=${proof.authuser}`;
@@ -1411,8 +1467,24 @@ export class Runner {
       const chPage = await challengeToSms(session.context, { log: (m) => logger.dim(m), excludePages: gatePages });
       if (!chPage) return { ok: false, state: 'unknown', detail: 'Verify 后未出现验证挑战页', keepOpen: keepAlive };
 
+      // 原绑定手机号验证检测：此类账号无法通过接码过 GCP 验证，直接跳过
+      const chBound = detectBoundPhoneChallenge(chPage.url(), await pageText(chPage).catch(() => ''));
+      if (chBound.matched) {
+        const detail = `账号已绑定原手机号（${chBound.reason}），无法通过接码验证，已跳过`;
+        logger.warn(`  [${account.email}] ${detail}`);
+        await this.markShellState(account, 'bound_phone', detail, 'auto');
+        await addHistory(account.id, { action: 'shellunlock', ok: false, detail });
+        return { ok: false, state: 'bound_phone', skipped: true, detail, keepOpen: keepAlive };
+      }
+
       // SMS 验证（smsbower UK=16 / go 服务，config.sms 已配）
       const smsr = await runSmsVerification(chPage, account, { country: { dial: '44', iso: 'GB', name: 'United Kingdom' } });
+      if (smsr?.state === 'bound_phone') {
+        const detail = smsr.detail || '账号已绑定原手机号，无法通过接码验证，已跳过';
+        await this.markShellState(account, 'bound_phone', detail, 'auto');
+        await addHistory(account.id, { action: 'shellunlock', ok: false, detail });
+        return { ok: false, state: 'bound_phone', skipped: true, detail, keepOpen: keepAlive };
+      }
       if (!smsr?.ok) {
         return { ok: false, state: 'sms_failed', detail: `SMS 验证失败: ${smsr?.detail || 'unknown'}`, keepOpen: keepAlive };
       }
@@ -1430,13 +1502,16 @@ export class Runner {
     } catch (e) {
       return { ok: false, detail: String(e.message || e).slice(0, 140), keepOpen: keepAlive };
     } finally {
-      if (!keepAlive && opened && !session?.profileOwner) await closeSession(session.sessionKey || account.id).catch(() => {});
+      // 保持浏览器与子号容器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }
 
   async markShellState(account, state, detail, source) {
     const prev = getAccount(account.id)?.agy || {};
-    await patchAccount(account.id, { agy: { ...prev, shell: { state, detail, checkedAt: Date.now(), ...(source ? { source } : {}) } } });
+    await patchAccount(account.id, {
+      ...(state === 'clean' ? { status: 'logged_in', statusDetail: detail, lastCheckAt: Date.now() } : {}),
+      agy: { ...prev, shell: { state, detail, checkedAt: Date.now(), ...(source ? { source } : {}) } }
+    });
   }
 
   /**
@@ -1533,7 +1608,7 @@ export class Runner {
         keepOpen: keepAlive
       };
     } finally {
-      if (opened && !keepAlive && !session?.profileOwner) await closeSession(target.key).catch(() => {});
+      // 保持浏览器与子号容器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }
 
@@ -1612,7 +1687,7 @@ export class Runner {
       });
       return { ok: true, detail: '探测完成', auth, family: fam, payments: pay };
     } finally {
-      if (opened && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 保持浏览器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }
 
@@ -1633,7 +1708,7 @@ export class Runner {
       await addHistory(account.id, { action: 'warmup', ok: true, detail: visits.join(',') });
       return { ok: true, detail: `已预热 ${visits.length} 个站点` };
     } finally {
-      if (opened && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 保持浏览器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }
 
@@ -1658,6 +1733,8 @@ export class Runner {
     const masterId = String(job?.params?.masterId || account.parentId || '');
     const { session, opened } = await this.ensureSession(account, 'familyaccept');
     let keepAlive = false;
+    let tempTab = null;
+    let joinedOk = false;
     try {
       const target = this.resolveSessionTarget(account);
       let authuser = null;
@@ -1703,6 +1780,7 @@ export class Runner {
 
       // 协议注入优先（2026-12-03 抓包逆向 SZ903d，gabouerfritz 实证进组）；失败回落 UI 驱动
       const wp = await this.workPage(session, !opened);
+      if (wp && wp !== session.page) tempTab = wp;
       const au = authuser ?? 0;
       await wp.goto(`https://myaccount.google.com/u/${au}/family/pendinginvitations?hl=en`, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
       await sleep(1500);
@@ -1738,6 +1816,7 @@ export class Runner {
         detail: `${r.state}: ${r.detail}`.slice(0, 300),
         masterId
       });
+      joinedOk = Boolean(r.ok);
       keepAlive = !r.ok && this.keepOnError();
       return {
         ok: Boolean(r.ok),
@@ -1748,8 +1827,14 @@ export class Runner {
         keepOpen: keepAlive
       };
     } finally {
-      // 容器窗（session.profileOwner）永不自动关——共享工作台，只认显式 close
-      if (opened && !keepAlive && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 容器窗常开；成功加入后收掉临时工作 tab（保留至少 1 个存活 tab），避免连续操作堆积标签页
+      if (joinedOk && tempTab && typeof tempTab.isClosed === 'function' && !tempTab.isClosed()) {
+        const liveTabs =
+          typeof session?.context?.pages === 'function'
+            ? session.context.pages().filter((p) => (typeof p?.isClosed === 'function' ? !p.isClosed() : true))
+            : null;
+        if (!liveTabs || liveTabs.length > 1) await tempTab.close().catch(() => {});
+      }
     }
   }
 
@@ -1800,8 +1885,7 @@ export class Runner {
     steps.push({ step: 'payments', ...payRes });
 
     const ok = Boolean(famRes.ok || payRes.ok);
-    await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
-    return { ok, detail: `登录 ok / 邀请 ${famRes.ok ? 'ok' : 'fail'} / 支付 ${payRes.ok ? 'ok' : 'fail'}`, steps };
+    return { ok, keepOpen: true, detail: `登录 ok / 邀请 ${famRes.ok ? 'ok' : 'fail'} / 支付 ${payRes.ok ? 'ok' : 'fail'}`, steps };
   }
 
   /** 母号链路：邀请自己的子号，然后把子号的接受任务排进队列 */
@@ -1814,7 +1898,8 @@ export class Runner {
     const invitees = autoInvite && plan.invitees.length ? plan.invitees : manual;
 
     // countStat:false —— familySent 在这里按「每个成功的子号 +1」计，doFamily 内部不再重复加
-    const famRes = await this.doFamily(account, { params: { invitees, countStat: false } });
+    // autoAccept:false —— 链路在关支付后再统一入队 familyaccept
+    const famRes = await this.doFamily(account, { params: { invitees, countStat: false, autoAccept: false } });
     steps.push({ step: 'family', ...famRes });
 
     const sentEmails = new Set(
@@ -1873,9 +1958,9 @@ export class Runner {
     }
 
     const ok = Boolean(famRes.ok || payRes.ok);
-    await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
     return {
       ok,
+      keepOpen: true,
       mode: 'master',
       detail:
         `登录 ok / 邀请 ${sentChildren.length}/${plan.invitees.length} / 支付 ${payRes.ok ? 'ok' : 'fail'}` +
@@ -1903,9 +1988,9 @@ export class Runner {
     steps.push({ step: 'payments', ...payRes });
 
     const ok = Boolean(acceptRes.ok || payRes.ok);
-    await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
     return {
       ok,
+      keepOpen: true,
       mode: 'child',
       detail: `登录 ok / 接受邀请 ${acceptRes.ok ? 'ok' : 'fail'} / 支付 ${payRes.ok ? 'ok' : 'fail'}`,
       steps

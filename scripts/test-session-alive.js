@@ -214,6 +214,22 @@ check('child.exitCode=null（仍在跑）→ true', isSessionAlive(liveSession({
 // 14) context 没有 browser()（attach 老形状）→ 不因此判死
 check('context 无 browser() → 仍按页判活（true）', isSessionAlive(liveSession({ context: {} })) === true);
 
+// 多标签容器保活：原主 tab 关了但仍有其他存活 tab → 切主 tab 并判活，不误杀容器窗
+{
+  const tab2 = { isClosed: () => false };
+  const sMulti = liveSession({
+    page: { isClosed: () => true },
+    context: { browser: () => ({ isConnected: () => true }), pages: () => [{ isClosed: () => true }, tab2] }
+  });
+  check('多标签容器：主 tab 关闭但其他 tab 存活 → true 且切换 session.page', isSessionAlive(sMulti) === true && sMulti.page === tab2);
+
+  const sAllClosed = liveSession({
+    page: { isClosed: () => true },
+    context: { browser: () => ({ isConnected: () => true }), pages: () => [{ isClosed: () => true }] }
+  });
+  check('多标签容器：全部 tab 已关闭 → false', isSessionAlive(sAllClosed) === false);
+}
+
 /* ------------------------------------------------------------------ *
  * B. 结构断言：复用死对象这条路必须堵住
  * ------------------------------------------------------------------ */

@@ -1,197 +1,569 @@
 /* ------------------------------------------------------------------ *
- * Antigravity OAuth 授权流（浏览器内自动化）
+ * Antigravity OAuth 授权流（纯 JS 页面内状态机 + 回调毫秒级本地截获 + 全链路调用遥测）
  *
- * 流程：auth URL → 已登录会话让 Google 直接给同意页（或账号选择器先点本号）
- *   → 点 Continue/Allow → Google 302 到 http://localhost:51121/oauth-callback?code=...
- *   → 本机没监听该端口（Windows 上更没有），页面会 ERR_CONNECTION_REFUSED，
- *     但 code 已在跳转 URL 里——用 request 事件 + url 轮询双保险截取
- *   → code → exchangeCode → refresh_token 落账号 agy 字段
+ * 关键优化（消除旧版 50~80s 卡顿）：
+ *  1) page.route 拦截 http://localhost:51121/**：Google 302 发出瞬间在本地 1ms 截下 code
+ *     并直接回填 200 HTML，彻底杜绝远端浏览器走 SOCKS5 连 localhost 超时 48s 以及
+ *     Playwright locator 等待挂起导航导致的卡死。
+ *  2) 页面内纯 JS 单次 evaluate 驱动（账号选择 / 同意按钮 / #submit_approve_access 表单 /
+ *     密码与 TOTP 重验证门）：零 Playwright locator 跨网轮询，配合同源 Gmail 规范化比对，
+ *     按钮带元素级防抖避免重复提交冲掉首个 code。
+ *  3) capturedPromise 全程 Promise.race 抢占唤醒：回调 URL 出现当刻 0ms 跳出循环换票。
+ *  4) 全链路调用量记录（telemetry）：统计浏览器请求数（按域名/类型/状态）、提取 OAuth
+ *     RPC/表单端点（严格脱敏）、加上 Node 侧换票与 userinfo 耗时，输出汇总并落盘脱敏轨迹。
  * ------------------------------------------------------------------ */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import crypto from 'node:crypto';
+import { config, abs } from '../config.js';
+import { ensureDir, stamp } from '../util/fsx.js';
 import { sameGoogleAccount } from '../util/gmail.js';
 import { buildAuthUrl, exchangeCode, verifyTokenEmail, AGY_REDIRECT_URI } from './antigravity.js';
-import { goto, clickFirst, fillFirst, shot } from './common.js';
+import { shot } from './common.js';
 import { logger } from '../util/log.js';
 import { totp } from '../totp.js';
 
 const SLEEP = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// 账号选择器行 / 同意页按钮 / 未验证应用警告 的候选选择器
-const ACCOUNT_ROW = (email) => [
-  `[data-identifier="${email}"]`,
-  `li:has-text("${email}")`,
-  `div[role="link"]:has-text("${email}")`,
-  `div:has(> [data-identifier="${email}"])`
-];
-const CONSENT_BUTTONS = [
-  'button:has-text("Continue")',
-  'button:has-text("Allow")',
-  'button:has-text("继续")',
-  'button:has-text("允许")',
-  'span:has-text("Continue")',
-  '#submit_approve_access'
-  // 不能有 button[type="submit"]：OAuth 流的重验证密码页也是 submit 按钮，
-  // 空字段盲点会把页面打成「密码页→报错→密码页」死循环（实证踩过）
-];
-const ADVANCED_LINKS = [
-  'a:has-text("Advanced")',
-  'button:has-text("Advanced")',
-  'a:has-text("高级")',
-  'a:has-text("Go to")'
-];
+const CALLBACK_HTML =
+  '<!doctype html><html><head><meta charset="utf-8"><title>OAuth Complete</title></head>' +
+  '<body style="font:13px/1.6 system-ui,sans-serif;padding:28px;color:#334155">' +
+  '<b>✓ 授权回调已捕获</b>，正在后台完成凭证交换…</body></html>';
 
-function extractCode(url) {
+export function extractCode(url) {
   try {
     const u = new URL(url);
     if (!u.origin.startsWith('http://localhost:51121') && !u.pathname.includes('oauth-callback')) return null;
-    return { code: u.searchParams.get('code'), state: u.searchParams.get('state'), error: u.searchParams.get('error') };
+    const code = u.searchParams.get('code');
+    const state = u.searchParams.get('state');
+    const error = u.searchParams.get('error');
+    if (!code && !error) return null;
+    return { code, state, error };
+  } catch {
+    return null;
+  }
+}
+
+/** URL 脱敏：抹掉 code / token / TL 等长凭证值，保留路径、rpcids 与参数名供协议分析 */
+export function sanitizeUrl(raw) {
+  try {
+    const u = new URL(raw);
+    const keepKeys = new Set(['rpcids', 'source-path', 'hl', 'authuser', 'login_hint', 'flowName', 'flowEntry', 'response_type', 'prompt', 'access_type', 'client_id', 'redirect_uri']);
+    const qs = [];
+    for (const [k, v] of u.searchParams.entries()) {
+      if (keepKeys.has(k)) {
+        qs.push(`${k}=${v.slice(0, 64)}`);
+      } else if (/code|token|secret|passwd|password|state|sig/i.test(k)) {
+        qs.push(`${k}=[REDACTED]`);
+      } else {
+        qs.push(`${k}=${v.length > 20 ? `${v.slice(0, 8)}…` : v}`);
+      }
+    }
+    return `${u.origin}${u.pathname}${qs.length ? `?${qs.join('&')}` : ''}`;
+  } catch {
+    return String(raw || '').slice(0, 120);
+  }
+}
+
+/** POST 体仅提取字段名与 batchexecute rpcid，绝不记录密码/验证码/令牌值 */
+function summarizePostBody(url, postData) {
+  if (!postData) return null;
+  try {
+    const params = new URLSearchParams(postData);
+    const keys = [...new Set([...params.keys()])];
+    const freq = params.get('f.req');
+    let rpcs = [];
+    if (freq) {
+      try {
+        const parsed = JSON.parse(freq);
+        if (Array.isArray(parsed?.[0])) {
+          rpcs = parsed[0].map((item) => item?.[0]).filter(Boolean);
+        }
+      } catch { /* ignore */ }
+    }
+    return { keys: keys.slice(0, 20), ...(rpcs.length ? { rpcs } : {}), bytes: postData.length };
+  } catch {
+    return { bytes: String(postData).length };
+  }
+}
+
+function saveTraceArtifact(account, trace) {
+  try {
+    const safeName = String(account.email || account.id || 'account').replace(/[^\w.@-]/g, '_');
+    const dir = ensureDir(abs(path.join(config.artifactsDir, safeName)));
+    const file = path.join(dir, `${stamp()}-agauth-trace.json`);
+    fs.writeFileSync(file, JSON.stringify(trace, null, 2), 'utf8');
+    return path.relative(process.cwd(), file);
   } catch {
     return null;
   }
 }
 
 /**
- * 在已登录会话的 page 上跑完整授权流。
- * @returns {Promise<{ok:boolean, detail:string, refreshToken?:string}>}
+ * 页面内纯 JS 单步驱动器（在浏览器内一次完成检查与原生 DOM 操作，零 Playwright locator 往返）。
+ * 注意：此函数会被序列化进浏览器执行，内部不得引用外部模块变量。
  */
-export async function authorizeAntigravity(account, page, { timeoutMs = 120000, authuser } = {}) {
-  const state = crypto.randomBytes(12).toString('hex');
-  const authUrl = buildAuthUrl(state, { authuser });
+function inPageOAuthDriver({ email, password, totpCode }) {
+  const now = Date.now();
+  const href = String(window.location.href || '');
+  const pathName = String(window.location.pathname || '');
 
-  // 双保险截 code：request 事件（导航发起即触发）+ url 轮询（导航失败场景）
-  let captured = null;
-  const onReq = (req) => {
-    const hit = extractCode(req.url());
-    if (hit && !captured) captured = hit;
+  const normEmail = (raw) => {
+    const s = String(raw || '').trim().toLowerCase();
+    const at = s.lastIndexOf('@');
+    if (at < 0) return s;
+    let local = s.slice(0, at);
+    let domain = s.slice(at + 1);
+    if (domain === 'googlemail.com') domain = 'gmail.com';
+    if (domain !== 'gmail.com') return s;
+    local = local.split('+')[0].replace(/\./g, '');
+    return `${local}@${domain}`;
   };
-  page.on('request', onReq);
 
-  try {
-    await goto(page, authUrl, { timeout: 30000 });
-    logger.dim(`[${account.email}] 反重力授权页已打开，驱动同意流程…`);
+  const isVis = (el) => {
+    if (!el || el.disabled || el.getAttribute?.('aria-disabled') === 'true') return false;
+    const rects = el.getClientRects();
+    if (!rects || !rects.length) return false;
+    const r = rects[0];
+    if (r.width < 2 || r.height < 2) return false;
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const st = window.getComputedStyle(cur);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+      cur = cur.parentElement;
+    }
+    return true;
+  };
 
-    const deadline = Date.now() + timeoutMs;
-    let lastClick = 0;
-    while (Date.now() < deadline && !captured) {
-      captured = extractCode(page.url());
-      if (captured) break;
+  const clickOnce = (el, cooldownMs = 3500) => {
+    if (!el) return false;
+    if (el.__foogleClickedAt && now - el.__foogleClickedAt < cooldownMs) return false;
+    el.__foogleClickedAt = now;
+    el.click();
+    return true;
+  };
 
-      // OAuth 流也会撞 Google 重验证门（v3/signin/challenge/pwd|totp）。
-      // 注意不能复用 family.js 的 passReauthGate——它把"回到 accounts.google.com"
-      // 当过门信号，而 OAuth 全程都在该域上，会一进去就误判已过门。
-      const url = page.url();
-      if (/challenge\/pwd/.test(url)) {
-        if (!account.password) return { ok: false, detail: '重验证门：账号没存密码' };
-        const f = await fillFirst(page, ['input[type="password"]'], account.password, { timeout: 8000, label: '重验证密码' });
-        if (!f) return { ok: false, detail: '重验证密码页找不到输入框' };
-        await clickFirst(page, ['#passwordNext', 'button:has-text("Next")', 'button:has-text("下一步")'], { timeout: 5000, label: '密码页 Next' });
-        await page.waitForURL((u) => !u.href.includes('challenge/pwd'), { timeout: 12000 }).catch(() => {});
-        await SLEEP(1500);
-        continue;
-      }
-      if (/challenge\/(totp|otp)/.test(url)) {
-        if (!account.totp) return { ok: false, detail: '重验证门：触发 TOTP 但账号没存 2FA 密钥' };
-        const filled = await fillFirst(
-          page,
-          ['input[type="tel"]', 'input[inputmode="numeric"]', 'input[autocomplete="one-time-code"]', 'input[type="text"]'],
-          String(totp(account.totp)),
-          { timeout: 8000, label: 'TOTP 验证码' }
-        );
-        if (!filled) return { ok: false, detail: 'TOTP 验证页找不到输入框' };
-        await clickFirst(page, ['#totpNext', 'button:has-text("Next")', 'button:has-text("下一步")'], { timeout: 5000, label: 'TOTP 页 Next' });
-        await page.waitForURL((u) => !u.href.includes('challenge/totp') && !u.href.includes('challenge/otp'), { timeout: 12000 }).catch(() => {});
-        await SLEEP(1500);
-        continue;
-      }
-      // 2FA 方式选择页：自动点「Google 身份验证器应用」落到 totp 挑战（与 login.js 同款处理）
-      if (/challenge\/selection/.test(url)) {
-        const picked = await clickFirst(
-          page,
-          [
-            '[data-challengeid="6"]',
-            'button:has-text("Google Authenticator")',
-            '[role="button"]:has-text("Authenticator")',
-            '[role="link"]:has-text("Authenticator")',
-            'li:has-text("Authenticator")',
-            'button:has-text("身份验证器")',
-            '[role="button"]:has-text("身份验证器")',
-            '[role="link"]:has-text("身份验证器")',
-            'li:has-text("身份验证器")'
-          ],
-          { timeout: 6000, label: '身份验证器选项' }
-        );
-        if (picked) {
-          await page.waitForURL((u) => !u.href.includes('challenge/selection'), { timeout: 10000 }).catch(() => {});
-          await SLEEP(1000);
+  const setNativeValue = (input, val) => {
+    const proto = Object.getPrototypeOf(input);
+    const desc = Object.getOwnPropertyDescriptor(proto, 'value') || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    if (desc?.set) desc.set.call(input, val);
+    else input.value = val;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+
+  if (href.startsWith('http://localhost:51121') || pathName.includes('oauth-callback')) {
+    return { step: 'callback', url: href };
+  }
+
+  // 0) 未登录识别：落到输账号邮箱页说明当前槽位无有效登录态
+  const idInput = document.querySelector('input#identifierId, input[name="identifier"]');
+  if (idInput && isVis(idInput) && !/challenge\//.test(href)) {
+    return { step: 'need_login', url: href };
+  }
+
+  // 1) 重验证门优先处理（绝不在密码/验证码页误点通用按钮）
+  if (/challenge\/pwd/.test(href)) {
+    if (!password) return { step: 'error', detail: '重验证门：账号未保存密码' };
+    const pwInput = [...document.querySelectorAll('input[type="password"], input[name="Passwd"]')].find(isVis);
+    if (!pwInput) return { step: 'wait_pwd_dom', url: href };
+    if (pwInput.__foogleSubmittedAt && now - pwInput.__foogleSubmittedAt < 5000) {
+      return { step: 'wait_pwd_nav', url: href };
+    }
+    setNativeValue(pwInput, password);
+    const nextBtn =
+      [document.querySelector('#passwordNext button'), document.querySelector('#passwordNext'), ...document.querySelectorAll('button, [role="button"]')]
+        .filter(Boolean)
+        .find((b) => isVis(b) && /^(next|下一步|继续|continue)$/i.test((b.innerText || b.textContent || '').trim()));
+    if (nextBtn) {
+      pwInput.__foogleSubmittedAt = now;
+      nextBtn.click();
+      return { step: 'pwd_submitted', url: href };
+    }
+    return { step: 'wait_pwd_btn', url: href };
+  }
+
+  if (/challenge\/(totp|otp)/.test(href)) {
+    if (!totpCode) return { step: 'error', detail: '重验证门：触发 TOTP 但账号未保存 2FA 密钥' };
+    const otpInput = [
+      ...document.querySelectorAll('input[name="totpPin"], input[autocomplete="one-time-code"], input[type="tel"], input[inputmode="numeric"], input[type="text"]')
+    ].find(isVis);
+    if (!otpInput) return { step: 'wait_totp_dom', url: href };
+    if (otpInput.__foogleSubmittedCode === totpCode && now - (otpInput.__foogleSubmittedAt || 0) < 6000) {
+      return { step: 'wait_totp_nav', url: href };
+    }
+    setNativeValue(otpInput, totpCode);
+    const nextBtn =
+      [document.querySelector('#totpNext button'), document.querySelector('#totpNext'), ...document.querySelectorAll('button, [role="button"]')]
+        .filter(Boolean)
+        .find((b) => isVis(b) && /^(next|verify|下一步|验证|继续)$/i.test((b.innerText || b.textContent || '').trim()));
+    if (nextBtn) {
+      otpInput.__foogleSubmittedCode = totpCode;
+      otpInput.__foogleSubmittedAt = now;
+      nextBtn.click();
+      return { step: 'totp_submitted', url: href };
+    }
+    return { step: 'wait_totp_btn', url: href };
+  }
+
+  if (/challenge\/selection/.test(href)) {
+    const cands = [
+      document.querySelector('[data-challengeid="6"]'),
+      ...document.querySelectorAll('li, [role="link"], [role="button"], button')
+    ].filter(Boolean);
+    const hit = cands.find((el) => isVis(el) && /authenticator|身份验证器/i.test(el.innerText || el.textContent || ''));
+    if (hit && clickOnce(hit, 3500)) {
+      return { step: 'pick_totp_method', url: href };
+    }
+    return { step: 'wait_selection', url: href };
+  }
+
+  if (/challenge\//.test(href) && !/oauth|signin\/oauth|challenge\/(oauth|idv|selector|selection)/.test(href)) {
+    const kind = href.match(/challenge\/[a-z]+/i)?.[0] || 'challenge';
+    return { step: 'unsupported_challenge', detail: `遇到不支持的重验证类型: ${kind}`, url: href };
+  }
+
+  // 防御：页面上若仍有可见密码框（URL 尚未切完），绝不盲点同意按钮
+  if ([...document.querySelectorAll('input[type="password"]')].some(isVis)) {
+    return { step: 'wait_reauth', url: href };
+  }
+
+  // 2) 经典 HTML 表单批准按钮（#submit_approve_access）——最直接的最终授权提交点
+  //    链式代理下 Google batchexecute RTT 常达 5~7s，防抖设 12s 杜绝重复发 qu7pO RPC
+  const approveBtn = document.querySelector('#submit_approve_access');
+  if (approveBtn && isVis(approveBtn)) {
+    if (clickOnce(approveBtn, 12000)) {
+      return { step: 'approve_submit', detail: '#submit_approve_access', url: href };
+    }
+    return { step: 'wait_approve_redirect', url: href };
+  }
+
+  // 3) 账号选择器页（支持 Gmail 点号规范化匹配；12s 防抖杜绝重复发 umJEY RPC）
+  const want = normEmail(email);
+  if (want) {
+    const idNodes = [...document.querySelectorAll('[data-identifier], [data-email]')];
+    for (const node of idNodes) {
+      const raw = node.getAttribute('data-identifier') || node.getAttribute('data-email') || '';
+      if (normEmail(raw) === want) {
+        const clickable = node.closest('li, [role="link"], [role="button"], div[tabindex]') || node;
+        if (isVis(clickable)) {
+          if (clickOnce(clickable, 12000)) {
+            return { step: 'account_pick', detail: raw, url: href };
+          }
+          return { step: 'wait_account_pick', url: href };
         }
-        continue;
       }
-      if (/challenge\//.test(url) && !/oauth|signin/.test(url)) {
-        // 设备确认/手机通知等自动化过不了的门——oauth 路径下的 challenge 前缀词单独放行
-        const kind = url.match(/challenge\/[a-z]+/)?.[0] || url.slice(-40);
-        if (!/challenge\/(oauth|idv|selector|selection)/.test(url)) {
-          return { ok: false, detail: `遇到不支持的重验证类型: ${kind}` };
-        }
-      }
+    }
+  }
 
-      // 每秒最多点一次——优先账号选择器（带 email 的行），再同意按钮，最后 Advanced
-      if (Date.now() - lastClick > 1200) {
-        let clicked = false;
-        for (const sel of ACCOUNT_ROW(account.email)) {
-          try {
-            const el = await page.$(sel);
-            if (el && (await el.isVisible())) {
-              await el.click({ timeout: 3000 });
-              clicked = true;
-              break;
-            }
-          } catch {
-            /* 导航中元素失效，跳过 */
+  // 4) 新版 OAuth 同意页按钮（Continue / Allow / 继续 / 允许 + 多语兜底）
+  const buttons = [...document.querySelectorAll('button, [role="button"]')].filter(isVis);
+  const consentRe = /^(continue|allow|继续|允许|授权|confirm|确认|tiếp tục|cho phép)$/i;
+  for (const btn of buttons) {
+    const label = (btn.innerText || btn.textContent || '').replace(/\s+/g, ' ').trim();
+    if (consentRe.test(label)) {
+      if (clickOnce(btn, 12000)) {
+        return { step: 'consent_click', detail: label, url: href };
+      }
+      return { step: 'wait_consent_nav', url: href };
+    }
+  }
+
+  // 5) 未验证应用警告（Advanced → Go to ...）
+  const links = [...document.querySelectorAll('a, button, [role="link"], [role="button"]')].filter(isVis);
+  const goUnsafe = links.find((el) => /^(go to |前往)/i.test((el.innerText || el.textContent || '').trim()));
+  if (goUnsafe && clickOnce(goUnsafe, 3500)) {
+    return { step: 'unsafe_proceed', url: href };
+  }
+  const adv = links.find((el) => /^(advanced|高级)$/i.test((el.innerText || el.textContent || '').trim()));
+  if (adv && clickOnce(adv, 3500)) {
+    return { step: 'advanced_open', url: href };
+  }
+
+  return { step: 'idle', url: href };
+}
+
+/**
+ * 在已登录会话的 page 上跑完整授权流（纯 JS 页面驱动 + 本地截获回调 + 全程调用遥测）。
+ * @returns {Promise<{ok:boolean, detail:string, refreshToken?:string, needLogin?:boolean, telemetry?:object}>}
+ */
+export async function authorizeAntigravity(account, page, { timeoutMs = 90000, authuser, exchange = exchangeCode, verifyEmail = verifyTokenEmail } = {}) {
+  const startedAt = Date.now();
+  const state = crypto.randomBytes(12).toString('hex');
+  const authUrl = buildAuthUrl(state, { authuser, loginHint: account.email, hl: 'en' });
+
+  /* ---------------- 全链路调用统计器 ---------------- */
+  const tel = {
+    startedAt,
+    authuser: authuser ?? null,
+    browserRequests: 0,
+    byHost: {},
+    byType: {},
+    statuses: { '2xx': 0, '3xx': 0, '4xx_5xx': 0, intercepted: 0 },
+    oauthPosts: [],
+    jsActions: [],
+    hops: [],
+    nodeCalls: []
+  };
+  const elapsed = () => Date.now() - startedAt;
+  const addHop = (kind, detail) => {
+    if (tel.hops.length < 60) tel.hops.push({ atMs: elapsed(), kind, detail: String(detail || '').slice(0, 180) });
+  };
+
+  /* ---------------- 回调即时唤醒（route + request + nav 三保险） ---------------- */
+  let captured = null;
+  let resolveCaptured = null;
+  const capturedPromise = new Promise((resolve) => {
+    resolveCaptured = resolve;
+  });
+  const recordCapture = (hit, source) => {
+    if (!hit || captured) return;
+    captured = hit;
+    addHop('callback_captured', `${source} (${hit.code ? 'code_ok' : hit.error || 'empty'})`);
+    resolveCaptured(hit);
+  };
+
+  const onReq = (req) => {
+    const url = req.url();
+    tel.browserRequests++;
+    try {
+      const u = new URL(url);
+      tel.byHost[u.host] = (tel.byHost[u.host] || 0) + 1;
+    } catch { /* ignore */ }
+    const rt = typeof req.resourceType === 'function' ? req.resourceType() : 'other';
+    tel.byType[rt] = (tel.byType[rt] || 0) + 1;
+
+    if (typeof req.method === 'function' && req.method() === 'POST' && /accounts\.google\.com/.test(url)) {
+      const post = typeof req.postData === 'function' ? req.postData() : '';
+      tel.oauthPosts.push({
+        atMs: elapsed(),
+        url: sanitizeUrl(url),
+        summary: summarizePostBody(url, post)
+      });
+    }
+    const hit = extractCode(url);
+    if (hit) recordCapture(hit, 'request');
+  };
+
+  const onResp = (resp) => {
+    try {
+      const st = resp.status();
+      if (st >= 200 && st < 300) tel.statuses['2xx']++;
+      else if (st >= 300 && st < 400) {
+        tel.statuses['3xx']++;
+        const url = resp.url();
+        if (/accounts\.google\.com/.test(url)) {
+          const loc = resp.headers?.()?.location || '';
+          if (loc) {
+            addHop('redirect_3xx', `${st} ${sanitizeUrl(url)} -> ${sanitizeUrl(loc)}`);
+            const hit = extractCode(loc);
+            if (hit) recordCapture(hit, '302_location');
           }
         }
-        if (!clicked) {
-          clicked = await clickFirst(page, CONSENT_BUTTONS, { timeout: 900, label: '同意按钮' }).catch(() => false);
-        }
-        if (!clicked) {
-          await clickFirst(page, ADVANCED_LINKS, { timeout: 600, label: 'Advanced' }).catch(() => {});
-        }
-        if (clicked) lastClick = Date.now();
+      } else if (st >= 400) tel.statuses['4xx_5xx']++;
+    } catch { /* ignore */ }
+  };
+
+  const onNav = (frame) => {
+    try {
+      if (typeof page.mainFrame === 'function' && frame !== page.mainFrame()) return;
+      const hit = extractCode(frame.url());
+      if (hit) recordCapture(hit, 'framenavigated');
+    } catch { /* ignore */ }
+  };
+
+  // 核心修复：拦截 localhost:51121 回调，毫秒级直接回 200，绝不让远端浏览器走代理死等连接超时
+  let routeInstalled = false;
+  const routePattern = 'http://localhost:51121/**';
+  const routeHandler = async (route) => {
+    const reqUrl = route.request().url();
+    const hit = extractCode(reqUrl);
+    tel.statuses.intercepted++;
+    if (hit) recordCapture(hit, 'route_intercept');
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: CALLBACK_HTML
+    }).catch(() => {});
+  };
+
+  if (typeof page.route === 'function') {
+    try {
+      await page.route(routePattern, routeHandler);
+      routeInstalled = true;
+    } catch { /* mock page 无 route 时由 onReq 兜底 */ }
+  }
+  if (typeof page.on === 'function') {
+    page.on('request', onReq);
+    page.on('response', onResp);
+    page.on('framenavigated', onNav);
+  }
+
+  const finalizeTelemetry = (outcome) => {
+    const totalMs = elapsed();
+    const trace = {
+      account: account.email,
+      outcome,
+      totalMs,
+      authuser: tel.authuser,
+      browserRequests: tel.browserRequests,
+      byHost: tel.byHost,
+      byType: tel.byType,
+      statuses: tel.statuses,
+      jsActions: tel.jsActions,
+      oauthPosts: tel.oauthPosts,
+      nodeCalls: tel.nodeCalls,
+      hops: tel.hops
+    };
+    const traceFile = saveTraceArtifact(account, trace);
+    const hostBrief = Object.entries(tel.byHost)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([h, n]) => `${h}:${n}`)
+      .join(', ');
+    const nodeBrief = tel.nodeCalls.map((c) => `${c.name}=${c.status}(${c.ms}ms)`).join(', ');
+    const actBrief = tel.jsActions.length ? tel.jsActions.join('→') : '直通';
+    logger.info(
+      `[${account.email}] 反重力授权调用统计: 总耗时 ${(totalMs / 1000).toFixed(2)}s | 浏览器请求 ${tel.browserRequests} 次${hostBrief ? ` [${hostBrief}]` : ''} · OAuth提交 ${tel.oauthPosts.length} 次 · 协议调用 ${tel.nodeCalls.length} 次${nodeBrief ? ` [${nodeBrief}]` : ''} | JS动作: ${actBrief}${traceFile ? ` | 轨迹: ${traceFile}` : ''}`
+    );
+    return {
+      totalMs,
+      browserRequests: tel.browserRequests,
+      oauthPosts: tel.oauthPosts.length,
+      nodeCalls: tel.nodeCalls,
+      jsActions: tel.jsActions,
+      traceFile
+    };
+  };
+
+  try {
+    addHop('goto_auth', sanitizeUrl(authUrl));
+    // 导航本身也与 capturedPromise 竞速：若 Google 直接 302 到回调，route 截获后当场放行
+    await Promise.race([
+      page.goto(authUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch((e) => {
+        if (!captured) throw e;
+      }),
+      capturedPromise
+    ]);
+    logger.dim(`[${account.email}] 反重力授权页已打开（纯 JS 驱动中）…`);
+
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline && !captured) {
+      const directHit = extractCode(page.url());
+      if (directHit) {
+        recordCapture(directHit, 'page_url');
+        break;
       }
-      await SLEEP(350);
+
+      let totpCode = '';
+      if (account.totp && /challenge\/(totp|otp)/.test(page.url())) {
+        try { totpCode = String(totp(account.totp)); } catch { /* ignore */ }
+      }
+
+      // 单次纯 JS evaluate，同时与 capturedPromise 竞速——导航途中绝不被卡住
+      const stepRes = await Promise.race([
+        page.evaluate(inPageOAuthDriver, {
+          email: account.email,
+          password: account.password || '',
+          totpCode
+        }).catch(() => ({ step: 'navigating' })),
+        capturedPromise.then(() => ({ step: 'captured' }))
+      ]);
+
+      if (captured || stepRes?.step === 'captured') break;
+
+      if (stepRes?.step === 'need_login') {
+        addHop('need_login', stepRes.url);
+        const stats = finalizeTelemetry('need_login');
+        return { ok: false, needLogin: true, detail: '当前浏览器槽位未登录该账号', telemetry: stats };
+      }
+      if (stepRes?.step === 'error' || stepRes?.step === 'unsupported_challenge') {
+        addHop(stepRes.step, stepRes.detail);
+        const stats = finalizeTelemetry(stepRes.step);
+        return { ok: false, detail: stepRes.detail, telemetry: stats };
+      }
+
+      const acted = ['account_pick', 'consent_click', 'approve_submit', 'pwd_submitted', 'totp_submitted', 'pick_totp_method', 'unsafe_proceed', 'advanced_open'].includes(stepRes?.step);
+      if (acted) {
+        const tag = stepRes.detail ? `${stepRes.step}(${stepRes.detail})` : stepRes.step;
+        tel.jsActions.push(tag);
+        addHop('js_action', tag);
+        logger.dim(`  [${account.email}] JS 驱动: ${tag}`);
+      }
+
+      // 回调一旦到达立即 0ms 唤醒，不再睡满整拍
+      await Promise.race([capturedPromise, SLEEP(acted ? 320 : 180)]);
     }
 
     if (!captured) {
       await shot(page, account, 'agy-oauth-stuck');
-      return { ok: false, detail: '授权流程超时：未等到 localhost 回调（截图已存 artifacts）' };
+      const stats = finalizeTelemetry('timeout');
+      return { ok: false, detail: '授权流程超时：未等到 localhost 回调（截图已存 artifacts）', telemetry: stats };
     }
     if (captured.error) {
-      return { ok: false, detail: `Google 拒绝授权: ${captured.error}` };
+      const stats = finalizeTelemetry(`oauth_error:${captured.error}`);
+      return { ok: false, detail: `Google 拒绝授权: ${captured.error}`, telemetry: stats };
     }
     if (!captured.code) {
-      return { ok: false, detail: '回调到达但无 code 参数' };
+      const stats = finalizeTelemetry('no_code');
+      return { ok: false, detail: '回调到达但无 code 参数', telemetry: stats };
     }
     if (captured.state && captured.state !== state) {
-      return { ok: false, detail: 'state 校验失败（疑似串会话）' };
+      const stats = finalizeTelemetry('state_mismatch');
+      return { ok: false, detail: 'state 校验失败（疑似串会话）', telemetry: stats };
     }
 
-    logger.dim(`[${account.email}] 拿到授权码，走链式隧道换 token…`);
-    const tok = await exchangeCode(captured.code, account);
-    if (!tok.ok) return { ok: false, detail: tok.detail };
-    if (!tok.refreshToken) {
-      return { ok: false, detail: 'token 交换成功但无 refresh_token（prompt=consent 应保证有）' };
+    logger.dim(`[${account.email}] 回调已秒截（${elapsed()}ms），走链式隧道换 token…`);
+    const tEx = Date.now();
+    const tok = await exchange(captured.code, account).catch((e) => ({
+      ok: false,
+      status: 0,
+      ms: Date.now() - tEx,
+      detail: `token 交换连接异常: ${e.message}`
+    }));
+    tel.nodeCalls.push({ name: 'token', status: tok.status || (tok.ok ? 200 : 0), ms: tok.ms ?? (Date.now() - tEx) });
+    addHop('token_exchange', `status=${tok.status || 0} ms=${tok.ms ?? 0}`);
+    if (!tok.ok) {
+      const stats = finalizeTelemetry('token_exchange_failed');
+      return { ok: false, detail: tok.detail, telemetry: stats };
     }
-    /* 串号兜底（容器多签命门）：authuser 一旦被忽略，同意流静默落默认号——
-       用 access_token 调 userinfo 验明正身，邮箱不符=拒存宁可失败 */
-    const ver = await verifyTokenEmail(tok.accessToken, account).catch(() => ({ ok: false }));
+    if (!tok.refreshToken) {
+      const stats = finalizeTelemetry('missing_refresh_token');
+      return { ok: false, detail: 'token 交换成功但无 refresh_token（prompt=consent 应保证有）', telemetry: stats };
+    }
+
+    /* 串号兜底（容器多签命门）：用 access_token 调 userinfo 验明正身，邮箱不符=拒存 */
+    const ver = await verifyEmail(tok.accessToken, account).catch(() => ({ ok: false, status: 0, ms: 0 }));
+    tel.nodeCalls.push({ name: 'userinfo', status: ver.status || 0, ms: ver.ms ?? 0 });
+    addHop('userinfo_verify', `status=${ver.status || 0} ms=${ver.ms ?? 0}`);
     if (ver.ok && ver.email && !sameGoogleAccount(ver.email, account.email)) {
       logger.warn(`[${account.email}] 授权串号！RT 归属 ${ver.email}，已拒存`);
-      return { ok: false, detail: `授权串号：凭证归属 ${ver.email} 而非本号，已拒存（authuser=${authuser ?? 'default'} 未生效）` };
+      const stats = finalizeTelemetry('account_mismatch');
+      return {
+        ok: false,
+        detail: `授权串号：凭证归属 ${ver.email} 而非本号，已拒存（authuser=${authuser ?? 'default'} 未生效）`,
+        telemetry: stats
+      };
     }
     if (!ver.ok) logger.dim(`[${account.email}] userinfo 反查失败（不影响入库）: ${ver.error || ver.status}`);
-    return { ok: true, detail: '反重力授权成功，refresh token 已入库', refreshToken: tok.refreshToken };
+
+    const stats = finalizeTelemetry('ok');
+    return {
+      ok: true,
+      detail: `反重力授权成功（${(stats.totalMs / 1000).toFixed(1)}s，请求 ${stats.browserRequests}+${stats.nodeCalls.length} 次）`,
+      refreshToken: tok.refreshToken,
+      telemetry: stats
+    };
   } finally {
-    page.off('request', onReq);
+    if (typeof page.off === 'function') {
+      page.off('request', onReq);
+      page.off('response', onResp);
+      page.off('framenavigated', onNav);
+    }
+    if (routeInstalled && typeof page.unroute === 'function') {
+      await page.unroute(routePattern, routeHandler).catch(() => {});
+    }
   }
 }
 

@@ -9,12 +9,13 @@ import { parseProxy, maskProxy } from './proxy.js';
 import { planProxy } from './proxy-plan.js';
 import { profileDirFor, patchAccount } from './store.js';
 
-// 指纹浏览器 provider 运行时挑选：roxy 优先（原生 LAN 自动化），否则 adspower。
+// 指纹浏览器 provider 运行时挑选：显式 roxy 或已配 config.roxy 时走 roxy，否则 adspower。
 // 两个模块导出同名同语义接口（ads* 命名是历史遗留，勿按字面理解）。
-async function fbProvider() {
-  const useRoxy = Boolean(config.roxy?.baseUrl && config.roxy?.apiKey);
+const isRemoteFpKind = (k) => k === 'roxy' || k === 'ads';
+async function fbProvider(requestedMode = '') {
+  const useRoxy = requestedMode === 'roxy' || Boolean(config.roxy?.baseUrl && config.roxy?.apiKey);
   const mod = await import(useRoxy ? './roxy.js' : './adspower.js');
-  return { mod, name: useRoxy ? 'roxy' : 'adspower' };
+  return { mod, name: useRoxy ? 'roxy' : 'adspower', kind: useRoxy ? 'roxy' : 'ads' };
 }
 import { ensureDir, safeName, sleep } from './util/fsx.js';
 import { logger } from './util/log.js';
@@ -55,6 +56,8 @@ const CAMO_ARGS = [
 ];
 
 async function applyClientHints(context, page, fp, kind = '') {
+  // 远端指纹浏览器（roxy / ads）的 UA、指纹与随代理 IP 自动时区全归其内核托管，严禁二次 CDP 注入打架
+  if (isRemoteFpKind(kind)) return { ok: true, actual: '', skipped: true };
   try {
     const cdp = await context.newCDPSession(page);
     await cdp.send('Emulation.setUserAgentOverride', {
@@ -99,6 +102,7 @@ async function applyClientHints(context, page, fp, kind = '') {
  * 发完命令必须回读一次再断言「已对齐」，否则「发了但没生效」是静默失败。
  */
 async function alignTimezone(context, page, fp, kind = '') {
+  if (isRemoteFpKind(kind)) return { ok: true, actual: '', skipped: true };
   if (!fp?.timezone) return { ok: false, actual: '', error: 'no-timezone' };
 
   let cdp = null;
@@ -188,10 +192,10 @@ function allocAdsDebugPort() {
  */
 export async function ensureChildrenEnv(master) {
   const mode = String(config.browserMode || 'sidecar').toLowerCase();
-  if (mode !== 'ads') return { ok: true, skipped: true, detail: `模式=${mode} 无远端环境，本地目录启动时自建` };
+  if (mode !== 'roxy' && mode !== 'ads') return { ok: true, skipped: true, detail: `模式=${mode} 无远端环境，本地目录启动时自建` };
   const existing = String(master?.childrenProfileId || '').trim();
   if (existing) return { ok: true, profileId: existing, created: false };
-  const { mod: fb, name: fbName } = await fbProvider();
+  const { mod: fb } = await fbProvider(mode);
   if (!fb.adsConfigured()) return { ok: false, detail: '指纹浏览器未配置（Roxy/AdsPower API）' };
   const created = await fb.adsCreateProfile({
     name: `${master.email} [children]`,
@@ -219,6 +223,7 @@ export async function openProfile(account, opts = {}) {
   const fp = fingerprintFor(profileOwner);
   const headless = opts.headless ?? config.headless;
   let mode = String(opts.browserMode || config.browserMode || 'sidecar').toLowerCase();
+  if (mode === 'ads' && Boolean(config.roxy?.baseUrl && config.roxy?.apiKey)) mode = 'roxy';
   const requestedMode = mode;
   const dir = isContainer ? `${profileDirFor(profileOwner)}-children` : profileDirFor(account);
   ensureDir(dir);
@@ -338,14 +343,12 @@ export async function openProfile(account, opts = {}) {
     return ctx;
   };
 
-  if (mode === 'ads') {
-    /* AdsPower 模式：浏览器进程的创建/指纹/代理全部交给 AdsPower 主机。
-       本侧职责 = 维护「账号 → adsProfileId」映射 + start + connectOverCDP。
-       环境懒创建：首次 launch 没有 adsProfileId 时建一个（名字 = 邮箱），写回账号。
-       代理每次启动前同步一次（账号换代理/解绑后环境跟着走，代价是一次 API 调用）。 */
-    const { mod: fb, name: fbName } = await fbProvider();
+  if (mode === 'roxy' || mode === 'ads') {
+    /* 指纹浏览器模式（Roxy / AdsPower）：浏览器进程的创建/指纹/代理/自动时区全部交给远端主机。
+       本侧职责 = 维护「账号 → adsProfileId」映射 + start + connectOverCDP。 */
+    const { mod: fb, name: fbName, kind: fbKind } = await fbProvider(mode);
     if (!fb.adsConfigured()) {
-      throw new Error('浏览器模式 = ads 但指纹浏览器未配置：请到「设置」填写 Roxy/AdsPower 的 API 地址和 Key');
+      throw new Error(`浏览器模式 = ${mode} 但指纹浏览器未配置：请到「设置」填写 Roxy/AdsPower 的 API 地址和 Key`);
     }
     /* 环境直接吃账号原始代理（指纹浏览器主机自己拨出口）；
        链式中继只给 Node 侧协议调用，不进环境配置。 */
@@ -368,15 +371,7 @@ export async function openProfile(account, opts = {}) {
     }
     // AdsPower 需要固定端口 + portproxy 转发（Chrome 只绑回环）；Roxy 内核绑 0.0.0.0 不需要
     const debugPort = fbName === 'adspower' ? allocAdsDebugPort() : 0;
-    /* 插件屏蔽（Google QR 短信降级助手会让 Google 判「浏览器不安全」）：
-       母号全程禁扩展；子号容器（isContainer，环境是母号的 children 环境）同禁——
-       SMS 验证已走纯 JS 链路（选择页点 SMS / QR 页 idv_xdevice=1），不依赖插件；
-       login 族动作临时禁。接管来的环境扩展态以启动时为准，
-       noExt 只记本次意图（ensureSession 的 login 复用闸门按它判）。 */
-    const noExt = opts.disableExtensions || account.role === 'master'; // 容器不再强禁：qr-sms 插件是验证必需（2026-12-03 实证纯 JS 复制不通）
-    /* 防抢跑 → 优先接管：环境已在跑（上次没关净/指纹浏览器里手动开过/容器
-       预开）直接 CDP 接管——用户在看的窗不关不闪、已登会话不丢。
-       拿不到端点或接管失败才退回停+启。 */
+    const noExt = opts.disableExtensions || account.role === 'master';
     let attached = false;
     if (await fb.adsIsActive(profileId)) {
       const ep = typeof fb.adsActiveEndpoint === 'function' ? await fb.adsActiveEndpoint(profileId).catch(() => '') : '';
@@ -386,7 +381,7 @@ export async function openProfile(account, opts = {}) {
           cdpBrowser = await chromium.connectOverCDP(ep);
           context = cdpBrowser.contexts()[0];
           if (!context) throw new Error('CDP 上没有可用的 context');
-          kind = 'ads';
+          kind = fbKind;
           adsRuntime = { profileId, endpoint: ep, debugPort };
           adsNoExt = noExt;
           attached = true;
@@ -404,7 +399,7 @@ export async function openProfile(account, opts = {}) {
       }
     }
     if (!attached) {
-      logger.info(`[${account.email}] 启动 ${fbName} 环境: ${profileId}${account.proxy ? '（代理内嵌）' : '（直连）'}${debugPort ? ` 端口槽=${debugPort}` : ''}`);
+      logger.info(`[${account.email}] 启动 ${fbName} 环境: ${profileId}${effectiveProxy ? '（代理内嵌）' : '（直连）'}${debugPort ? ` 端口槽=${debugPort}` : ''}`);
       if (noExt) logger.dim(`[${account.email}] 本次启动禁用全部扩展（${account.role === 'master' ? '母号全程' : '登录期间'}）`);
       const started = await fb.adsStartBrowser(profileId, {
         headless,
@@ -415,8 +410,8 @@ export async function openProfile(account, opts = {}) {
       await fb.adsWaitCdp(started.cdpEndpoint);
       cdpBrowser = await chromium.connectOverCDP(started.cdpEndpoint);
       context = cdpBrowser.contexts()[0];
-      if (!context) throw new Error(`AdsPower CDP ${started.cdpEndpoint} 上没有可用的 context`);
-      kind = 'ads';
+      if (!context) throw new Error(`${fbName} CDP ${started.cdpEndpoint} 上没有可用的 context`);
+      kind = fbKind;
       adsRuntime = { profileId, endpoint: started.cdpEndpoint, debugPort };
       logger.info(`[${account.email}] 已接管 ${fbName} 浏览器 (${started.cdpEndpoint})`);
     }
@@ -497,7 +492,7 @@ export async function openProfile(account, opts = {}) {
   // 指纹脚本：必须在任何导航之前挂好。
   // 两个关闸：opts.stealth === false（审计基线用），以及配置里的 stealth.enabled === false
   // （界面上「指纹注入」开关，关掉 = 纯原生浏览器，不做任何注入）。
-  const useStealth = opts.stealth !== false && config.stealth?.enabled !== false && kind !== 'ads';
+  const useStealth = opts.stealth !== false && config.stealth?.enabled !== false && !isRemoteFpKind(kind);
   const initSource = useStealth ? buildInitScript(fp) : null;
   let initApplied = false;
   if (useStealth) {
@@ -508,19 +503,21 @@ export async function openProfile(account, opts = {}) {
       logger.dim(`context.addInitScript 不可用，改用 CDP 注入: ${e.message}`);
     }
   }
-  context.on('page', (p) => {
-    applyClientHints(context, p, fp, kind).catch(() => {});
-    if (useStealth && !initApplied) {
-      context
-        .newCDPSession(p)
-        .then((s) => s.send('Page.addScriptToEvaluateOnNewDocument', { source: initSource }))
-        .catch(() => {});
-    }
-  });
+  if (!isRemoteFpKind(kind)) {
+    context.on('page', (p) => {
+      applyClientHints(context, p, fp, kind).catch(() => {});
+      if (useStealth && !initApplied) {
+        context
+          .newCDPSession(p)
+          .then((s) => s.send('Page.addScriptToEvaluateOnNewDocument', { source: initSource }))
+          .catch(() => {});
+      }
+    });
+  }
 
-  // sidecar / edge / attach 模式下关掉唯一标签页会带走整个浏览器，这里复用已有页
+  // sidecar / edge / attach / roxy / ads 模式下关掉唯一标签页会带走整个浏览器，这里复用已有页
   // '-cdp' 是配置开关打开的兼容层（kind = sidecar-cdp / edge-cdp），接管语义相同
-  const takeover = kind === 'sidecar' || kind === 'edge' || kind === 'attach' || kind === 'ads' || kind.endsWith('-cdp');
+  const takeover = kind === 'sidecar' || kind === 'edge' || kind === 'attach' || isRemoteFpKind(kind) || kind.endsWith('-cdp');
   let page = null;
   if (takeover) {
     const pages = context.pages();
@@ -542,14 +539,20 @@ export async function openProfile(account, opts = {}) {
     }
     page = await context.newPage();
   }
-  // sidecar/edge/attach 接管的是别人已经开好的实例：除主页面外的存活页面也要追改时区
-  if (takeover && kind !== 'ads') {
+  // sidecar/edge/attach 接管的是别人已经开好的实例：除主页面外的存活页面也要追改时区（远端指纹浏览器除外）
+  if (takeover && !isRemoteFpKind(kind)) {
     for (const p of context.pages().slice(0, 4)) {
       if (p === page) continue;
       await alignTimezone(context, p, fp, kind).catch(() => {});
     }
   }
-  const tzApplied = kind === 'ads' ? { ok: true, actual: '' } : await applyClientHints(context, page, fp, kind);
+  let tzApplied;
+  if (isRemoteFpKind(kind)) {
+    const remoteTz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone).catch(() => '');
+    tzApplied = { ok: true, actual: remoteTz, managedBy: `${kind}-auto` };
+  } else {
+    tzApplied = await applyClientHints(context, page, fp, kind);
+  }
 
   /**
    * 关闭实例。顺序是**实测出来的**，每一步都对应一个具体的坑，不要凭直觉改：
@@ -585,7 +588,7 @@ export async function openProfile(account, opts = {}) {
       if (cdpBrowser) {
         try { await cdpBrowser.close(); } catch { /* 连接可能已断 */ }
       }
-      const { mod: fbClose } = await fbProvider();
+      const { mod: fbClose } = await fbProvider(kind);
       await fbClose.adsStopBrowser(adsRuntime.profileId);
     }
 
@@ -663,10 +666,10 @@ export async function openProfile(account, opts = {}) {
     // 自己拉起的浏览器子进程：判活要用它的 exitCode（null = 还在跑）。
     // 日志里 `sidecar edge 退出 code=0` 那一行的主角就是它；挂在 session 上才能被 isSessionAlive 看到。
     child: sidecar?.child || null,
-    // 时区对齐结果：tz / 来源 / 覆写后回读值，便于 UI 与审计核对
+    // 时区对齐结果：远端指纹浏览器（roxy/ads）记录其随代理 IP 自动生成的真实时区，不再拿本地参考时区报错
     timezone: {
-      tz: fp.timezone,
-      source: fp.timezoneSource || '',
+      tz: isRemoteFpKind(kind) ? tzApplied?.actual || fp.timezone : fp.timezone,
+      source: isRemoteFpKind(kind) ? tzApplied?.managedBy || `${kind}-auto` : fp.timezoneSource || '',
       verified: Boolean(tzApplied?.ok),
       actual: tzApplied?.actual || '',
       geoConsistency: fp.geoConsistency || null
@@ -676,8 +679,11 @@ export async function openProfile(account, opts = {}) {
   };
   liveSessions.set(sessionKey, session);
 
+  const tzDisplay = isRemoteFpKind(kind) ? tzApplied?.actual || '跟随代理IP' : fp.timezone;
+  const tzSrcDisplay = isRemoteFpKind(kind) ? `${kind}-auto` : fp.timezoneSource;
+  const tzVerDisplay = isRemoteFpKind(kind) ? '环境托管' : tzApplied?.ok ? '已生效' : '未确认';
   logger.info(
-    `[${account.email}] 实例已就绪 kind=${kind} headless=${headless} profile=${path.basename(dir)} proxy=${parsed ? maskProxy(parsed) : '直连'} 代理模式=${plan.action} 出口=${plan.direct ? '直连' : '代理'} tz=${fp.timezone} 来源=${fp.timezoneSource} tz校验=${tzApplied?.ok ? '已生效' : '未确认'} webrtc=${kind === 'attach' ? 'off' : webrtcPolicy}`
+    `[${account.email}] 实例已就绪 kind=${kind} headless=${headless} profile=${path.basename(dir)} proxy=${parsed ? maskProxy(parsed) : '直连'} 代理模式=${plan.action} 出口=${plan.direct ? '直连' : '代理'} tz=${tzDisplay} 来源=${tzSrcDisplay} tz校验=${tzVerDisplay} webrtc=${kind === 'attach' ? 'off' : webrtcPolicy}`
   );
   return session;
 }
@@ -712,12 +718,7 @@ export function isSessionAlive(session) {
     if (!page || typeof page !== 'object') return false;
     if (!context || typeof context !== 'object') return false;
 
-    // 1) 页面判活。没有 isClosed 能力的 page 不敢当活的用：宁可重建一次，
-    //    也不要静默复用一个不知道死活的实例（那就是这次要修的病）。
-    if (typeof page.isClosed !== 'function') return false;
-    if (page.isClosed() !== false) return false;
-
-    // 2) 连接判活（浏览器整体没了）
+    // 1) 连接判活（浏览器整体没了）
     if (typeof context.browser === 'function') {
       const browser = context.browser();
       if (browser && typeof browser.isConnected === 'function' && browser.isConnected() === false) {
@@ -725,9 +726,23 @@ export function isSessionAlive(session) {
       }
     }
 
-    // 3) 子进程判活（sidecar / edge）
+    // 2) 子进程判活（sidecar / edge）
     const child = session.child || session.sidecar?.child || null;
     if (child && typeof child === 'object' && child.exitCode !== null && child.exitCode !== undefined) {
+      return false;
+    }
+
+    // 3) 页面判活。如果原主 tab 被关了（例如子号容器里工作 tab 自闭），但浏览器仍在线且
+    //    还有其他存活 tab，把 session.page 切到存活 tab，避免误判「浏览器已退出」进而错杀常开容器。
+    if (typeof page.isClosed !== 'function') return false;
+    if (page.isClosed() !== false) {
+      if (typeof context.pages === 'function') {
+        const alive = context.pages().find((p) => p && typeof p.isClosed === 'function' && p.isClosed() === false);
+        if (alive) {
+          session.page = alive;
+          return true;
+        }
+      }
       return false;
     }
 

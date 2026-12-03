@@ -37,7 +37,7 @@ import { parseProxy, toPlaywrightProxy } from './proxy.js';
 export function planProxy(account, browserMode, opts = {}) {
   // 'edge' 必须在这里：漏了就会被下面的兜底归一成 'sidecar'，
   // effectiveMode 显示成 sidecar（真实起的是 msedge.exe + Playwright proxy），日志与审计全部对不上。
-  const MODES = ['sidecar', 'edge', 'chrome', 'chromium', 'attach', 'ads'];
+  const MODES = ['sidecar', 'edge', 'chrome', 'chromium', 'attach', 'roxy', 'ads'];
   const requested = String(browserMode || 'sidecar').toLowerCase();
   const mode = MODES.includes(requested) ? requested : 'sidecar';
 
@@ -61,12 +61,13 @@ export function planProxy(account, browserMode, opts = {}) {
     direct: false
   };
 
-  /* ---------------- 0. ads：代理内嵌在 AdsPower 环境配置里（start 时已注入），
+  /* ---------------- 0. roxy / ads：代理内嵌在远端指纹浏览器环境配置里（start 时已注入），
      playwright/CDP 侧一律不再携带，否则一次连接走两层代理 ---------------- */
-  if (mode === 'ads') {
-    plan.action = 'ads-embedded';
+  if (mode === 'roxy' || mode === 'ads') {
+    const providerLabel = mode === 'roxy' ? 'Roxy' : 'AdsPower';
+    plan.action = mode === 'roxy' ? 'roxy-embedded' : 'ads-embedded';
     plan.direct = !parsed;
-    plan.reason = parsed ? '代理由 AdsPower 环境携带' : '未配置代理，AdsPower 环境直连';
+    plan.reason = parsed ? `代理由 ${providerLabel} 环境携带` : `未配置代理，${providerLabel} 环境直连`;
     return plan;
   }
 

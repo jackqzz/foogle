@@ -8,7 +8,7 @@ export const abs = (p) => (path.isAbsolute(p) ? p : path.join(ROOT, p));
 const DEFAULTS = {
   host: '127.0.0.1',
   port: 8787,
-  browserMode: 'sidecar', // sidecar | edge | chrome | chromium | attach | ads
+  browserMode: 'sidecar', // sidecar | edge | chrome | chromium | attach | roxy | ads
   // AdsPower 指纹浏览器管理工具：mode=ads 时浏览器进程的创建/指纹/代理全交给它，
   // 我们只 start + connectOverCDP。浏览器跑在 baseUrl 那台主机上（可 LAN 远程）。
   adspower: {

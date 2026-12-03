@@ -45,7 +45,7 @@ const AGY_UA = 'antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64
 const X_GOOG_API_CLIENT = 'gl-go/1.25.3';
 
 /** 授权 URL：state 由调用方保存用于回调校验 */
-export function buildAuthUrl(state, { authuser } = {}) {
+export function buildAuthUrl(state, { authuser, loginHint, hl = 'en' } = {}) {
   const q = new URLSearchParams({
     access_type: 'offline',
     client_id: AGY_CLIENT_ID,
@@ -55,10 +55,43 @@ export function buildAuthUrl(state, { authuser } = {}) {
     scope: AGY_SCOPES,
     state
   });
+  if (hl) q.set('hl', String(hl));
+  /* login_hint 直指目标邮箱：避免多签容器强制先跳 /v3/signin/accountchooser 选号页白耗十余秒 */
+  if (loginHint) q.set('login_hint', String(loginHint).trim());
   /* 多签容器靶向：子号授权必须打到本号槽位，否则默认落 u/0——
      RT 静默串号比失败更糟。query 参数被忽略时由 userinfo 反查兜底（agauth.js） */
   if (Number.isSafeInteger(authuser)) q.set('authuser', String(authuser));
   return `${AGY_AUTH_URL}?${q.toString()}`;
+}
+
+/**
+ * 判断 latin1 缓冲区的 HTTP/1.1 响应体是否已完整到达：
+ * - Content-Length: N → body 字节数 >= N 即完整；
+ * - Transfer-Encoding: chunked → 逐块走完并收到末块 0\r\n\r\n 即完整；
+ * 收齐后立即结算，不必苦等代理链路半关连接（SOCKS5 隧道常拖延数秒才发 FIN）。
+ */
+export function isHttpResponseComplete(buf) {
+  const idx = buf.indexOf('\r\n\r\n');
+  if (idx === -1) return false;
+  const head = buf.slice(0, idx);
+  const body = buf.slice(idx + 4);
+  if (/transfer-encoding:\s*chunked/i.test(head)) {
+    let pos = 0;
+    while (pos < body.length) {
+      const eol = body.indexOf('\r\n', pos);
+      if (eol === -1) return false;
+      const size = parseInt(body.slice(pos, eol).trim().split(';')[0], 16);
+      if (Number.isNaN(size)) return false;
+      if (size === 0) return body.length >= eol + 4;
+      const next = eol + 2 + size + 2;
+      if (body.length < next) return false;
+      pos = next;
+    }
+    return false;
+  }
+  const cl = head.match(/content-length:\s*(\d+)/i);
+  if (cl) return body.length >= Number(cl[1]);
+  return false;
 }
 
 /* ---------------- 链式 HTTPS POST（复用 proxy.js 隧道，POST 版） ---------------- */
@@ -73,11 +106,14 @@ function rawHttpPost(stream, host, path, headers, bodyStr, { readTimeoutMs = 150
       if (idx === -1) return reject(new Error('响应不完整：连响应头都没收全'));
       resolve({ head: buf.slice(0, idx), body: buf.slice(idx + 4) });
     };
-    // 发了 Connection: close，服务端应答完会关连接——读到 end/close 才算收全。
-    // 不能到头部分隔符就 resolve：响应体（如 2KB token JSON）还躺在后续分段里（实证踩过）。
     const timer = setTimeout(() => finish(), readTimeoutMs);
     stream.on('data', (chunk) => {
       buf += chunk.toString('latin1');
+      if (isHttpResponseComplete(buf)) {
+        clearTimeout(timer);
+        finish();
+        try { stream.destroy(); } catch { /* ignore */ }
+      }
     });
     stream.once('end', () => {
       clearTimeout(timer);
@@ -175,16 +211,26 @@ async function tunneledGet(host, path, headers, proxies, timeoutMs = 15000) {
     });
     const result = await new Promise((resolve, reject) => {
       let buf = '';
+      let done = false;
       const finish = () => {
+        if (done) return;
+        done = true;
         const idx = buf.indexOf('\r\n\r\n');
         if (idx === -1) return reject(new Error('响应不完整'));
         resolve({ head: buf.slice(0, idx), body: buf.slice(idx + 4) });
       };
       const timer = setTimeout(finish, timeoutMs);
-      stream.on('data', (chunk) => { buf += chunk.toString('latin1'); });
+      stream.on('data', (chunk) => {
+        buf += chunk.toString('latin1');
+        if (isHttpResponseComplete(buf)) {
+          clearTimeout(timer);
+          finish();
+          try { stream.destroy(); } catch { /* ignore */ }
+        }
+      });
       stream.once('end', () => { clearTimeout(timer); finish(); });
       stream.once('close', () => { clearTimeout(timer); finish(); });
-      stream.once('error', (e) => { clearTimeout(timer); reject(new Error(`读取失败: ${e.message}`)); });
+      stream.once('error', (e) => { clearTimeout(timer); done = true; reject(new Error(`读取失败: ${e.message}`)); });
       const head =
         `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n` +
         Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n';
@@ -201,6 +247,7 @@ async function tunneledGet(host, path, headers, proxies, timeoutMs = 15000) {
  * authuser 参数一旦被 Google 忽略，同意流会静默落到默认号；
  * 存 RT 前必须用它调 userinfo 验明正身，邮箱不符=拒存。 */
 export async function verifyTokenEmail(accessToken, account, { timeoutMs = 12000 } = {}) {
+  const t0 = Date.now();
   const r = await tunneledGet(
     'www.googleapis.com',
     '/oauth2/v2/userinfo',
@@ -209,7 +256,7 @@ export async function verifyTokenEmail(accessToken, account, { timeoutMs = 12000
     timeoutMs
   ).catch((e) => ({ status: 0, error: String(e.message || e).slice(0, 80) }));
   const email = r.json?.email ? String(r.json.email).toLowerCase() : null;
-  return { ok: Boolean(email), status: r.status, email, error: r.error || null };
+  return { ok: Boolean(email), status: r.status, email, error: r.error || null, ms: Date.now() - t0 };
 }
 
 /** 账号的链式代理上下文：exit=账号绑定代理，upstream=全局一级出口 */
@@ -221,6 +268,7 @@ function proxiesFor(account) {
 
 /* ---------------- token 交换与刷新 ---------------- */
 export async function exchangeCode(code, account, { timeoutMs = 15000 } = {}) {
+  const t0 = Date.now();
   const form = new URLSearchParams({
     code,
     client_id: AGY_CLIENT_ID,
@@ -237,11 +285,14 @@ export async function exchangeCode(code, account, { timeoutMs = 15000 } = {}) {
     proxiesFor(account),
     timeoutMs
   );
+  const ms = Date.now() - t0;
   if (r.status !== 200 || !r.json?.access_token) {
-    return { ok: false, detail: `token 交换失败 HTTP ${r.status}: ${(r.text || r.body || '').slice(0, 160)}` };
+    return { ok: false, status: r.status, ms, detail: `token 交换失败 HTTP ${r.status}: ${(r.text || r.body || '').slice(0, 160)}` };
   }
   return {
     ok: true,
+    status: r.status,
+    ms,
     accessToken: r.json.access_token,
     refreshToken: r.json.refresh_token || '',
     expiresIn: r.json.expires_in || 3600

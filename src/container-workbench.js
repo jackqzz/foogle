@@ -26,6 +26,40 @@ export function classifyCloudShellPage(url, text) {
   return 'unknown';
 }
 
+/**
+ * 识别「原绑定手机号 / 原设备」验证（此类账号无法通过外部接码完成 GCP 验证，应直接跳过）。
+ * 绝不误杀 /challenge/iap/verify（填码页可能回显刚刚提交的新号）及掩码邮箱（ab•••12@gmail.com）。
+ */
+export function detectBoundPhoneChallenge(url, text) {
+  const u = String(url || '');
+  const t = String(text || '');
+  if (/\/challenge\/iap\/verify(?:[/?#]|$)/i.test(u)) return { matched: false, reason: '' };
+
+  const urlHit = /\/challenge\/(ipp|kpp|dp|az|bc)(?:[/?#]|$)/i.exec(u);
+  if (urlHit) return { matched: true, reason: `url:${urlHit[1].toLowerCase()}` };
+
+  const textNoEmail = t.replace(/\S+@\S+/g, ' ');
+  const hasMaskedPhone = /(?:[•●*]{2,}[\s\-()]*){1,}[•●*\s\-()]*\d{2,4}\b|尾号[为是：:\s]*\d{2,4}/.test(textNoEmail);
+  const hasBoundText =
+    /confirm the (?:recovery )?phone number you (?:provided|added)|confirm your recovery phone|phone number you (?:provided|added) in your security settings|enter the phone number you added to your account|get a verification code at|tap yes on your (?:phone|device)|确认您(?:在安全设置中提供的|的辅助|已绑定的)(?:电话|手机)号码|输入您添加到(?:此)?账(?:号|户)的(?:电话|手机)号码|获取(?:短信)?验证码[，,\s]*接收号码|向尾号|在您的手机上点按|点击手机上的/i.test(
+      textNoEmail
+    );
+
+  if (!hasMaskedPhone && !hasBoundText) return { matched: false, reason: '' };
+
+  if (/\/uplevelingstep\/selection/i.test(u)) {
+    const hasOpenNewPhoneOption =
+      /\b(?:verify your phone number|enter a phone number|provide a phone number)\b|使用新手机|输入新手机号/i.test(textNoEmail) &&
+      !hasBoundText;
+    if (hasOpenNewPhoneOption && !hasMaskedPhone) return { matched: false, reason: '' };
+  }
+
+  return {
+    matched: true,
+    reason: hasMaskedPhone ? 'masked_phone' : 'bound_phone_prompt'
+  };
+}
+
 
 /**
  * shell 页机械前置（不含任何验证挑战操作）：ToS 同意框勾选 → Start 点亮后点击 →
@@ -90,6 +124,12 @@ async function downgradeChallengePage(ch, log) {
              ② QR 页找插件注入面板按钮点它
              ③ 插件不在岗才退化到自己的武装链兜底 */
   const sleep2 = sleep;
+  // 0) 命中原绑定手机号/原设备验证：立刻停手，不点击、不降级、不取号
+  const initBound = detectBoundPhoneChallenge(ch.url(), await pageText(ch).catch(() => ''));
+  if (initBound.matched) {
+    log(`挑战页要求原绑定手机号验证（${initBound.reason}），跳过降级`);
+    return;
+  }
   // ① 选择页：点 SMS 选项
   if (/uplevelingstep/.test(ch.url())) {
     const opt = ch.locator('text=/Verify your phone number|使用电话|手机验证|短信/i').first();
@@ -221,9 +261,21 @@ export async function runContainerStep({ action, email, context, confirm, log = 
          成功→直接复核 shell 状态返回，不扰人工；失败/无挑战页→掉回人工（watcher 维持 SMS 不变量）。 */
       if (pre.gate) {
         const chPage = await challengeToSms(context, { excludePages: pre.prePages, preTls: pre.preTls, log });
+        if (chPage) {
+          const chTxt = await pageText(chPage).catch(() => '');
+          const bound = detectBoundPhoneChallenge(chPage.url(), chTxt);
+          if (bound.matched) {
+            log(`检测到原绑定手机号验证（${bound.reason}），自动跳过`);
+            return { ok: false, state: 'bound_phone', skipped: true, detail: `账号已绑定原手机号（${bound.reason}），无法通过接码验证，已跳过` };
+          }
+        }
         if (chPage && !/qrcode/.test(chPage.url())) {
           const { runSmsVerification } = await import('./google/sms-verify.js');
           const smsr = await runSmsVerification(chPage, { email, log }, { country: { dial: '44', iso: 'GB', name: 'United Kingdom' } }).catch((e) => ({ ok: false, detail: String(e.message || e).slice(0, 80) }));
+          if (smsr?.state === 'bound_phone') {
+            log('检测到原绑定手机号验证，自动跳过');
+            return { ok: false, state: 'bound_phone', skipped: true, detail: smsr.detail || '账号已绑定原手机号，无法通过接码验证，已跳过' };
+          }
           if (smsr?.ok) {
             // 收码通过：挑战页自闭/跳转，复核 shell 是否放行
             await sleep(5000);
@@ -269,6 +321,12 @@ export async function runContainerStep({ action, email, context, confirm, log = 
     }
     return { ok: true, state: 'clean', source: 'operator', detail: '用户确认此账号的 Cloud Shell 终端已可用' };
   } finally {
-    if (!handedOff && !page.isClosed()) await page.close().catch(() => {});
+    // 永不关闭容器的最后一个存活标签页（关掉唯一标签页会连带关闭整个 Chrome/Roxy 容器窗）
+    const liveTabs =
+      typeof context.pages === 'function'
+        ? context.pages().filter((p) => (typeof p?.isClosed === 'function' ? !p.isClosed() : true))
+        : null;
+    const canCloseTab = liveTabs ? liveTabs.length > 1 : true;
+    if (!handedOff && !page.isClosed() && canCloseTab) await page.close().catch(() => {});
   }
 }

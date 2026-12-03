@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Foogle · 多账号编排</title>
     <link rel="icon" href="data:," />
+    <script>try{if(localStorage.getItem('foogle-theme')==='light')document.documentElement.dataset.theme='light';}catch{}</script>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
@@ -13,14 +14,14 @@
         <header class="topbar">
           <div class="brand">
             <div class="logo">F</div>
-            <div>
-              <h1>Foogle</h1>
-              <p class="sub">多账号隔离 · 代理绑定 · 批量登录 · 家庭邀请 · 支付资料关闭</p>
-            </div>
+            <h1>Foogle</h1>
           </div>
-          <div class="stats" id="stats"></div>
           <div class="top-actions">
-            <button class="btn danger" id="btn-stop-all">全部停止</button>
+            <button class="btn icon-btn" id="btn-theme" title="切换浅色 / 深色主题" aria-label="切换主题">
+              <svg class="ico-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              <svg class="ico-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            </button>
+            <button class="btn danger ghost" id="btn-stop-all">全部停止</button>
           </div>
         </header>
 
@@ -30,32 +31,39 @@
             <div class="page-head">
               <h2>账号管理</h2>
               <div class="page-actions">
-                <button class="btn" id="btn-refresh">刷新</button>
+                <button class="btn ghost" id="btn-refresh">刷新</button>
+                <button class="btn ghost" id="btn-export">导出</button>
                 <button class="btn primary" id="btn-import">导入账号</button>
-                <button class="btn" id="btn-export">导出</button>
               </div>
             </div>
 
             <section class="toolbar">
-              <input id="q" class="input search" placeholder="搜索邮箱 / 备注 / 代理（全局，含子号）" />
-              <select id="status-filter" class="input">
-                <option value="">全部状态</option>
-              </select>
+              <div class="tb-filters">
+                <input id="q" class="input search" placeholder="搜索邮箱 / 备注 / 代理" />
+                <select id="status-filter" class="input">
+                  <option value="">全部状态</option>
+                </select>
+                <button class="btn sm filter-toggle is-on" id="btn-hide-dead" type="button" aria-pressed="true" title="默认启用：隐藏死号与跳人机的子号；点击切换显示全部">✓ 隐藏死号/人机</button>
+              </div>
               <div class="spacer"></div>
-              <span class="pill" id="sel-info">未选择</span>
-              <button class="btn" data-batch="launch">批量启动</button>
-              <button class="btn" data-batch="login">批量登录</button>
-              <button class="btn" data-batch="family" data-ctx="master">批量邀请</button>
-              <button class="btn" data-batch="familyaccept" data-ctx="child" title="勾选子号批量接受家庭邀请（协议注入，容器窗内执行）">批量接受邀请</button>
-              <button class="btn" data-batch="payments">批量关支付</button>
-              <button class="btn" data-batch="chain" data-ctx="master">一键链路</button>
-              <button class="btn" data-batch="verify">核对状态</button>
-              <button class="btn" data-batch="agauth" title="勾选账号批量走反重力 OAuth 授权流拿 refresh token（容器子号自动带 authuser 靶向+串号拒存）">批量授权</button>
-              <button class="btn" id="btn-export-cpa" title="勾选账号 → 每号一个 CPA（CLIProxyAPI）antigravity auth JSON 打成 zip 下载，解压进 CPA auth-dir 即用">导出CPA</button>
-              <button class="btn" data-batch="close">关闭实例</button>
+              <div class="tb-batch">
+                <span class="scope-pill" id="sel-info" title="未勾选时批量作用于当前可见行">批量 · 当前可见</span>
+                <span class="tb-sep"></span>
+                <button class="btn ghost sm" data-batch="launch">启动</button>
+                <button class="btn ghost sm" data-batch="login">登录</button>
+                <button class="btn ghost sm" data-batch="close">关闭</button>
+                <span class="tb-sep"></span>
+                <button class="btn ghost sm" data-batch="family" data-ctx="child" title="勾选子号后连续完成：母号协议发送邀请 → 子号容器内自动接受并加入家庭组">邀请并加入</button>
+                <button class="btn ghost sm" data-batch="payments">关支付</button>
+                <button class="btn ghost sm" data-batch="verify">核对</button>
+                <span class="tb-sep"></span>
+                <button class="btn ghost sm" data-batch="shellunlock" title="批量 GCP 验证：打开 Cloud Shell 过验证门（子号按容器串行，母号/独立号自动接码）">GCP验证</button>
+                <button class="btn ghost sm" data-batch="agauth" title="勾选账号批量走反重力 OAuth 授权流拿 refresh token（容器子号自动带 authuser 靶向+串号拒存）">授权</button>
+                <button class="btn ghost sm" id="btn-export-cpa" title="勾选账号 → 每号一个 CPA（CLIProxyAPI）antigravity auth JSON 打成 zip 下载，解压进 CPA auth-dir 即用">导出CPA</button>
+              </div>
             </section>
 
-            <main class="layout">
+            <main class="layout" id="accounts-layout">
               <div class="table-wrap">
                 <div class="master-card" id="master-card" hidden></div>
                 <table class="grid">
@@ -80,15 +88,18 @@
               <aside class="side">
                 <div class="panel">
                   <div class="panel-head">
-                    <span>任务队列</span>
+                    <span class="panel-title">任务队列</span>
                     <span class="mono dim" id="runtime"></span>
                   </div>
                   <div class="jobs" id="jobs"></div>
                 </div>
                 <div class="panel logs-panel">
                   <div class="panel-head">
-                    <span>运行日志</span>
-                    <button class="link" id="btn-clear-log">清屏</button>
+                    <span class="panel-title">运行日志</span>
+                    <span class="panel-head-ops">
+                      <button class="link" id="btn-clear-log">清屏</button>
+                      <button class="link" id="btn-toggle-dock" title="折叠或展开底部任务与日志栏">收起</button>
+                    </span>
                   </div>
                   <div class="logs" id="logs"></div>
                 </div>
@@ -101,15 +112,15 @@
             <div class="page-head">
               <h2>代理池</h2>
               <div class="page-actions">
-                <button class="btn mini" id="btn-pool-assign">补齐分配</button>
-                <button class="btn mini" id="btn-pool-check-all">体检全部</button>
+                <button class="btn ghost" id="btn-pool-assign">补齐分配</button>
+                <button class="btn primary" id="btn-pool-check-all">体检全部</button>
               </div>
             </div>
 
             <div class="page-body">
               <div class="pool-stats" id="pool-stats"></div>
 
-              <details class="pool-import" id="pool-import-box" open>
+              <details class="pool-import" id="pool-import-box">
                 <summary>批量导入代理（每行一条，支持 socks5/http 全格式）</summary>
                 <textarea
                   id="pool-import-text"
@@ -125,13 +136,13 @@
               </details>
 
               <div class="pool-toolbar">
-                <span class="pill" id="pool-sel">未选择</span>
-                <button class="btn mini" id="btn-pool-check-sel">体检选中</button>
-                <button class="btn mini" id="btn-pool-unassign">解绑选中</button>
-                <button class="btn mini danger" id="btn-pool-delete">删除选中</button>
+                <span class="scope-pill" id="pool-sel">未选择</span>
+                <button class="btn ghost sm" id="btn-pool-check-sel">体检选中</button>
+                <button class="btn ghost sm" id="btn-pool-unassign">解绑选中</button>
+                <button class="btn danger ghost sm" id="btn-pool-delete">删除选中</button>
               </div>
 
-              <div class="table-wrap pool-wrap">
+              <div class="table-wrap pool-wrap card-table">
                 <table class="grid pool-grid">
                   <thead>
                     <tr>
@@ -160,88 +171,114 @@
             </div>
 
             <div class="page-body">
-              <div class="grid2">
-                <label>并发实例数
-                  <input id="cfg-concurrency" type="number" min="1" max="16" class="input" />
-                </label>
-                <label>浏览器模式
-                  <select id="cfg-mode" class="input">
-                    <option value="sidecar">sidecar 真实 Chrome（推荐）</option>
-                    <option value="edge">edge（真实 Edge，CDP 接管）</option>
-                    <option value="chrome">Playwright 托管 Chrome</option>
-                    <option value="chromium">内置 Chromium</option>
-                    <option value="attach">接入已有 CDP 端点</option>
-                    <option value="ads">AdsPower 指纹浏览器</option>
-                  </select>
-                </label>
-                <label>AdsPower API 地址
-                  <input id="cfg-ads-base" class="input" placeholder="192.168.1.120:50325" />
-                </label>
-                <label>AdsPower API Key
-                  <input id="cfg-ads-key" class="input" type="password" placeholder="只存本机 config，不进日志" autocomplete="off" />
-                </label>
-                <label>一级代理出口（链式，可留空）
-                  <input id="cfg-proxy-upstream" class="input" placeholder="socks5://host:port 国内可直连的中转" />
-                </label>
-                <label>单代理绑定账号数上限
-                  <input id="cfg-proxy-maxper" class="input" type="number" min="1" max="20" placeholder="3" />
-                </label>
-                <label class="row-check">
-                  <input type="checkbox" id="cfg-headless" /> 无头模式（不显示窗口）
-                </label>
-                <label class="row-check">
-                  <input type="checkbox" id="cfg-keep" /> 失败时保留窗口供人工处理
-                </label>
-                <label>家庭邀请目标邮箱（逗号分隔）
-                  <input id="cfg-invitees" class="input" placeholder="a@x.com,b@x.com" />
-                </label>
-                <label>CDP 端点（attach 模式）
-                  <input id="cfg-attach" class="input" placeholder="http://127.0.0.1:9222" />
-                </label>
-              </div>
+              <div class="settings-wrap">
+                <div class="cfg-card">
+                  <div class="cfg-section-head">
+                    <span>浏览器与运行</span>
+                    <span class="hint">实例并发、指纹浏览器及窗口策略</span>
+                  </div>
+                  <div class="grid2">
+                    <label>并发实例数
+                      <input id="cfg-concurrency" type="number" min="1" max="16" class="input" />
+                    </label>
+                    <label>浏览器模式
+                      <select id="cfg-mode" class="input">
+                        <option value="roxy">Roxy 指纹浏览器（推荐）</option>
+                        <option value="sidecar">sidecar 真实 Chrome</option>
+                        <option value="edge">edge（真实 Edge，CDP 接管）</option>
+                        <option value="chrome">Playwright 托管 Chrome</option>
+                        <option value="chromium">内置 Chromium</option>
+                        <option value="attach">接入已有 CDP 端点</option>
+                        <option value="ads">AdsPower 指纹浏览器</option>
+                      </select>
+                    </label>
+                    <label>Roxy API 地址
+                      <input id="cfg-roxy-base" class="input" placeholder="192.168.1.120:50000" />
+                    </label>
+                    <label>Roxy API Key
+                      <input id="cfg-roxy-key" class="input" type="password" placeholder="只存本机 config，不进日志" autocomplete="off" />
+                    </label>
+                    <label>AdsPower API 地址
+                      <input id="cfg-ads-base" class="input" placeholder="192.168.1.120:50325" />
+                    </label>
+                    <label>AdsPower API Key
+                      <input id="cfg-ads-key" class="input" type="password" placeholder="只存本机 config，不进日志" autocomplete="off" />
+                    </label>
+                    <label>CDP 端点（attach 模式）
+                      <input id="cfg-attach" class="input" placeholder="http://127.0.0.1:9222" />
+                    </label>
+                    <div class="cfg-checks">
+                      <label class="row-check">
+                        <input type="checkbox" id="cfg-headless" /> 无头模式（不显示窗口）
+                      </label>
+                      <label class="row-check">
+                        <input type="checkbox" id="cfg-keep" /> 失败时保留窗口供人工处理
+                      </label>
+                    </div>
+                  </div>
+                </div>
 
-              <div class="cfg-section">
-                <div class="cfg-section-head">
-                  <span>接码平台（可选）</span>
-                  <span class="hint">不填就走人工，二维码降级后停在短信页</span>
+                <div class="cfg-card">
+                  <div class="cfg-section-head">
+                    <span>代理与家庭组</span>
+                    <span class="hint">链式中转出口、绑定上限及默认邀请对象</span>
+                  </div>
+                  <div class="grid2">
+                    <label>一级代理出口（链式，可留空）
+                      <input id="cfg-proxy-upstream" class="input" placeholder="socks5://host:port 国内可直连的中转" />
+                    </label>
+                    <label>单代理绑定账号数上限
+                      <input id="cfg-proxy-maxper" class="input" type="number" min="1" max="20" placeholder="3" />
+                    </label>
+                    <label class="span2">家庭邀请目标邮箱（逗号分隔）
+                      <input id="cfg-invitees" class="input" placeholder="a@x.com,b@x.com" />
+                    </label>
+                  </div>
                 </div>
-                <div class="grid2">
-                  <label class="row-check">
-                    <input type="checkbox" id="cfg-sms-enabled" /> 启用自动接码（SMSBower）
-                  </label>
-                  <label>API Key
-                    <input id="cfg-sms-key" class="input" type="password" placeholder="平台后台的 api_key" autocomplete="off" />
-                  </label>
-                  <label>服务代码
-                    <input id="cfg-sms-service" class="input" placeholder="go（Google）" />
-                  </label>
-                  <label>国家
-                    <select id="cfg-sms-country" class="input">
-                      <option value="0">0 · 默认</option>
-                    </select>
-                  </label>
-                  <label>单号最低价
-                    <input id="cfg-sms-minprice" class="input" type="number" step="0.001" placeholder="留空不限" title="排除低于此价的低质供应商档——便宜档收不到 Google 短信是实测常态" />
-                  </label>
-                  <label>单号最高价
-                    <input id="cfg-sms-maxprice" class="input" type="number" step="0.01" placeholder="留空不限" />
-                  </label>
-                  <label>单号等码上限（秒）
-                    <input id="cfg-sms-timeout" class="input" type="number" min="30" max="900" placeholder="90" />
-                  </label>
-                  <label>最多换几个号
-                    <input id="cfg-sms-numbers" class="input" type="number" min="1" max="10" placeholder="2" />
-                  </label>
-                  <label class="row-check">
-                    <input type="checkbox" id="cfg-sms-cancel" /> 失败自动退款（2 分钟内排队延时取消）
-                  </label>
-                </div>
-                <div class="cfg-sms-foot">
-                  <span class="hint" id="cfg-sms-meta">未检测</span>
-                  <span class="cfg-sms-actions">
-                    <button class="btn mini" id="btn-sms-countries">刷新国家</button>
-                    <button class="btn mini" id="btn-sms-test">测余额</button>
-                  </span>
+
+                <div class="cfg-card">
+                  <div class="cfg-section-head">
+                    <span>接码平台（可选）</span>
+                    <span class="hint">不填就走人工，二维码降级后停在短信页</span>
+                  </div>
+                  <div class="grid2">
+                    <label class="row-check span2">
+                      <input type="checkbox" id="cfg-sms-enabled" /> 启用自动接码（SMSBower）
+                    </label>
+                    <label>API Key
+                      <input id="cfg-sms-key" class="input" type="password" placeholder="平台后台的 api_key" autocomplete="off" />
+                    </label>
+                    <label>服务代码
+                      <input id="cfg-sms-service" class="input" placeholder="go（Google）" />
+                    </label>
+                    <label>国家
+                      <select id="cfg-sms-country" class="input">
+                        <option value="0">0 · 默认</option>
+                      </select>
+                    </label>
+                    <label>单号最低价
+                      <input id="cfg-sms-minprice" class="input" type="number" step="0.001" placeholder="留空不限" title="排除低于此价的低质供应商档——便宜档收不到 Google 短信是实测常态" />
+                    </label>
+                    <label>单号最高价
+                      <input id="cfg-sms-maxprice" class="input" type="number" step="0.01" placeholder="留空不限" />
+                    </label>
+                    <label>单号等码上限（秒）
+                      <input id="cfg-sms-timeout" class="input" type="number" min="30" max="900" placeholder="90" />
+                    </label>
+                    <label>最多换几个号
+                      <input id="cfg-sms-numbers" class="input" type="number" min="1" max="10" placeholder="2" />
+                    </label>
+                    <label class="row-check">
+                      <input type="checkbox" id="cfg-sms-cancel" /> 失败自动退款（2 分钟内排队延时取消）
+                    </label>
+                  </div>
+                  <div class="cfg-sms-foot">
+                    <span class="hint" id="cfg-sms-meta">未检测</span>
+                    <span class="cfg-sms-actions">
+                      <button class="btn ghost sm" id="btn-sms-countries">刷新国家</button>
+                      <button class="btn ghost sm" id="btn-sms-test">测余额</button>
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -250,17 +287,23 @@
       </div>
 
       <!-- ==================== 右侧导航栏 ==================== -->
-      <nav class="navrail">
+      <nav class="navrail" aria-label="主导航">
         <button class="nav-btn active" data-page="accounts">
-          <span class="nav-ico">👤</span>
+          <span class="nav-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </span>
           <span class="nav-txt">账号</span>
         </button>
         <button class="nav-btn" data-page="proxies">
-          <span class="nav-ico">🌐</span>
+          <span class="nav-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          </span>
           <span class="nav-txt">代理</span>
         </button>
         <button class="nav-btn" data-page="settings">
-          <span class="nav-ico">⚙️</span>
+          <span class="nav-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </span>
           <span class="nav-txt">设置</span>
         </button>
       </nav>
@@ -318,7 +361,6 @@
                   <option value="">不执行</option>
                   <option value="warmup">预热访问</option>
                   <option value="login">登录</option>
-                  <option value="chain">全链路（登录→邀请→关支付）</option>
                 </select>
               </label>
             </div>
@@ -392,7 +434,7 @@
           <p class="hint">格式：<code>邮箱----密码----辅助邮箱----2fa</code>（空字段输出 null），共 <b id="export-count">0</b> 个账号</p>
           <textarea id="export-text" class="input area" rows="12" readonly spellcheck="false"></textarea>
           <div class="modal-foot">
-            <button class="btn" data-close>关闭</button>
+            <button class="btn ghost" data-close>关闭</button>
             <button class="btn primary" id="btn-export-copy">复制全部</button>
           </div>
         </div>
@@ -408,7 +450,7 @@
         </div>
         <div class="modal-body">
           <p class="hint" id="supp-member-info">—</p>
-          <label style="display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--dim)">粘贴整行自动拆分（email----password----recovery----totp）
+          <label class="field-label">粘贴整行自动拆分（email----password----recovery----totp）
             <input id="supp-paste" class="input" placeholder="email----password----recovery----totp" spellcheck="false" />
           </label>
           <div class="grid2">
@@ -437,7 +479,7 @@
     <div class="drawer-mask" id="drawer-mask" hidden></div>
     <aside class="drawer" id="drawer" hidden>
       <div class="drawer-head">
-        <div style="min-width:0">
+        <div class="drawer-head-info">
           <div class="drawer-title" id="drawer-email">—</div>
           <div class="drawer-sub" id="drawer-badges"></div>
         </div>

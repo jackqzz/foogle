@@ -263,6 +263,15 @@ check('未知 browserMode 回落 sidecar（不会因为拼错就偷偷直连）'
   assert.strictEqual(p.action, 'switch-chrome');
   assert.strictEqual(p.effectiveMode, 'chrome');
 });
+check('roxy 模式识别为 roxy-embedded（代理由 Roxy 环境携带，不叠加 Playwright proxy）', () => {
+  const p = planProxy(acct('socks5://u:p@149.119.149.77:32282'), 'roxy', SIDECAR);
+  assert.strictEqual(p.ok, true);
+  assert.strictEqual(p.effectiveMode, 'roxy');
+  assert.strictEqual(p.action, 'roxy-embedded');
+  assert.strictEqual(p.direct, false);
+  assert.strictEqual(p.playwrightProxy, null);
+  assert.match(p.reason, /Roxy/);
+});
 
 /* ---------- 真库守卫 ---------- */
 const dbAfter = fs.existsSync(REAL_DB) ? fs.readFileSync(REAL_DB) : null;

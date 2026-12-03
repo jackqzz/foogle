@@ -273,9 +273,10 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
           state: acc.agy.state || 'unknown',
           detail: acc.agy.detail || '',
           checkedAt: acc.agy.checkedAt || 0,
-          // 解锁态（loadCodeAssist）+ 云服务态（cloudcheck）——非密钥直接透传
+          // 解锁态（loadCodeAssist）+ 云服务态（cloudcheck）+ 授权调用遥测——非密钥直接透传
           unlock: acc.agy.unlock || null,
-          shell: acc.agy.shell || null
+          shell: acc.agy.shell || null,
+          lastAuthStats: acc.agy.lastAuthStats || null
         }
       : null,
     // 人机检测档案：{state:'ok'|'dead'|'unknown', reason, detail, checkedAt}
@@ -1198,12 +1199,53 @@ const server = http.createServer(async (req, res) => {
       }
       if (!ACTIONS.includes(action)) return sendJson(res, 400, { ok: false, error: `未知动作 ${action}` });
       const body = await readBody(req).catch(() => ({}));
+      let params = body.params || body || {};
+      let targetAccountId = id;
+      if (action === 'family') {
+        // 对单个子号直接调 family（邀请并加入）：自动重定向到所属母号并仅锁定该子号
+        if (acc.role === 'child' && acc.parentId) {
+          const master = getAccount(acc.parentId);
+          if (!master || master.role !== 'master') {
+            return sendJson(res, 400, { ok: false, error: '找不到该子号所属的母号，无法邀请并加入' });
+          }
+          const em = String(acc.email || '').trim().toLowerCase();
+          if (!em) return sendJson(res, 400, { ok: false, error: '子号缺少邮箱' });
+          targetAccountId = master.id;
+          params = { ...params, childIds: [acc.id], invitees: [em], explicitInvitees: true };
+        } else {
+          const rawChildIds = Array.isArray(params.childIds) ? params.childIds : Array.isArray(body.childIds) ? body.childIds : null;
+          const rawInvitees = Array.isArray(params.invitees) ? params.invitees : Array.isArray(body.invitees) ? body.invitees : null;
+          if (rawChildIds) {
+            const picked = [];
+            const seenEmails = new Set();
+            for (const cid of rawChildIds) {
+              const child = getAccount(String(cid || ''));
+              if (!child || child.role !== 'child' || child.parentId !== id) {
+                return sendJson(res, 400, { ok: false, error: '所选账号包含不属于当前母号的子号，已取消邀请' });
+              }
+              const em = String(child.email || '').trim().toLowerCase();
+              if (em && !seenEmails.has(em)) {
+                seenEmails.add(em);
+                picked.push(em);
+              }
+            }
+            if (!picked.length) return sendJson(res, 400, { ok: false, error: '请先勾选要邀请并加入的子号' });
+            params = { ...params, childIds: rawChildIds, invitees: picked, explicitInvitees: true };
+          } else if (rawInvitees) {
+            const picked = [...new Set(rawInvitees.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean))];
+            if (!picked.length) return sendJson(res, 400, { ok: false, error: '请先勾选要邀请并加入的子号' });
+            params = { ...params, invitees: picked, explicitInvitees: true };
+          } else if (params.explicitInvitees) {
+            return sendJson(res, 400, { ok: false, error: '请先勾选要邀请并加入的子号' });
+          }
+        }
+      }
       // 同账号同动作已有 queued/running 任务时，runner.submit 抛 DUPLICATE_JOB。
       // 这里必须转成 409 + existingJobId，而不是当 500 崩掉：调用方（客户端 / CLI / 脚本）
       // 要能区分「请求错了」和「已经在跑了」，界面据此提示、不再排第二条。
       let job;
       try {
-        job = runner.submit({ accountId: id, action, params: body.params || body || {} });
+        job = runner.submit({ accountId: targetAccountId, action, params });
       } catch (e) {
         if (e && e.code === 'DUPLICATE_JOB') {
           return sendJson(res, 409, { ok: false, error: e.message, existingJobId: e.existingJobId });
@@ -1279,16 +1321,46 @@ const server = http.createServer(async (req, res) => {
         targets = listAccounts({ status: body.status || undefined, q: body.q || undefined });
       }
       if (role) targets = filterByRole(targets, role);
-      /* family 只能由母号发出（2026-12-03 实证：子号跑 family 在容器窗空转、母号窗不动）。
-         勾了子号 → 自动重定向到其母号并去重——用户不需要理解内部模型，勾谁就请谁的母号。 */
+      /* family 只能由母号发出，且只邀请明确选中的子号——绝不扩大成容器内全部子号。
+         勾选子号 → 按母号分组，仅把选中的子号邮箱传入对应母号的 invitees；
+         未勾子号且未传明确 invitees → 拒绝提交，避免误邀全容器。 */
+      const familyInviteesByMaster = new Map();
       if (action === 'family') {
-        const seen = new Set();
-        targets = targets.map((acc) => (acc.parentId ? getAccount(acc.parentId) : acc)).filter((acc) => {
-          if (!acc || acc.role !== 'master') return false;
-          if (seen.has(acc.id)) return false;
-          seen.add(acc.id);
-          return true;
-        });
+        const explicitManual = Array.isArray(body.invitees)
+          ? [...new Set(body.invitees.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean))]
+          : [];
+        const hasIds = Array.isArray(body.ids) && body.ids.length > 0;
+        if (!hasIds && !explicitManual.length) {
+          return sendJson(res, 400, { ok: false, error: '请先勾选要邀请的子号' });
+        }
+        const masters = [];
+        const seenMasters = new Set();
+        for (const acc of targets) {
+          if (acc.parentId) {
+            const master = getAccount(acc.parentId);
+            if (!master || master.role !== 'master') continue;
+            if (!seenMasters.has(master.id)) {
+              seenMasters.add(master.id);
+              masters.push(master);
+            }
+            const em = String(acc.email || '').trim().toLowerCase();
+            if (em) {
+              if (!familyInviteesByMaster.has(master.id)) familyInviteesByMaster.set(master.id, new Set());
+              familyInviteesByMaster.get(master.id).add(em);
+            }
+          } else if (acc.role === 'master' && explicitManual.length) {
+            if (!seenMasters.has(acc.id)) {
+              seenMasters.add(acc.id);
+              masters.push(acc);
+            }
+            if (!familyInviteesByMaster.has(acc.id)) familyInviteesByMaster.set(acc.id, new Set());
+            explicitManual.forEach((em) => familyInviteesByMaster.get(acc.id).add(em));
+          }
+        }
+        targets = masters.filter((m) => (familyInviteesByMaster.get(m.id)?.size || 0) > 0);
+        if (!targets.length) {
+          return sendJson(res, 400, { ok: false, error: '请先勾选要邀请的子号（不会默认邀请容器内全部子号）' });
+        }
       }
       if (body.limit) targets = targets.slice(0, Number(body.limit));
       // 逐个入队：某个账号已经有同动作在跑就跳过它，不能因为一条重复把整批打回。
@@ -1297,7 +1369,11 @@ const server = http.createServer(async (req, res) => {
       const skipped = [];
       for (const acc of targets) {
         try {
-          jobs.push(runner.submit({ accountId: acc.id, action, params: { invitees: body.invitees || [], ...(body.params || {}) } }));
+          const taskParams =
+            action === 'family'
+              ? { ...(body.params || {}), invitees: [...(familyInviteesByMaster.get(acc.id) || [])], explicitInvitees: true }
+              : { invitees: body.invitees || [], ...(body.params || {}) };
+          jobs.push(runner.submit({ accountId: acc.id, action, params: taskParams }));
         } catch (e) {
           if (e && e.code === 'DUPLICATE_JOB') {
             skipped.push({ accountId: acc.id, existingJobId: e.existingJobId, reason: e.message });

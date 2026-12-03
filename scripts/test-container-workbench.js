@@ -210,3 +210,66 @@ test('a failed workbench tab never takes screenshots or reads DOM from another o
     assert.deepEqual(captures, []);
   } finally { liveSessions.delete(session.sessionKey); }
 });
+
+test('detectBoundPhoneChallenge identifies bound-phone verification and never false-positives on new-phone or verify pages', async () => {
+  const { detectBoundPhoneChallenge } = await import('../src/container-workbench.js');
+  // 命中：既有手机号 / 设备 URL
+  for (const url of [
+    'https://accounts.google.com/v3/signin/challenge/ipp?TL=abc',
+    'https://accounts.google.com/v3/signin/challenge/kpp?TL=abc',
+    'https://accounts.google.com/v3/signin/challenge/dp?TL=abc',
+    'https://accounts.google.com/v3/signin/challenge/az?TL=abc'
+  ]) {
+    assert.equal(detectBoundPhoneChallenge(url, '').matched, true, url);
+  }
+  // 命中：中英文掩码手机号 & 确认既有手机号文案
+  for (const [url, text] of [
+    ['https://accounts.google.com/uplevelingstep/selection?TL=x', 'Choose a way to verify\nGet a verification code at (•••) •••-••12'],
+    ['https://accounts.google.com/uplevelingstep/selection?TL=x', '选择验证方式\n获取短信验证码，接收号码：(•••) •••-••89'],
+    ['https://accounts.google.com/v3/signin/challenge/iap?TL=x', 'Confirm the phone number you provided in your security settings: +1 •••-•••-••34'],
+    ['https://accounts.google.com/v3/signin/challenge/iap?TL=x', '确认您在安全设置中提供的电话号码'],
+    ['https://accounts.google.com/v3/signin/challenge/iap?TL=x', '向尾号为 56 的手机发送验证码']
+  ]) {
+    assert.equal(detectBoundPhoneChallenge(url, text).matched, true, text);
+  }
+  // 不误杀：正常输新手机号页 / 填码页（可能回显新号掩码）/ 正常 selection / 掩码邮箱
+  for (const [url, text] of [
+    ['https://accounts.google.com/v3/signin/challenge/iap?TL=x', 'Enter your phone number\nGet a verification code sent to your phone'],
+    ['https://accounts.google.com/v3/signin/challenge/iap/verify?TL=x', 'Enter the 6-digit code sent to (•••) •••-••90'],
+    ['https://accounts.google.com/uplevelingstep/selection?TL=x', 'Scan a QR code\nVerify your phone number'],
+    ['https://accounts.google.com/uplevelingstep/selection?TL=x', 'Verify your phone number\nRecovery email: ab•••12@gmail.com']
+  ]) {
+    assert.equal(detectBoundPhoneChallenge(url, text).matched, false, `${url} | ${text}`);
+  }
+});
+
+test('runContainerStep never closes the last remaining tab in a shared container window', async () => {
+  const pages = [];
+  const context = {
+    pages: () => pages,
+    async newPage() {
+      let url = 'about:blank';
+      const p = Object.assign(new EventEmitter(), {
+        goto: async (u) => { url = u; },
+        url: () => url,
+        close: async () => { p.closed = true; },
+        isClosed: () => Boolean(p.closed),
+        bringToFront: async () => {},
+        closed: false
+      });
+      pages.push(p);
+      return p;
+    }
+  };
+  const { runContainerStep } = await import('../src/container-workbench.js');
+  const res = await runContainerStep({
+    action: 'shellunlock',
+    email: 'a@example.test',
+    context,
+    confirm: () => assert.fail('no prompt expected'),
+    readText: async () => ''
+  });
+  assert.equal(res.ok, false);
+  assert.equal(pages.filter((p) => !p.closed).length, 1, '应恰好保留 1 个存活标签页');
+  assert.equal(pages[0].closed, false, '唯一存活标签页不得关闭，防止整窗退出');
+});

@@ -14,6 +14,7 @@ import { logger } from '../util/log.js';
 import { clickFirst, fillFirst, pageText, waitAny, hasText, shot, dumpDom, sleep } from './common.js';
 import { smsBower, SmsError } from './smsbower.js';
 import { submitPhoneProto, submitCodeProto, stashUplevelCtx } from './uplevel-proto.js';
+import { detectBoundPhoneChallenge } from '../container-workbench.js';
 
 export const SMS_SEL = {
   // 选验证方式：短信 / 语音 / 身份验证器
@@ -272,16 +273,35 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
   //    不重选短信就直接填号 = 往没有输入框的页面填空（christekus474 实证 r2 死因）
   const step0 = await detectSmsStep(page);
   logger.dim(`  [${tag}] 短信环节起始步骤: ${step0.step}`);
+  const bound0 = detectBoundPhoneChallenge(page.url(), step0.text);
+  if (bound0.matched) {
+    logger.warn(`  [${tag}] 检测到原绑定手机号验证（${bound0.reason}），直接跳过不取号`);
+    return { ok: false, state: 'bound_phone', skipped: true, detail: `账号已绑定原手机号（${bound0.reason}），无法通过接码验证，已跳过`, rounds };
+  }
 
   for (let round = 1; round <= maxNumbers; round++) {
     let act = null;
     try {
+      if (typeof page.isClosed === 'function' && page.isClosed()) {
+        return { ok: false, state: 'page_closed', detail: '验证页面已关闭，停止取号', rounds };
+      }
       /* 每轮开头重新定位步骤：method → 点短信；code（上一轮的残页）→ 退 phone */
       const stepNow0 = await detectSmsStep(page);
+      const boundBefore = detectBoundPhoneChallenge(page.url(), stepNow0.text);
+      if (boundBefore.matched) {
+        logger.warn(`  [${tag}] 检测到原绑定手机号验证（${boundBefore.reason}），直接跳过不取号`);
+        return { ok: false, state: 'bound_phone', skipped: true, detail: `账号已绑定原手机号（${boundBefore.reason}），无法通过接码验证，已跳过`, rounds };
+      }
       if (stepNow0.step === 'method') {
         const picked = await chooseSmsMethod(page);
         if (!picked) logger.warn(`  [${tag}] 第 ${round} 轮没点到短信方式，继续尝试直接填号`);
         await sleep(800);
+        const afterTxt = await pageText(page).catch(() => '');
+        const boundAfter = detectBoundPhoneChallenge(page.url(), afterTxt);
+        if (boundAfter.matched) {
+          logger.warn(`  [${tag}] 点选短信后落入原绑定手机号验证（${boundAfter.reason}），直接跳过不取号`);
+          return { ok: false, state: 'bound_phone', skipped: true, detail: `账号已绑定原手机号（${boundAfter.reason}），无法通过接码验证，已跳过`, rounds };
+        }
       }
       progress({ phase: 'get-number', round, maxNumbers });
       logger.step(`[${tag}] 第 ${round}/${maxNumbers} 次取号（${cli.service} / country=${cli.country}）`);

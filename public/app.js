@@ -14,12 +14,12 @@ const IMPORT_SAMPLE = [
 
 const state = {
   accounts: [],
-  stats: {},
   jobs: [],
   runtime: {},
   selected: new Set(),
   filter: '',
   q: '',
+  hideDead: true,
   config: null,
   meta: null,
   logLines: 0,
@@ -77,12 +77,21 @@ const truncate = (s, n = 60) => {
 
 const pickNum = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
-/* 数值强制：任何输入都收敛成有限 number（防数字字符串/对象落进 HTML 文本位）。
-   与 pickNum 的区别：pickNum 对「非 number」直接回落到默认值，
-   这里先 Number() 再判有限，数字字符串仍能正确显示。 */
-const num = (x) => {
-  const n = Number(x);
-  return Number.isFinite(n) ? n : 0;
+const safeStore = {
+  get(key, fallback = '') {
+    try {
+      return typeof localStorage !== 'undefined' ? (localStorage.getItem(key) ?? fallback) : fallback;
+    } catch {
+      return fallback;
+    }
+  },
+  set(key, val) {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(key, val);
+    } catch {
+      /* ignore */
+    }
+  }
 };
 
 const escHtml = (s) =>
@@ -173,6 +182,31 @@ function roleOf(acc) {
   return String(acc?.role || '').toLowerCase();
 }
 
+const DEAD_OR_CAPTCHA_STATUS = new Set([
+  'dead',
+  'captcha',
+  'qr_challenge',
+  'needs_verification',
+  'sms_required',
+  'blocked',
+  'suspended',
+  'bad_password',
+  'no_account'
+]);
+
+/** 死号 / 跳人机子号判定：母号本身不隐藏，非母号命中 screen=dead 或死号/人机族状态即视为需过滤对象 */
+function isDeadOrCaptchaChild(acc) {
+  if (!acc || roleOf(acc) === 'master') return false;
+  if (acc.screen?.state === 'dead') return true;
+  return DEAD_OR_CAPTCHA_STATUS.has(String(acc.status || '').toLowerCase());
+}
+
+function isAccountVisible(acc) {
+  if (!acc) return false;
+  if (state.hideDead && !DEAD_OR_CAPTCHA_STATUS.has(state.filter) && isDeadOrCaptchaChild(acc)) return false;
+  return true;
+}
+
 function slotsOf(acc, children) {
   const s = acc?.slots || {};
   const fallbackUsed = Array.isArray(children) ? children.length : 0;
@@ -192,8 +226,15 @@ function roleBadge(acc, kind) {
 }
 
 function slotBadge(acc, children) {
-  /* 挂载数是组织关系不是家庭席位——容量概念已废（2026-12-03 用户裁决），只展示纯计数 */
-  const s = slotsOf(acc, children);
+  /* 挂载数是组织关系不是家庭席位——容量概念已废（2026-12-03 用户裁决），开启过滤时展示可见可用子号数 */
+  const all = Array.isArray(children) ? children : [];
+  if (state.hideDead && all.length) {
+    const alive = all.filter((c) => !isDeadOrCaptchaChild(c)).length;
+    const deadN = all.length - alive;
+    const tip = deadN > 0 ? `可用子号 ${alive} 个（已隐藏死号/人机 ${deadN} 个）` : `挂载子号 ${alive} 个`;
+    return `<span class="tree-slot" title="${esc(tip)}">${alive} 子号</span>`;
+  }
+  const s = slotsOf(acc, all);
   return `<span class="tree-slot" title="挂载子号 ${s.used} 个">${s.used} 子号</span>`;
 }
 
@@ -293,38 +334,11 @@ function rebuildModel() {
 }
 
 function pruneSelection() {
-  const ids = new Set((state.accounts || []).map((a) => a.id));
-  for (const id of [...state.selected]) if (!ids.has(id)) state.selected.delete(id);
-}
-
-function statCounts() {
-  const s = state.stats || {};
-  const cnt = (role) => (state.accounts || []).filter((a) => roleOf(a) === role).length;
-  const masters = pickNum(s.masters, cnt('master'));
-  const children = pickNum(s.children, cnt('child'));
-  const standalone = pickNum(s.standalone, cnt('standalone'));
-  return { masters, children, standalone };
-}
-
-/* ------------------------------- 渲染：统计条 ------------------------------- */
-function renderStats() {
-  const s = state.stats || {};
-  const rt = state.runtime || {};
-  const items = [
-    ['账号', s.total || 0],
-    ['已登录', s.loggedIn || 0],
-    ['有代理', s.withProxy || 0],
-    ['邀请成功', s.familySent || 0],
-    ['支付关闭', s.paymentsClosed || 0]
-  ];
-  if (state.roleAware) {
-    const c = statCounts();
-    items.push(['母号', c.masters], ['子号', c.children], ['未分组', c.standalone]);
+  const byId = new Map((state.accounts || []).map((a) => [a.id, a]));
+  for (const id of [...state.selected]) {
+    const acc = byId.get(id);
+    if (!acc || !isAccountVisible(acc)) state.selected.delete(id);
   }
-  items.push(['运行中', rt.active || 0], ['排队', rt.queued || 0]);
-  $('#stats').innerHTML = items
-    .map(([k, v]) => `<div class="stat">${k}<b>${num(v)}</b></div>`)
-    .join('');
 }
 
 /* ------------------------------- 渲染：表头 / 行 ------------------------------- */
@@ -379,10 +393,19 @@ function statusChip(acc) {
 
 function fingerprintCell(fp) {
   const f = fp || {};
-  return `<div class="fp">
-    <div>${esc(f.platform || '—')} · ${esc(f.screen || '—')} · ${f.cores ?? '—'}核/${esc(f.memory || '—')}</div>
-    <div><span>${esc(f.timezone || '—')} · ${esc(f.locale || '—')}</span></div>
-    <div><span>${esc(truncate(f.gpu || '—', 46))}</span></div>
+  const tip = [
+    f.platform,
+    f.screen,
+    f.cores != null ? `${f.cores}核/${f.memory || '—'}` : '',
+    f.timezone,
+    f.locale,
+    f.gpu
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return `<div class="fp" title="${esc(tip)}">
+    <div>${esc(f.platform || '—')} · ${esc(f.screen || '—')}</div>
+    <div class="fp-sub">${esc(f.timezone || '—')} · ${esc(f.locale || '—')}</div>
   </div>`;
 }
 
@@ -391,15 +414,18 @@ function proxyCell(acc) {
   if (acc.role === 'child' && acc.parentId) return '<span class="dim" title="容器内所有子号共享母号代理出口">随母号容器</span>';
   if (!acc.proxy) return '<span class="dim">直连</span>';
   const info = acc.proxyInfo;
-  let cls = '';
-  let tail = '';
-  if (info) {
-    cls = info.ok ? 'ok' : 'bad';
-    tail = info.ok
-      ? ` · ${esc(info.exitIp || '')}${info.country ? ' ' + esc(info.country) : ''} ${info.ms ?? ''}ms`
-      : ` · ${esc(info.error || '失败')}`;
+  const masked = acc.proxyMasked || acc.proxy;
+  if (!info) {
+    return `<div class="proxy-cell" title="${esc(acc.proxy)}"><div class="proxy-main">${esc(masked)}</div></div>`;
   }
-  return `<div class="proxy ${cls}" title="${esc(acc.proxy)}">${esc(acc.proxyMasked || acc.proxy)}${tail}</div>`;
+  const cls = info.ok ? 'ok' : 'bad';
+  const main = info.ok
+    ? [info.exitIp || '连通', info.country || '', info.ms != null ? `${info.ms}ms` : ''].filter(Boolean).join(' · ')
+    : `不通 · ${truncate(info.error || '失败', 26)}`;
+  return `<div class="proxy-cell" title="${esc(acc.proxy)}">
+    <div class="proxy-main ${cls}">${esc(main)}</div>
+    <div class="proxy-sub">${esc(masked)}</div>
+  </div>`;
 }
 
 function statCell(acc) {
@@ -418,10 +444,13 @@ function lastCell(acc) {
   const actMap = {
     launch: '启动',
     login: '登录',
-    family: '邀请',
+    family: '邀请并加入',
     payments: '关支付',
     chain: '全链路',
     verify: '核对',
+    shellunlock: 'GCP验证',
+    agauth: '授权',
+    familyaccept: '加入家庭',
     warmup: '预热',
     close: '关闭'
   };
@@ -435,17 +464,26 @@ function lastCell(acc) {
 }
 
 function accountCell(acc, kind, group) {
-  const flags = [
+  const inSearch = Boolean(state.q);
+  const headBadges = [
     acc.live ? '<span class="badge live">运行中</span>' : '',
+    inSearch || kind === 'plain' ? roleBadge(acc, kind) : ''
+  ]
+    .filter(Boolean)
+    .join('');
+
+  const tags = [
+    kind === 'child' ? inviteBadge(acc) : '',
+    inspectBadges(acc),
     acc.hasTotp ? '<span class="badge">2FA</span>' : '',
-    acc.hasPassword === false ? '<span class="badge">缺密码</span>' : '',
-    // 反重力三态徽章——母号车况一眼可见：封=红 / 净=绿 / 已授权未测=灰
+    acc.hasPassword === false ? '<span class="badge badge-warn">缺密码</span>' : '',
+    // 反重力徽章：封=红「反重力封」 / 已拿 RT 或探测正常=绿「已授权」
     acc.agy?.state === 'banned'
       ? '<span class="badge badge-bad" title="反重力 TOS 封禁，详情见抽屉">反重力封</span>'
       : acc.agy?.state === 'clean'
-        ? `<span class="badge badge-ok" title="反重力探测通过${acc.agy.checkedAt ? ` · ${fmtTime(acc.agy.checkedAt)}` : ''}">反重力</span>`
+        ? `<span class="badge badge-ok" title="反重力已授权 · 探测正常${acc.agy.checkedAt ? ` · ${fmtTime(acc.agy.checkedAt)}` : ''}">已授权</span>`
         : acc.agy?.refreshToken
-          ? '<span class="badge" title="反重力已授权，未探测">反重力?</span>'
+          ? `<span class="badge badge-ok" title="反重力 OAuth 已授权${acc.agy.authorizedAt ? ` · ${fmtTime(acc.agy.authorizedAt)}` : ''}">已授权</span>`
           : '',
     // 解锁两态——用户口中的「过了反重力」：onboarding 实测通过 / Cloud Shell 验证通过
     acc.agy?.unlock?.state === 'unlocked'
@@ -458,8 +496,10 @@ function accountCell(acc, kind, group) {
       : acc.agy?.shell?.state === 'disabled'
         ? '<span class="badge badge-bad" title="Cloud Shell 云服务 TOS 禁用">云服务禁</span>'
         : acc.agy?.shell?.state === 'verify'
-          ? '<span class="badge" title="Cloud Shell 弹验证门，需走壳解锁">云待验证</span>'
-          : '',
+          ? '<span class="badge badge-warn" title="Cloud Shell 弹验证门，需走壳解锁">云待验证</span>'
+          : acc.agy?.shell?.state === 'bound_phone'
+            ? `<span class="badge badge-warn" title="${esc(acc.agy.shell.detail || '账号已绑定原手机号，GCP 验证已跳过')}">原号验证</span>`
+            : '',
     // 人机检测判死——行级可见，避免对死号白排任务（未检测不拦，撞过才拦）
     acc.screen?.state === 'dead'
       ? `<span class="badge badge-bad" title="人机检测判死: ${esc(acc.screen.reason || '')}">死号</span>`
@@ -467,22 +507,18 @@ function accountCell(acc, kind, group) {
   ]
     .filter(Boolean)
     .join('');
+
   const emailCls =
     kind === 'master' ? 'tree-email tree-email-master' : kind === 'child' ? 'tree-email tree-email-child' : 'tree-email';
-  const lead = kind === 'child' ? '<span class="tree-branch">└</span>' : '<span class="tree-branch tree-branch-none"></span>';
-  let extras = '';
-  if (kind === 'master') extras = `${roleBadge(acc, kind)}${slotBadge(acc, group?.children || [])}`;
-  else if (kind === 'child') extras = `${roleBadge(acc, kind)}${inviteBadge(acc)}`;
-  else extras = roleBadge(acc, kind);
-
-  const inspectChip = inspectBadges(acc);
+  const lead = kind === 'child' && inSearch ? '<span class="tree-branch">└</span>' : '';
   const parentEmail = acc.parentEmail || group?.master?.email || '';
   const parentLine =
-    kind === 'child' && parentEmail ? `<div class="tree-parent">所属母号 ${esc(parentEmail)}</div>` : '';
+    kind === 'child' && inSearch && parentEmail ? `<div class="tree-parent">所属母号 ${esc(parentEmail)}</div>` : '';
   const detailText = acc.label || acc.statusDetail || '';
-  const detail = detailText ? `<div class="detail">${esc(detailText)}</div>` : '';
+  const detail = detailText ? `<div class="detail" title="${esc(detailText)}">${esc(detailText)}</div>` : '';
+  const tagRow = tags ? `<div class="acc-tags">${tags}</div>` : '';
 
-  return `<div class="tree-line">${lead}<span class="${emailCls}">${esc(acc.email)}</span>${extras}${inspectChip}${flags}</div>${parentLine}${detail}`;
+  return `<div class="acc-head">${lead}<span class="${emailCls}">${esc(acc.email)}</span>${headBadges}</div>${tagRow}${parentLine}${detail}`;
 }
 
 /**
@@ -502,11 +538,17 @@ function actionButtons(acc, isMaster, group) {
   const b = (act, label, cls = '') =>
     `<button class="btn mini ${cls}" data-act="${act}" data-id="${esc(acc.id)}">${label}</button>`;
   const power = acc.live ? b('close', '关闭') : b('launch', '启动');
-  /* 母号的钻取入口：「子号 n/5 ›」点进该母号的子号操作台（计数用服务端槽位，未侦察回落 children 长度） */
+  /* 母号的钻取入口：「子号 n ›」点进该母号的子号操作台（开启过滤时只计非死号/人机的可用子号） */
+  const allKids = group?.children || [];
+  const aliveKidsCount = allKids.filter((c) => !isDeadOrCaptchaChild(c)).length;
+  const hiddenKidsCount = allKids.length - aliveKidsCount;
+  const drillCount = state.hideDead && allKids.length ? aliveKidsCount : slotsOf(acc, allKids).used;
+  const drillTip =
+    state.hideDead && hiddenKidsCount > 0
+      ? `进入子号操作台（可用 ${aliveKidsCount} 个，已隐藏死号/人机 ${hiddenKidsCount} 个）`
+      : '进入该母号的子号操作台';
   const drill = isMaster
-    ? `<button class="btn mini drill" data-drill="${esc(acc.id)}" title="进入该母号的子号操作台">子号 ${
-        slotsOf(acc, group?.children || []).used
-      } ›</button>`
+    ? `<button class="btn mini drill" data-drill="${esc(acc.id)}" title="${esc(drillTip)}">子号 ${drillCount} ›</button>`
     : '';
   return [
     drill,
@@ -526,7 +568,7 @@ function cellsFor(acc, desc) {
         return `<td class="c-check"><input type="checkbox" data-check="${esc(acc.id)}" ${sel} /></td>`;
       }
       if (k === 'account')
-        return `<td class="tree-account${kind === 'child' ? ' tree-indent' : ''}">${accountCell(acc, kind, desc.group)}</td>`;
+        return `<td class="tree-account${kind === 'child' && state.q ? ' tree-indent' : ''}">${accountCell(acc, kind, desc.group)}</td>`;
       if (k === 'status')
         return `<td>${statusChip(acc)}<div class="detail">${esc(fmtTime(acc.statusAt))}</div></td>`;
       if (k === 'proxy') return `<td>${proxyCell(acc)}</td>`;
@@ -549,34 +591,39 @@ function buildRows() {
   const out = [];
   const { tree, standalone } = state.model;
   if (!state.roleAware) {
-    (state.accounts || []).forEach((acc) => out.push({ kind: 'plain', acc }));
+    (state.accounts || []).filter(isAccountVisible).forEach((acc) => out.push({ kind: 'plain', acc }));
     return out;
   }
   /* 搜索态：全局扁平，母子混排——否则在母号列表里永远搜不到子号 */
   if (state.q) {
     for (const g of tree) {
       const inTree = (state.accounts || []).some((a) => a.id === g.master.id);
-      if (inTree) out.push({ kind: 'master', acc: g.master, group: g });
+      if (inTree && isAccountVisible(g.master)) out.push({ kind: 'master', acc: g.master, group: g });
       for (const c of g.children || []) {
-        if ((state.accounts || []).some((a) => a.id === c.id)) out.push({ kind: 'child', acc: c, group: g });
+        if ((state.accounts || []).some((a) => a.id === c.id) && isAccountVisible(c)) out.push({ kind: 'child', acc: c, group: g });
       }
     }
     for (const acc of standalone) {
-      if ((state.accounts || []).some((a) => a.id === acc.id)) out.push({ kind: 'plain', acc });
+      if ((state.accounts || []).some((a) => a.id === acc.id) && isAccountVisible(acc)) out.push({ kind: 'plain', acc });
     }
     return out;
   }
   /* 子号操作台：只渲染当前母号的子号 */
   const g = drillGroup();
   if (g) {
-    for (const c of g.children || []) out.push({ kind: 'child', acc: c, group: g });
+    for (const c of g.children || []) {
+      if (isAccountVisible(c)) out.push({ kind: 'child', acc: c, group: g });
+    }
     return out;
   }
   /* 母号列表外层：只有母号 + 未分组区，子号绝不出现 */
-  for (const grp of tree) out.push({ kind: 'master', acc: grp.master, group: grp });
-  if (standalone.length) {
-    out.push({ kind: 'sep', count: standalone.length, open: state.standaloneOpen });
-    if (state.standaloneOpen) standalone.forEach((acc) => out.push({ kind: 'plain', acc }));
+  for (const grp of tree) {
+    if (isAccountVisible(grp.master)) out.push({ kind: 'master', acc: grp.master, group: grp });
+  }
+  const visibleStandalone = standalone.filter(isAccountVisible);
+  if (visibleStandalone.length) {
+    out.push({ kind: 'sep', count: visibleStandalone.length, open: state.standaloneOpen });
+    if (state.standaloneOpen) visibleStandalone.forEach((acc) => out.push({ kind: 'plain', acc }));
   }
   return out;
 }
@@ -632,18 +679,19 @@ function renderMasterCard() {
   const power = m.live
     ? `<button class="btn mini" data-act="close" data-id="${esc(m.id)}">关闭实例</button>`
     : `<button class="btn mini" data-act="launch" data-id="${esc(m.id)}">启动</button>`;
+  const selectedKids = (g.children || []).filter((c) => state.selected.has(c.id));
+  const mcSub = m.label || m.statusDetail || '';
   box.innerHTML = `
     <div class="mc-crumb"><button class="link" data-back-masters>‹ 母号列表</button><span class="mc-crumb-sep">/</span><span class="mc-crumb-here">${esc(m.email)}</span></div>
     <div class="mc-main">
       <div class="mc-id">
         <div class="mc-line1">${roleBadge(m, 'master')}${slotBadge(m, g.children || [])}${inspectBadges(m)}${statusChip(m)}</div>
-        <div class="mc-line2 dim">${esc(m.label || m.statusDetail || '')}</div>
+        ${mcSub ? `<div class="mc-line2 dim">${esc(mcSub)}</div>` : ''}
       </div>
       <div class="mc-actions">
         ${power}
         <button class="btn mini" data-act="login" data-id="${esc(m.id)}">登录</button>
-        <button class="btn mini" data-act="family" data-id="${esc(m.id)}" title="协议邀请名下未 joined 子号（xN05r 注入母号窗执行）">邀请成员</button>
-        <button class="btn mini" data-act="chain" data-id="${esc(m.id)}">一键链路</button>
+        <button class="btn mini" data-invite-selected="${esc(m.id)}" title="只对下方已勾选的子号连续执行：母号发邀请 → 子号容器内自动接受并加入">邀请并加入${selectedKids.length ? ` (${selectedKids.length})` : ''}</button>
         <button class="btn mini" data-act="payments" data-id="${esc(m.id)}">关支付</button>
         <button class="btn mini" data-detail="${esc(m.id)}">详情</button>
         <span class="mc-sep"></span>
@@ -729,14 +777,17 @@ function renderRows() {
   renderUnmanaged();
   if (!rows.length) {
     const g = drillGroup();
+    const allKidsLen = g ? (g.children || []).length : 0;
     const msg =
       state.filter || state.q
         ? '没有匹配的账号'
-        : g
-          ? '还没有子号——点信息卡上的「导入子号」或「挂载子号」'
-          : state.roleAware
-            ? '还没有母号，点右上角「导入账号」'
-            : '还没有账号，点右上角「导入账号」';
+        : g && state.hideDead && allKidsLen > 0
+          ? `该母号下的 ${allKidsLen} 个子号均为死号/跳人机，已被过滤隐藏（点上方「隐藏死号/人机」可查看）`
+          : g
+            ? '还没有子号——点右上角「导入子号」或信息卡上的「挂载子号」'
+            : state.roleAware
+              ? '还没有母号，点右上角「导入账号」'
+              : '还没有账号，点右上角「导入账号」';
     tbody.innerHTML = `<tr><td colspan="${span}" class="empty">${msg}</td></tr>`;
     renderHead();
     return;
@@ -791,13 +842,30 @@ function syncBatchCtx() {
   });
 }
 
+function syncHideDeadBtn() {
+  const btn = $('#btn-hide-dead');
+  if (!btn) return;
+  const g = !state.q ? drillGroup() : null;
+  const scopeList = g ? g.children || [] : state.accounts || [];
+  const deadCount = scopeList.filter(isDeadOrCaptchaChild).length;
+  const suffix = deadCount > 0 ? ` (${deadCount})` : '';
+  btn.classList.toggle('is-on', state.hideDead);
+  if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', state.hideDead ? 'true' : 'false');
+  btn.textContent = `${state.hideDead ? '✓ ' : ''}隐藏死号/人机${suffix}`;
+}
+
 function renderAll() {
-  renderStats();
+  pruneSelection();
+  syncHideDeadBtn();
   syncBatchCtx();
   renderRows();
   renderJobs();
   const n = state.selected.size;
-  $('#sel-info').textContent = n ? `已选 ${n}` : '未选择（批量作用于当前可见行）';
+  const sel = $('#sel-info');
+  if (sel) {
+    sel.textContent = n ? `已选 ${n}` : '批量 · 当前可见';
+    sel.classList.toggle('active', n > 0);
+  }
 }
 
 /* ------------------------------- 日志 ------------------------------- */
@@ -858,7 +926,6 @@ async function loadAccounts() {
   state.treeData = state.serverTree ? data.tree : [];
   state.standaloneData = state.serverTree && Array.isArray(data.standalone) ? data.standalone : [];
   state.accounts = flattenResponse(data);
-  state.stats = data.stats || {};
   state.runtime = data.runtime || {};
   if (Array.isArray(data.jobs)) state.jobs = data.jobs;
 
@@ -883,11 +950,13 @@ async function loadInitialLogs() {
  * 用途不是装饰：配置里写着 edge 而下拉里没有 value="edge" 的 option 时，浏览器会把 select.value
  * 静默置空 —— 界面上就成了「模式是空的」，保存回去还会把 edge 洗掉。这里补齐 option 再赋值。 */
 const MODE_LABEL = {
-  sidecar: 'Sidecar 真实 Chrome（推荐）',
+  roxy: 'Roxy 指纹浏览器（推荐）',
+  sidecar: 'Sidecar 真实 Chrome',
   edge: 'edge（真实 Edge，CDP 接管）',
   chrome: 'Playwright 托管 Chrome',
   chromium: '内置 Chromium',
-  attach: '接入已有 CDP 端点'
+  attach: '接入已有 CDP 端点',
+  ads: 'AdsPower 指纹浏览器'
 };
 
 function applyBrowserMode(mode) {
@@ -911,6 +980,8 @@ async function loadConfig() {
   $('#cfg-concurrency').value = data.config.maxConcurrentInstances;
   applyBrowserMode(data.config.browserMode);
   $('#cfg-headless').checked = Boolean(data.config.headless);
+  if ($('#cfg-roxy-base')) $('#cfg-roxy-base').value = data.config.roxy?.baseUrl || '';
+  if ($('#cfg-roxy-key')) $('#cfg-roxy-key').value = data.config.roxy?.apiKey || '';
   $('#cfg-ads-base').value = data.config.adspower?.baseUrl || '';
   $('#cfg-ads-key').value = data.config.adspower?.apiKey || '';
   $('#cfg-proxy-upstream').value = data.config.proxy?.upstream || '';
@@ -958,13 +1029,18 @@ async function runFamilyAccept(id) {
   }
 }
 
-/** job 事件里 familyaccept 失败（异步执行完才失败）也要把 state 讲清楚 */
+/** job 事件里加入家庭（familyaccept）完成/失败提示 */
 function notifyJobOutcome(job) {
   if (!job || job.action !== 'familyaccept') return;
+  const accEmail = (state.accounts || []).find((a) => a.id === job.accountId)?.email || '';
+  if (job.state === 'done' && job.result?.state === 'joined') {
+    toast(`${accEmail ? `${accEmail} ` : ''}已成功加入家庭组`, 'ok');
+    return;
+  }
   if (job.state !== 'failed') return;
   const hint = familyStateHint(job.result);
   const detail = job.result?.detail || job.error || '';
-  const msg = `接受邀请失败：${[hint || '未返回 state', detail && truncate(detail, 80)].filter(Boolean).join(' · ')}`;
+  const msg = `${accEmail ? `[${accEmail}] ` : ''}加入家庭失败：${[hint || '未返回 state', detail && truncate(detail, 80)].filter(Boolean).join(' · ')}`;
   appendLog({ ts: Date.now(), level: 'error', msg });
   toast(msg, 'error');
 }
@@ -1178,7 +1254,7 @@ async function refreshDrawer(initial = false) {
 function redrawContainer() {
   const root = $('#drawer-container'), acc = drawerState.acc;
   if (!root || !acc || acc.id !== drawerState.id || acc.role !== 'master') return;
-  const html = containerMarkup(acc, drawerState.picker, state.jobs, esc, Boolean(drawerState.submitting));
+  const html = containerMarkup(acc, drawerState.picker, state.jobs, esc, Boolean(drawerState.submitting), { hideDead: state.hideDead });
   if (root.lastMarkup === html) return;
   root.innerHTML = root.lastMarkup = html;
   const all = $('[data-container-all]', root);
@@ -1239,7 +1315,7 @@ function drawerActions(acc) {
     b('focus', '置前')
   ];
 
-  const auth = [b('login', '登录'), b('verify', '核对'), b('chain', '链路'), b('proxy-check', '测代理')];
+  const auth = [b('login', '登录'), b('verify', '核对'), b('proxy-check', '测代理')];
   if (isChild && acc.parentId) {
     // 人机检测是子号凭据动作的准入闸：未过检的一切动作都会被门禁拦
     const scr = acc.screen?.state;
@@ -1252,11 +1328,17 @@ function drawerActions(acc) {
   const family = [];
   if (isChild) {
     const joined = inviteState === 'joined';
-    family.push(`<button class="btn mini" data-act="familyaccept" data-id="${esc(acc.id)}"${
-      joined ? ' disabled' : ''
-    } title="${esc(acceptTitleFor(inviteState))}">接受邀请</button>`);
+    if (acc.parentId) {
+      family.push(`<button class="btn mini" data-act="family" data-id="${esc(acc.id)}"${
+        joined ? ' disabled' : ''
+      } title="${esc(joined ? '已加入家庭组' : '连续执行：由所属母号发送邀请 → 本子号自动接受并加入家庭组')}">邀请并加入</button>`);
+    } else {
+      family.push(`<button class="btn mini" data-act="familyaccept" data-id="${esc(acc.id)}"${
+        joined ? ' disabled' : ''
+      } title="${esc(acceptTitleFor(inviteState))}">接受邀请</button>`);
+    }
   } else {
-    family.push(b('family', '邀请'));
+    family.push(b('family', '邀请并加入'));
   }
   if (isMaster) {
     family.push(`<button class="btn mini" data-adopt="${esc(acc.id)}">挂载子号</button>`);
@@ -1274,15 +1356,20 @@ function drawerActions(acc) {
 function drawerAgy(acc) {
   const agy = acc.agy || {};
   const hasRt = Boolean(agy.refreshToken);
-  const stateMap = {
-    clean: ['ok', '未封禁'],
-    banned: ['bad', '已封禁'],
-    unknown: ['dim', '未知']
-  };
-  const [cls, label] = hasRt ? stateMap[agy.state] || stateMap.unknown : ['dim', '未授权'];
+  const [cls, label] = !hasRt
+    ? ['dim', '未授权']
+    : agy.state === 'banned'
+      ? ['bad', '已封禁']
+      : agy.state === 'clean'
+        ? ['ok', '已授权 · 未封禁']
+        : ['ok', agy.checkedAt ? '已授权 · 探测未知' : '已授权'];
+  const authStat = agy.lastAuthStats;
   const meta = [
     agy.checkedAt ? `探测于 ${fmtTime(agy.checkedAt)}` : '',
-    !agy.checkedAt && agy.authorizedAt ? `授权于 ${fmtTime(agy.authorizedAt)}` : ''
+    !agy.checkedAt && agy.authorizedAt ? `授权于 ${fmtTime(agy.authorizedAt)}` : '',
+    authStat?.totalMs != null
+      ? `耗时 ${(authStat.totalMs / 1000).toFixed(1)}s · 请求 ${authStat.browserRequests ?? 0}+${(authStat.nodeCalls || []).length} 次`
+      : ''
   ].filter(Boolean).join(' · ');
   const btns = [
     `<button class="btn mini" data-act="agauth" data-id="${esc(acc.id)}" title="在本号已登录窗口里走官方 OAuth 同意流，自动拿 refresh token">授权</button>`,
@@ -1294,7 +1381,7 @@ function drawerAgy(acc) {
   ].join('');
   const rtPaste = `<div class="kv"><span class="k">RT</span><input class="agy-rt-input" placeholder="粘贴 refresh_token（有 RT 可跳过授权）" autocomplete="off"><button class="btn mini" data-agy-rt="${esc(acc.id)}">存</button></div>`;
   // 解锁（onboarding）状态：loadCodeAssist 控制面判据——unlocked/eligible/ineligible
-  const unlockMap = { unlocked: ['ok', '已解锁'], eligible: ['warn', '未解锁'], ineligible: ['bad', '不可解锁'], unknown: ['dim', '解锁?'] };
+  const unlockMap = { unlocked: ['ok', '已解锁'], eligible: ['warn', '未解锁'], ineligible: ['bad', '不可解锁'], unknown: ['dim', '解锁未知'] };
   const un = agy.unlock || {};
   const [uCls, uLabel] = un.state ? unlockMap[un.state] || unlockMap.unknown : ['dim', '解锁未测'];
   const unlockLine = hasRt
@@ -1302,10 +1389,10 @@ function drawerAgy(acc) {
       `<span class="desc" style="color:var(--dim);font-size:11px">${esc(un.detail || '')}${un.checkedAt ? ` · ${fmtTime(un.checkedAt)}` : ''}</span></div>`
     : '';
   // Cloud Shell 云检测（免授权）：disabled=云服务 TOS 封 / verify=验证门 / clean=正常
-  const shellMap = { clean: ['ok', '云服务正常'], verify: ['warn', '云待验证'], disabled: ['bad', '云服务已禁'], unknown: ['dim', '云服务?'] };
+  const shellMap = { clean: ['ok', '云服务正常'], verify: ['warn', '云待验证'], bound_phone: ['warn', '原号验证(跳过)'], disabled: ['bad', '云服务已禁'], unknown: ['dim', '云服务未知'] };
   const sh = agy.shell || {};
   const shellLine = sh.state
-    ? `<div class="state-line"><span class="chip chip-inspect ${shellMap[sh.state]?.[0] || 'dim'}">${shellMap[sh.state]?.[1] || '云服务?'}</span>` +
+    ? `<div class="state-line"><span class="chip chip-inspect ${shellMap[sh.state]?.[0] || 'dim'}">${shellMap[sh.state]?.[1] || '云服务未知'}</span>` +
       `<span class="desc" style="color:var(--dim);font-size:11px">${esc(sh.detail || '')}${sh.checkedAt ? ` · ${fmtTime(sh.checkedAt)}` : ''}</span></div>`
     : '';
   const body =
@@ -1540,8 +1627,49 @@ function renderDrawer(acc) {
 }
 
 
+async function inviteSelectedChildren(masterId, children) {
+  const list = (children || []).filter((c) => c && c.id && c.email);
+  if (!list.length) {
+    toast('请先勾选要邀请并加入的子号（不会自动作用于容器内全部子号）', 'warn');
+    return;
+  }
+  const childIds = list.map((c) => c.id);
+  const invitees = list.map((c) => String(c.email).trim().toLowerCase());
+  try {
+    const r = await api(`/api/accounts/${masterId}/family`, {
+      method: 'POST',
+      body: { params: { childIds, invitees, explicitInvitees: true } }
+    });
+    appendLog({ ts: Date.now(), level: 'info', msg: `已提交 邀请并加入（${list.length} 个所选子号）→ ${r.job?.id || ''}` });
+    toast(`已提交「邀请并加入」：${list.length} 个子号（母号邀请后将自动加入）`, 'ok');
+    scheduleRefresh(200);
+  } catch (e) {
+    appendLog({ ts: Date.now(), level: 'error', msg: `邀请并加入提交失败: ${e.message}` });
+    toast(`邀请并加入失败：${e.message}`, 'error');
+  }
+}
+
 async function runAction(id, act) {
   try {
+    if (act === 'family') {
+      const targetAcc = (state.accounts || []).find((a) => a.id === id) || (drawerState.id === id ? drawerState.acc : null);
+      if (targetAcc && roleOf(targetAcc) === 'child' && targetAcc.parentId) {
+        await inviteSelectedChildren(targetAcc.parentId, [targetAcc]);
+        return;
+      }
+      // 邀请并加入严格基于已勾选子号：优先抽屉「子号容器」勾选项，其次主表在当前母号子页的勾选项
+      let picked = [];
+      if (drawerState.id === id && drawerState.picker.parentId === id) {
+        const pickedIds = new Set(drawerState.picker.ids());
+        picked = (drawerState.acc?.containerChildren || []).filter((k) => pickedIds.has(k.id));
+      }
+      if (!picked.length) {
+        const g = findGroup(id);
+        if (g) picked = (g.children || []).filter((c) => state.selected.has(c.id));
+      }
+      await inviteSelectedChildren(id, picked);
+      return;
+    }
     if (act === 'familyaccept') {
       await runFamilyAccept(id);
       return;
@@ -1567,6 +1695,25 @@ async function runAction(id, act) {
 }
 
 async function runBatch(action) {
+  /* 邀请成员铁律：只邀请明确勾选的子号，绝不空选回落全表（防误邀容器内全部成员） */
+  if (action === 'family') {
+    const selectedAccs = (state.accounts || []).filter((a) => state.selected.has(a.id));
+    const selectedChildren = selectedAccs.filter((a) => roleOf(a) === 'child' && a.parentId);
+    if (!selectedChildren.length) {
+      toast('请先勾选要邀请并加入的子号（不会自动作用于容器内全部子号）', 'warn');
+      return;
+    }
+    try {
+      const r = await api('/api/batch', { method: 'POST', body: { action: 'family', ids: selectedChildren.map((c) => c.id) } });
+      appendLog({ ts: Date.now(), level: 'info', msg: `批量邀请并加入所选 ${selectedChildren.length} 个子号（入队 ${r.queued} 个母号任务）` });
+      toast(`已提交「邀请并加入」：${selectedChildren.length} 个子号（母号邀请后将自动加入）`, 'ok');
+      scheduleRefresh(200);
+    } catch (e) {
+      appendLog({ ts: Date.now(), level: 'error', msg: `邀请并加入失败: ${e.message}` });
+      toast(`邀请并加入失败：${e.message}`, 'error');
+    }
+    return;
+  }
   /* 作用域铁律：勾选用勾选；空选=当前可见行。绝不发空 ids 让服务端自作主张
      扩大到全部账号——钻取模型下那会穿过层级打到看不见的号（安全红线）。 */
   let ids = [...state.selected];
@@ -1576,11 +1723,6 @@ async function runBatch(action) {
     return;
   }
   const body = { action, ids };
-  const invitees = ($('#cfg-invitees')?.value || '')
-    .split(/[,;\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (action === 'family' || action === 'chain') body.invitees = invitees;
   try {
     const r = await api('/api/batch', { method: 'POST', body });
     appendLog({ ts: Date.now(), level: 'info', msg: `批量 ${action} 入队 ${r.queued}` });
@@ -2041,11 +2183,20 @@ function bind() {
       <td>${geo}</td>
       <td>${assignee}</td>
       <td>
-        <button class="btn mini" data-px-check-one="${px.id}">体检</button>
-        ${unassignBtn}
-        <button class="btn mini danger" data-px-del="${px.id}">删除</button>
+        <div class="actions">
+          <button class="btn mini" data-px-check-one="${px.id}">体检</button>
+          ${unassignBtn}
+          <button class="btn mini danger ghost" data-px-del="${px.id}">删除</button>
+        </div>
       </td>
     </tr>`;
+  }
+
+  function syncPoolSel() {
+    const el = $('#pool-sel');
+    if (!el) return;
+    el.textContent = poolSel.size ? `已选 ${poolSel.size} 条` : '未选择';
+    el.classList.toggle('active', poolSel.size > 0);
   }
 
   function renderPool(data) {
@@ -2056,11 +2207,12 @@ function bind() {
       `<span class="ps"><b>${data.assigned}</b>已分配</span>`,
       `<span class="ps"><b style="color:${data.bad ? 'var(--err)' : 'inherit'}">${data.bad}</b>失效</span>`
     ].join('');
+    if (data.total === 0 && $('#pool-import-box')) $('#pool-import-box').open = true;
     const tb = $('#pool-rows');
     tb.innerHTML = data.items.length
       ? data.items.map(poolRowHtml).join('')
-      : '<tr><td colspan="6" class="dim" style="text-align:center;padding:20px">池子是空的，点上面「批量导入代理」开始</td></tr>';
-    $('#pool-sel').textContent = poolSel.size ? `已选 ${poolSel.size} 条` : '未选择';
+      : '<tr><td colspan="6" class="dim" style="text-align:center;padding:24px">池子是空的，展开上方「批量导入代理」开始</td></tr>';
+    syncPoolSel();
   }
 
   async function loadPool() {
@@ -2176,7 +2328,7 @@ function bind() {
       else poolSel.delete(id);
     });
     $$('#pool-rows tr[data-pid]').forEach((tr) => tr.classList.toggle('px-checked', on));
-    $('#pool-sel').textContent = poolSel.size ? `已选 ${poolSel.size} 条` : '未选择';
+    syncPoolSel();
   };
 
   /* 行内事件委托：勾选 / 单条体检 / 单条解绑 / 单条删除 */
@@ -2187,7 +2339,7 @@ function bind() {
     if (c.checked) poolSel.add(id);
     else poolSel.delete(id);
     c.closest('tr')?.classList.toggle('px-checked', c.checked);
-    $('#pool-sel').textContent = poolSel.size ? `已选 ${poolSel.size} 条` : '未选择';
+    syncPoolSel();
   });
   $('#pool-rows').addEventListener('click', async (e) => {
     const chk = e.target.closest('[data-px-check-one]');
@@ -2242,6 +2394,18 @@ function bind() {
     loadAccounts();
   };
 
+  /* 隐藏死号 / 跳人机子号切换（默认开启） */
+  state.hideDead = safeStore.get('foogle-hide-dead', '1') !== '0';
+  if ($('#btn-hide-dead')) {
+    $('#btn-hide-dead').onclick = () => {
+      state.hideDead = !state.hideDead;
+      safeStore.set('foogle-hide-dead', state.hideDead ? '1' : '0');
+      pruneSelection();
+      renderAll();
+      redrawContainer();
+    };
+  }
+
   /* 钻取导航：进母号子页清选择（跨层批量事故保险丝），退回外层同理 */
   function enterMaster(id) {
     state.masterView = id;
@@ -2253,13 +2417,48 @@ function bind() {
     state.selected.clear();
     renderAll();
   }
-  window.__drill = { enterMaster, exitMaster }; // 调试/测试钩子
+  if (typeof window !== 'undefined') window.__drill = { enterMaster, exitMaster }; // 调试/测试钩子
+
+  /* 主题切换（浅色/深色）与底部任务日志栏折叠 */
+  const applyTheme = (theme) => {
+    const t = theme === 'light' ? 'light' : 'dark';
+    if (document.documentElement) document.documentElement.dataset.theme = t;
+    safeStore.set('foogle-theme', t);
+  };
+  applyTheme(safeStore.get('foogle-theme', 'dark'));
+  if ($('#btn-theme')) {
+    $('#btn-theme').onclick = () => {
+      const cur = document.documentElement?.dataset?.theme === 'light' ? 'light' : 'dark';
+      applyTheme(cur === 'light' ? 'dark' : 'light');
+    };
+  }
+
+  let dockCollapsed = safeStore.get('foogle-dock', 'open') === 'collapsed';
+  const applyDock = (collapsed) => {
+    dockCollapsed = Boolean(collapsed);
+    const layout = $('#accounts-layout');
+    const btn = $('#btn-toggle-dock');
+    if (layout) layout.classList.toggle('dock-collapsed', dockCollapsed);
+    if (btn) btn.textContent = dockCollapsed ? '展开' : '收起';
+    safeStore.set('foogle-dock', dockCollapsed ? 'collapsed' : 'open');
+  };
+  applyDock(dockCollapsed);
+  if ($('#btn-toggle-dock')) {
+    $('#btn-toggle-dock').onclick = () => applyDock(!dockCollapsed);
+  }
 
   /* 母号信息卡交互：动作/详情/挂载/解除全部走 sharedActionClick 契约，
      导入子号预设并锁定归属母号，面包屑返回外层 */
   $('#master-card').addEventListener('click', (e) => {
     if (e.target.closest('[data-back-masters]')) {
       exitMaster();
+      return;
+    }
+    const inv = e.target.closest('button[data-invite-selected]');
+    if (inv) {
+      const g = findGroup(inv.dataset.inviteSelected);
+      const picked = (g?.children || []).filter((c) => state.selected.has(c.id));
+      inviteSelectedChildren(inv.dataset.inviteSelected, picked);
       return;
     }
     const detail = e.target.closest('button[data-detail]');
@@ -2323,6 +2522,13 @@ function bind() {
     if (answer) { answerContainerJob(answer); return; }
     const batch = e.target.closest('button[data-container-action]');
     if (batch) { runContainerBatch(batch.dataset.containerAction); return; }
+    const inv = e.target.closest('button[data-container-invite]');
+    if (inv && drawerState.id && drawerState.picker.parentId === drawerState.id) {
+      const pickedIds = new Set(drawerState.picker.ids());
+      const picked = (drawerState.acc?.containerChildren || []).filter((k) => pickedIds.has(k.id));
+      inviteSelectedChildren(drawerState.id, picked);
+      return;
+    }
     const cp = e.target.closest('button[data-copy-key]');
     if (cp) {
       copyDrawerSecret(cp.dataset.copyKey);
@@ -2428,6 +2634,14 @@ function bind() {
       maxConcurrentInstances: Number($('#cfg-concurrency').value) || 3,
       browserMode: $('#cfg-mode').value,
       headless: $('#cfg-headless').checked,
+      ...($('#cfg-roxy-base')
+        ? {
+            roxy: {
+              baseUrl: $('#cfg-roxy-base').value.trim(),
+              apiKey: $('#cfg-roxy-key').value.trim()
+            }
+          }
+        : {}),
       adspower: {
         baseUrl: $('#cfg-ads-base').value.trim(),
         apiKey: $('#cfg-ads-key').value.trim()
