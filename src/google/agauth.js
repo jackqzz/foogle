@@ -9,6 +9,7 @@
  * ------------------------------------------------------------------ */
 
 import crypto from 'node:crypto';
+import { sameGoogleAccount } from '../util/gmail.js';
 import { buildAuthUrl, exchangeCode, verifyTokenEmail, AGY_REDIRECT_URI } from './antigravity.js';
 import { goto, clickFirst, fillFirst, shot } from './common.js';
 import { logger } from '../util/log.js';
@@ -183,7 +184,7 @@ export async function authorizeAntigravity(account, page, { timeoutMs = 120000, 
     /* 串号兜底（容器多签命门）：authuser 一旦被忽略，同意流静默落默认号——
        用 access_token 调 userinfo 验明正身，邮箱不符=拒存宁可失败 */
     const ver = await verifyTokenEmail(tok.accessToken, account).catch(() => ({ ok: false }));
-    if (ver.ok && ver.email && ver.email !== String(account.email).trim().toLowerCase()) {
+    if (ver.ok && ver.email && !sameGoogleAccount(ver.email, account.email)) {
       logger.warn(`[${account.email}] 授权串号！RT 归属 ${ver.email}，已拒存`);
       return { ok: false, detail: `授权串号：凭证归属 ${ver.email} 而非本号，已拒存（authuser=${authuser ?? 'default'} 未生效）` };
     }

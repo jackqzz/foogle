@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { sameGoogleAccount, canonGoogleEmail } from '../util/gmail.js';
 import { config, abs } from '../config.js';
 import { sleep, ensureDir, stamp, writeJsonAtomic } from '../util/fsx.js';
 import { logger } from '../util/log.js';
@@ -371,7 +372,7 @@ async function confirmLoggedIn(page, context, account) {
   }
   if (!email) email = String(probe.email || '').toLowerCase();
   const want = String(account.email || '').toLowerCase();
-  if (email && want && email !== want) {
+  if (email && want && !sameGoogleAccount(email, want)) {
     logger.warn(`[${account.email}] 页面看似已登录，但读到的是 ${email}，不判成功，继续等待`);
     return false;
   }
@@ -439,13 +440,13 @@ async function doFinalizeSuccess(page, context, account, outcome, fopts = {}) {
       // 容器（multi-sign-in）：authuser=0 通常是别人，账号一致性判据不适用——
       // 正确判据是账号出现在会话名单里（任意 authuser 位）。
       const jar = await readSignedInEmails(page).catch(() => []);
-      const inJar = jar.some((e) => e.email === String(account.email || '').toLowerCase());
+      const inJar = jar.some((e) => sameGoogleAccount(e.email, account.email));
       if (!inJar) {
         logger.warn(`[${account.email}] 收尾名单校验失败（jar: ${jar.map((e) => e.email).join(',') || '空'}），不落盘`);
         return { state: 'error', ok: false, resolved: false, detail: '登录后容器名单校验失败', email: '' };
       }
-      payload.authuser = jar.find((e) => e.email === String(account.email || '').toLowerCase())?.authuser;
-    } else if (post.loggedIn && post.email && post.email !== String(account.email || '').toLowerCase()) {
+      payload.authuser = jar.find((e) => sameGoogleAccount(e.email, account.email))?.authuser;
+    } else if (post.loggedIn && post.email && !sameGoogleAccount(post.email, account.email)) {
       logger.warn(`[${account.email}] 收尾发现账号不一致: ${post.email}，不落盘`);
       return { state: 'error', ok: false, resolved: false, detail: `登录后账号不一致: ${post.email}`, email: post.email };
     }
@@ -695,7 +696,7 @@ export async function watchForLogin(page, context, account, { pollMs = 3000, tim
     }
 
     if (loggedIn) {
-      if (!email || !want || email === want) {
+      if (!email || !want || sameGoogleAccount(email, want)) {
         logger.ok(`[${account?.email || want || '?'}] 监听命中：已登录（cookie 指纹通过${email ? `，页面邮箱 ${email}` : '，未读到页面邮箱'}）`);
         return { ok: true, loggedIn: true, email: email || want, waitedMs: waitedMs() };
       }
@@ -935,20 +936,20 @@ async function loginGoogleInner(account, page, context, opts = {}) {
     // 容器：判据 = 会话名单成员（authuser=0 多半是别的号，不能当判据；
     // 更不能登出别人——旧路径的「登错号就 logout+clearCookies」在容器里是团灭操作）
     const jar = await readSignedInEmails(page).catch(() => []);
-    if (jar.some((e) => e.email === account.email.toLowerCase())) {
-      logger.ok(`[${account.email}] 已在容器会话名单（authuser=${jar.find((e) => e.email === account.email.toLowerCase())?.authuser}），跳过登录`);
+    if (jar.some((e) => sameGoogleAccount(e.email, account.email))) {
+      logger.ok(`[${account.email}] 已在容器会话名单（authuser=${jar.find((e) => sameGoogleAccount(e.email, account.email))?.authuser}），跳过登录`);
       return finalizeSuccess(page, context, account, { state: 'logged_in', ok: true, detail: '容器内已登录（跳过）' }, fopts);
     }
     if (jar.length) logger.dim(`[${account.email}] 容器现有 ${jar.length} 个会话，本号不在列，走 AddSession 加号`);
   } else if (!addSession) {
     const pre = await probeLogin(page, context, { navigate: true });
-    if (pre.loggedIn && pre.email && pre.email === account.email.toLowerCase()) {
+    if (pre.loggedIn && pre.email && sameGoogleAccount(pre.email, account.email)) {
       logger.ok(`[${account.email}] 已处于登录态，跳过登录`);
       // 「已经登录、跳过」也是成功出口：以前这里裸 return，profile 明明登录着却从不写
       // storageState —— 正好解释了「db 里有成功记录、data/states/ 却是空的」。
       return finalizeSuccess(page, context, account, { state: 'logged_in', ok: true, detail: '已登录（跳过）' });
     }
-    if (pre.loggedIn && pre.email && pre.email !== account.email.toLowerCase()) {
+    if (pre.loggedIn && pre.email && !sameGoogleAccount(pre.email, account.email)) {
       logger.warn(`[${account.email}] 当前实例登录的是 ${pre.email}，先退出`);
       await logoutGoogle(page);
       await context.clearCookies().catch(() => {});
@@ -956,7 +957,7 @@ async function loginGoogleInner(account, page, context, opts = {}) {
     // cookie 看起来有效但读不到邮箱，做一次强校验
     logger.dim('  会话疑似有效但读不到邮箱，执行强校验');
     const again = await probeLogin(page, context, { navigate: true });
-    if (again.loggedIn && again.email === account.email.toLowerCase()) {
+    if (again.loggedIn && sameGoogleAccount(again.email, account.email)) {
       // 同上：强校验通过也是成功出口，必须落盘
       return finalizeSuccess(page, context, account, { state: 'logged_in', ok: true, detail: '已登录（强校验通过）' });
     }

@@ -159,6 +159,18 @@
 - `node scripts/test-parser.js` 114/114 · `node scripts/test-totp.js` 36/36（离线）
 - sidecar 模式在 macOS 真实拉起 Chrome 154 + CDP 接管已冒烟通过（2026-12-02）
 
+## 身份比对铁律：sameGoogleAccount（2026-12-03 naoki19730528 实证）
+
+**Gmail 用户名点号无意义**：`naoki.19730528@gmail.com ≡ naoki19730528@gmail.com`。
+Google 界面/probe/jar/userinfo 返回的是注册规范形态（常带点），导入文本常不带点——
+裸 `===` 比对会把**同一个号**误判「账号不一致」拒落盘（登录明明成功了却不存 storageState）。
+加号后缀同理无意义；googlemail.com ≡ gmail.com。
+
+凡 Google 侧取证邮箱 vs 库内账号邮箱的比对，**必须**走 `src/util/gmail.js#sameGoogleAccount`。
+已覆盖：login.js 收尾/预检/监听/容器名单、agauth 串号拒存、container-identity（浏览器内函数
+是内联同款逻辑——playwright 序列化不能闭包引用模块，两边必须同步改）、runner 核对/台账/
+familycancel。非 gmail 域不动点号（canonical 对它们是恒等 lowercase），所以全库通用零风险。
+
 ## 注意
 
 - `data/db.json` 明文存密码，不要提交到任何仓库

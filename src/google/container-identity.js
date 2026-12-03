@@ -17,13 +17,27 @@ export function unconfirmedSession(reason) {
 // address copied out of a query, footer, recovery email or account chooser.
 function activeAccountMarker(expected) {
   if (location.origin !== 'https://myaccount.google.com') return false;
+  /* Gmail 点号规范化内联版（playwright 序列化页面函数无法闭包引用 src/util/gmail.js——
+     两边逻辑必须一致：gmail 域去点去加号、googlemail→gmail；expected 在 Node 侧已规范化） */
+  const canon = (raw) => {
+    const s2 = String(raw || '').trim().toLowerCase();
+    const at = s2.lastIndexOf('@');
+    if (at <= 0) return s2;
+    let local = s2.slice(0, at);
+    let domain = s2.slice(at + 1);
+    if (domain === 'googlemail.com') domain = 'gmail.com';
+    if (domain !== 'gmail.com') return `${local}@${domain}`;
+    const plus = local.indexOf('+');
+    if (plus >= 0) local = local.slice(0, plus);
+    return `${local.replace(/\./g, '')}@${domain}`;
+  };
   const found = new Set();
   for (const el of document.querySelectorAll('a[role="button"][aria-label*="@"][href]')) {
     if (!el.closest('header, [role="banner"], #gb') || !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') continue;
     const link = new URL(el.href, location.href);
     if (link.origin !== 'https://accounts.google.com' || link.pathname !== '/SignOutOptions') continue;
     const emails = (el.getAttribute('aria-label') || '').match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || [];
-    for (const email of emails) found.add(email.toLowerCase());
+    for (const email of emails) found.add(canon(email));
   }
   if (!found.size) return false; // wait for the authenticated header to render
   if (found.size !== 1 || !found.has(expected)) return { matches: false };
@@ -35,8 +49,12 @@ function activeAccountMarker(expected) {
   return { matches: true, authuser: Number.isSafeInteger(+slot) ? +slot : null };
 }
 
+import { canonGoogleEmail } from '../util/gmail.js';
+
 export async function verifyContainerAccount(context, email) {
-  const expected = String(email || '').trim().toLowerCase();
+  /* 规范化后再进页面函数：Google 头部展示注册规范形态（常带点），
+     导入文本常不带点——裸比对会把同号误判「不在容器」（naoki19730528 实证） */
+  const expected = canonGoogleEmail(email);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(expected)) return unconfirmedSession('no_identity');
   let page;
   try {

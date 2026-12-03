@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { sameGoogleAccount } from './util/gmail.js';
 import { EventEmitter } from 'node:events';
 import { config } from './config.js';
 import { logger } from './util/log.js';
@@ -711,7 +712,7 @@ export class Runner {
       }
       const probe = await probeLogin(session.page, session.context, { navigate: true });
       if (probe.loggedIn) {
-        const same = !probe.email || probe.email === account.email.toLowerCase();
+        const same = !probe.email || sameGoogleAccount(probe.email, account.email);
         await patchAccount(account.id, {
           status: same ? 'logged_in' : 'error',
           statusDetail: same ? `会话有效 (cookie ${probe.cookies})` : `会话属于 ${probe.email}`,
@@ -937,7 +938,7 @@ export class Runner {
       return { ok: r0.ok, login: r0 };
     }
     const probe = await probeLogin(session.page, session.context, { navigate: true });
-    if (probe.loggedIn && (!probe.email || probe.email === account.email.toLowerCase())) return { ok: true, probe };
+    if (probe.loggedIn && (!probe.email || sameGoogleAccount(probe.email, account.email))) return { ok: true, probe };
     logger.warn(`[${account.email}] 会话无效，先执行登录`);
     const r = await loginGoogle(account, session.page, session.context);
     if (r.ok) {
@@ -1002,7 +1003,7 @@ export class Runner {
       const sent = results.filter((r) => r.ok).length;
       // 裸 family 也标 sent（原来只有 chain 标——子号 accept 依赖这个状态才合理排队）
       for (const r of results.filter((x) => x.ok)) {
-        const child = listAccounts().find((a) => String(a.email || '').toLowerCase() === String(r.invitee || '').toLowerCase() && a.parentId === account.id);
+        const child = listAccounts().find((a) => sameGoogleAccount(a.email, r.invitee) && a.parentId === account.id);
         if (child) await patchAccount(child.id, { inviteState: 'sent', lastCheckAt: Date.now() });
       }
       // 母号链路里由 doChainMaster 逐个成功子号 +1，这里不重复计（countStat:false）
@@ -1042,7 +1043,7 @@ export class Runner {
       await sleep(1200);
       const { entries } = await listFamilyEntries(session.page, { authuser: 0 });
       const want = (job?.params?.emails || []).map((e) => String(e).toLowerCase());
-      const targets = entries.filter((e) => e.kind === 'invitation' && (!want.length || want.includes(String(e.email).toLowerCase())));
+      const targets = entries.filter((e) => e.kind === 'invitation' && (!want.length || want.some((w) => sameGoogleAccount(w, e.email))));
       if (!targets.length) return { ok: true, detail: `无匹配待处理邀请（当前共 ${entries.filter((e) => e.kind === 'invitation').length} 条）`, entries };
       const results = [];
       for (const t of targets) {
@@ -1051,7 +1052,7 @@ export class Runner {
         logger[r.ok ? 'info' : 'warn'](`[${account.email}] 取消邀请 ${t.email || t.name}: ${r.ok ? '已取消' : '失败 ' + (r.errCode || r.error || '')}`);
         await sleep(1200);
         // 取消同时把子号 inviteState 打回 none
-        const child = listAccounts().find((a) => String(a.email || '').toLowerCase() === String(t.email).toLowerCase() && a.parentId === account.id);
+        const child = listAccounts().find((a) => sameGoogleAccount(a.email, t.email) && a.parentId === account.id);
         if (r.ok && child) await patchAccount(child.id, { inviteState: 'none', lastCheckAt: Date.now() });
       }
       const okN = results.filter((r) => r.ok).length;
@@ -1415,7 +1416,7 @@ export class Runner {
     const children = listAccounts()
       .filter((a) => a.parentId === account.id)
       .map((a) => {
-        const mine = jar.find((e) => e.email === a.email.toLowerCase());
+        const mine = jar.find((e) => sameGoogleAccount(e.email, a.email));
         return {
           email: a.email,
           inviteState: a.inviteState || 'none',
@@ -1633,7 +1634,7 @@ export class Runner {
         }
       } else {
         const probe = await probeLogin(session.page, session.context, { navigate: true });
-        const sameUser = !probe.email || String(probe.email).toLowerCase() === String(account.email).toLowerCase();
+        const sameUser = !probe.email || sameGoogleAccount(probe.email, account.email);
         if (!probe.loggedIn || !sameUser) {
           logger.warn(`[${account.email}] 会话无效（${probe.email || '未登录'}），先执行登录`);
           const auth = await this.ensureLoggedIn(account, session);
