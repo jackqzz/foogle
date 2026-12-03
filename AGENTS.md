@@ -462,3 +462,11 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
   ③ backToPhoneStep 不识 method 态，乱用 page.goBack()——单页挑战流里直接把页面导航没。
      修复：method 算退回成功（选方式归轮次开头管），goBack 仅 otherWay 点不动时的最后手段
 - 回归：`node scripts/sms-verify-retry-e2e.js` 6/6——一轮超时退款 + 二轮重选通关全链
+
+## smsbower 价格档位（2026-12-03 实证）
+
+- 同国同服务有**多档供应商价**（UK/go 实测 0.062/0.064/0.067 并存）——便宜档是低质供应商，
+  收不到 Google 短信是常态；平台默认先出便宜库存
+- **`minPrice` 是排低质档的开关**（文档原义"愿意支付的最低价"）：config.sms.minPrice=0.065
+  排除 0.062/0.064 命中 0.067 优质档。实证：带 minPrice 租号扣款精确 = 0.067
+- 设置页已暴露 minPrice 输入；maxPrice 仍留空（可靠性优先，不设顶——优质档断货就该报错而非降级）
