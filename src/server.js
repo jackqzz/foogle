@@ -1238,9 +1238,13 @@ const server = http.createServer(async (req, res) => {
       for (const acc of targets) {
         const rt = acc.agy?.refreshToken;
         if (!rt) { skipped.push({ email: acc.email, reason: '无 refreshToken（未跑过授权）' }); continue; }
+        /* 子号容器模型：全家同 IP——子号没带代理时回退母号的代理（与 doAgProbe/doAgAuth 同款；
+           否则 chainTunnel 拿 null exit 直接崩 host 读取，12-03 实证） */
+        const owner = acc.parentId ? getAccount(acc.parentId) : null;
+        const effAcc = !acc.proxy && owner?.proxy ? { ...acc, proxy: owner.proxy } : acc;
         let accessToken = '', expired = '';
         try {
-          const r = await refreshAccessToken(rt, acc, { timeoutMs: 12000 });
+          const r = await refreshAccessToken(rt, effAcc, { timeoutMs: 12000 });
           if (r.ok) {
             accessToken = r.accessToken;
             expired = new Date(Date.now() + (r.expiresIn || 3600) * 1000).toISOString();
