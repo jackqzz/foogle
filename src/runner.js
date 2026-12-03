@@ -1571,6 +1571,19 @@ export class Runner {
    * 子号侧：接受家庭邀请（幂等，已经在家庭里就是 joined）。
    * 先探登录，未登录 / 登错号才走 doLogin。
    */
+  /** 用户规则（2026-12-03）：接受邀请流程里登录卡人机/死号 = 账号已死 =
+   * 自动排队母号侧 familycancel 取消其家庭邀请，免得死邀请挂着占风控样本。 */
+  async autoCancelDeadChildInvite(account, why) {
+    const master = account?.parentId ? getAccount(account.parentId) : null;
+    if (!master) return;
+    try {
+      const job = this.submit({ accountId: master.id, action: 'familycancel', params: { emails: [account.email] } });
+      logger.info(`[${account.email}] ${why}——已自动排队取消其家庭邀请（job ${job?.id || '?'}）`);
+    } catch (e) {
+      logger.warn(`[${account.email}] 自动取消邀请入队失败: ${e.message}`);
+    }
+  }
+
   async doFamilyAccept(account, job) {
     const masterId = String(job?.params?.masterId || account.parentId || '');
     const { session, opened } = await this.ensureSession(account, 'familyaccept');
@@ -1589,7 +1602,8 @@ export class Runner {
           const auth = await this.ensureLoggedIn(account, session, { fresh: !opened });
           if (!auth.ok) {
             keepAlive = this.keepOnError();
-            return { ok: false, detail: `登录失败，未执行接受邀请: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
+            if (SCREEN_DEAD_STATES.has(auth.login?.state)) await this.autoCancelDeadChildInvite(account, `登录撞人机/死号(${auth.login?.state})`);
+          return { ok: false, detail: `登录失败，未执行接受邀请: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
           }
           const proof2 = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
           authuser = proof2?.ok && Number.isSafeInteger(proof2.authuser) ? proof2.authuser : null;
@@ -1611,7 +1625,8 @@ export class Runner {
               ok: false,
               detail: `登录失败，未接受邀请: ${auth.login?.detail || ''}`.slice(0, 300)
             });
-            return { ok: false, detail: `登录失败，未执行接受邀请: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
+            if (SCREEN_DEAD_STATES.has(auth.login?.state)) await this.autoCancelDeadChildInvite(account, `登录撞人机/死号(${auth.login?.state})`);
+          return { ok: false, detail: `登录失败，未执行接受邀请: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
           }
         }
       }
@@ -1643,6 +1658,7 @@ export class Runner {
         await setStatus(account.id, 'logged_in', `家庭邀请: ${r.detail}`);
       } else if (r.state === 'captcha') {
         await setStatus(account.id, 'captcha', r.detail);
+        await this.autoCancelDeadChildInvite(account, '接受邀请撞人机'); // 用户规则：死号自动踢出邀请列表
       }
       // unknown：保留现场，状态不动，交给人工
 
