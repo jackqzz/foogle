@@ -954,6 +954,9 @@ export class Runner {
   }
 
   async doFamily(account, job) {
+    if (account.parentId || account.role === 'child') {
+      return { ok: false, detail: '家庭邀请只能由母号发出——请对母号执行 family（批量端已自动重定向）' };
+    }
     const { session, opened } = await this.ensureSession(account, 'family');
     let keepAlive = false;
     try {

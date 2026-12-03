@@ -1243,6 +1243,17 @@ const server = http.createServer(async (req, res) => {
         targets = listAccounts({ status: body.status || undefined, q: body.q || undefined });
       }
       if (role) targets = filterByRole(targets, role);
+      /* family 只能由母号发出（2026-12-03 实证：子号跑 family 在容器窗空转、母号窗不动）。
+         勾了子号 → 自动重定向到其母号并去重——用户不需要理解内部模型，勾谁就请谁的母号。 */
+      if (action === 'family') {
+        const seen = new Set();
+        targets = targets.map((acc) => (acc.parentId ? getAccount(acc.parentId) : acc)).filter((acc) => {
+          if (!acc || acc.role !== 'master') return false;
+          if (seen.has(acc.id)) return false;
+          seen.add(acc.id);
+          return true;
+        });
+      }
       if (body.limit) targets = targets.slice(0, Number(body.limit));
       // 逐个入队：某个账号已经有同动作在跑就跳过它，不能因为一条重复把整批打回。
       // 全部都被判重复时回 409（带 existingJobId），调用方据此提示「已经在跑了」。
