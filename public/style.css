@@ -532,3 +532,41 @@ tr.px-checked td { background: rgba(88, 141, 255, 0.08); }
   color: var(--accent, #4c8dff);
 }
 .btn.mini.drill:hover { background: var(--accent, #4c8dff); color: #fff; }
+
+/* 踢出台账（抽屉家庭组分区） */
+.kick-list { margin-top: 8px; border-top: 1px dashed var(--line, #2a2f3a); padding-top: 6px; }
+.kick-head { font-size: 11px; color: var(--dim); margin-bottom: 4px; }
+.kick-row span:first-child { opacity: 0.75; }
+
+/* ---- 未纳管家庭成员区（母号子页） ---- */
+.unmanaged-box {
+  margin-top: 10px;
+  border: 1px dashed var(--line, #444);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.um-head {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.um-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  font-size: 12px;
+}
+.um-id {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.um-email {
+  font-family: monospace;
+}
+.um-ops {
+  display: flex;
+  gap: 6px;
+}

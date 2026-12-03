@@ -44,6 +44,21 @@ const state = {
 };
 
 /* ------------------------------- 工具 ------------------------------- */
+/** Gmail 身份规范化（与后端 src/util/gmail.js 同规，两边必须同步改）：
+ * gmail 域下去点+去加号后缀+googlemail≡gmail；非 gmail 域只小写。
+ * 用于成员邮箱↔子号邮箱对账——Google 界面显示注册时带点形态，裸比对会假阴性。 */
+const normEmail = (raw) => {
+  const s = String(raw || '').trim().toLowerCase();
+  const at = s.lastIndexOf('@');
+  if (at < 0) return s;
+  let local = s.slice(0, at);
+  let domain = s.slice(at + 1);
+  if (domain === 'googlemail.com') domain = 'gmail.com';
+  if (domain !== 'gmail.com') return s;
+  local = local.split('+')[0].replace(/\./g, '');
+  return `${local}@${domain}`;
+};
+
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -606,6 +621,8 @@ function renderMasterCard() {
   const box = $('#master-card');
   if (!box) return;
   const g = drillGroup();
+  const impBtn = $('#btn-import');
+  if (impBtn) impBtn.textContent = g ? '导入子号' : '导入账号';
   if (!g) {
     box.hidden = true;
     box.innerHTML = '';
@@ -630,7 +647,6 @@ function renderMasterCard() {
         <button class="btn mini" data-act="payments" data-id="${esc(m.id)}">关支付</button>
         <button class="btn mini" data-detail="${esc(m.id)}">详情</button>
         <span class="mc-sep"></span>
-        <button class="btn mini primary" data-import-child-master="${esc(m.email)}" title="导入子号并归属到当前母号">导入子号</button>
         <button class="btn mini" data-adopt="${esc(m.id)}" title="把未分组账号挂到本母号下">挂载子号</button>
         ${(g.children || []).length ? `<button class="btn mini" data-release="${esc(m.id)}" title="解除全部子号（变为未分组，不删除）">解除全部</button>` : ''}
       </div>
@@ -639,11 +655,61 @@ function renderMasterCard() {
   box.hidden = false;
 }
 
+/* --------------------------- 未纳管家庭成员（母号子页） ---------------------------
+ * 子号表格只显示系统纳管的子号；但家庭里可能有从未录入系统的成员。
+ * 钻取子页把它们单列一区——对账依据 inspect.memberRefs 邮箱，
+ * 剔除已被纳管的（在上面的表格里）和踢出台账里的（侦察可能滞后）。 */
+function renderUnmanaged() {
+  const box = $('#unmanaged-box');
+  if (!box) return;
+  const g = drillGroup();
+  if (!g || state.q) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  const m = g.master;
+  const refs = m.inspect?.family?.memberRefs || [];
+  const managed = new Set((g.children || []).map((c) => normEmail(c.email)));
+  const kicked = new Set((m.familyKicks || []).map((k) => normEmail(k.email)));
+  const rows = refs.filter((r) => {
+    const ne = normEmail(r.email);
+    if (ne && managed.has(ne)) return false;
+    if (ne && kicked.has(ne)) return false;
+    return true;
+  });
+  if (!rows.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = `
+    <div class="um-head">家庭成员 · 未纳管（${rows.length}）<span class="dim" style="font-weight:normal">——在家庭组里但系统没有凭据，补充后才能自动化</span></div>
+    ${rows
+      .map((r) => {
+        const email = (r.email || '').toLowerCase();
+        const idLine = email
+          ? `<span class="um-email">${esc(email)}</span>`
+          : '<span class="um-email dim">邮箱未采集（跑一遍核对可补）</span>';
+        return `<div class="um-row">
+          <span class="um-id">${idLine}<span class="dim" style="font-size:10px">${esc(r.name || '')}</span></span>
+          <span class="um-ops">
+            <button class="btn mini" data-um-supp="${esc(r.name || '')}" data-um-email="${esc(email)}" title="粘贴该成员账号凭据，纳管为本母号子号">补充纳管</button>
+            <button class="btn mini danger" data-um-kick="${esc(r.name || '')}" data-um-href="${esc(r.href || '')}" title="从家庭组移除（协议优先，全自动）">踢出</button>
+          </span>
+        </div>`;
+      })
+      .join('')}
+  `;
+  box.hidden = false;
+}
+
 function renderRows() {
   const tbody = $('#rows');
   const span = colKeys().length;
   const rows = buildRows();
   renderMasterCard();
+  renderUnmanaged();
   if (!rows.length) {
     const g = drillGroup();
     const msg =
@@ -1287,8 +1353,23 @@ function drawerInspect(acc) {
           })
           .join('')}</div>`
       : '';
+    /* 踢出台账：移除不可逆——谁被踢了/什么时候/走协议还是 UI 必须可回溯 */
+    const kicks = Array.isArray(acc.familyKicks) ? acc.familyKicks : [];
+    const kicksHtml = kicks.length
+      ? `<div class="kick-list"><div class="kick-head">踢出历史（${kicks.length}）</div>${kicks
+          .slice(0, 20)
+          .map(
+            (k) =>
+              `<div class="m kick-row"><span>${esc(k.email || k.name || k.memberId || '?')}${
+                k.name && k.email && k.name !== k.email ? `<span style="color:var(--dim);font-size:10px"> · ${esc(k.name)}</span>` : ''
+              }</span><span class="role-tag" title="${k.method === 'protocol' ? '协议注入移除' : 'UI 流程移除'}">${esc(
+                fmtTime(k.at)
+              )}${k.method === 'protocol' ? ' · 协议' : ''}</span></div>`
+          )
+          .join('')}</div>`
+      : '';
     familyHtml = `<div class="state-line"><span class="chip chip-inspect ${cls}">${label}</span>${shareChip}<span style="font-size:12px">${esc(cap)}</span></div>
-      <div class="desc" style="color:var(--dim);font-size:11px">${esc(f.detail || '')}</div>${members}`;
+      <div class="desc" style="color:var(--dim);font-size:11px">${esc(f.detail || '')}</div>${members}${kicksHtml}`;
   }
   secs.push(`<div class="drawer-sec"><div class="drawer-sec-title">家庭组<span style="display:flex;gap:8px;align-items:center">${f?.checkedAt ? `<span class="state-note">${esc(fmtTime(f.checkedAt))} 侦察</span>` : ''}<button class="btn mini" data-act="familysetup" data-id="${esc(acc.id)}" title="开启家庭组（无家庭则创建，本人为管理员）+ 开启 Google One 家庭共享（存储/AI 套餐共享给成员）">开启</button><button class="btn mini" data-import-child="${esc(acc.email)}" title="按 email----password----recovery----totp 格式导入子号并挂到本母号">导入子号</button></span></div>${familyHtml}</div>`);
 
@@ -1845,6 +1926,13 @@ function bind() {
 
   bindSupplement();
   $('#btn-import').onclick = () => {
+    /* 同一个按钮按层变形：钻进母号 = 导入子号（归属锁定），外层 = 导入母号。
+       单一入口杜绝"两个导入按钮并存"导致的错层导入事故 */
+    const dg = drillGroup();
+    if (dg && !state.q) {
+      openImportForChild(dg.master.email);
+      return;
+    }
     resetImportSteps({ keepText: true });
     /* 外层导入：层级铁律——子号必须从母号子页进，这里不提供「全部作为子号」。
        文本里写了结构（[母号]/缩进）的照旧，结构优先级高于选择器。 */
@@ -2156,17 +2244,27 @@ function bind() {
       exitMaster();
       return;
     }
-    const imp = e.target.closest('button[data-import-child-master]');
-    if (imp) {
-      openImportForChild(imp.dataset.importChildMaster);
-      return;
-    }
     const detail = e.target.closest('button[data-detail]');
     if (detail) {
       openDrawer(detail.dataset.detail);
       return;
     }
     sharedActionClick(e);
+  });
+
+  /* 未纳管家庭成员区：补充/踢出——masterId 就是当前钻取的母号 */
+  $('#unmanaged-box').addEventListener('click', (e) => {
+    const mid = state.masterView;
+    if (!mid) return;
+    const supp = e.target.closest('button[data-um-supp]');
+    if (supp) {
+      openSupplement(mid, supp.dataset.umSupp, supp.dataset.umEmail || '');
+      return;
+    }
+    const kick = e.target.closest('button[data-um-kick]');
+    if (kick) {
+      kickMember(mid, kick.dataset.umKick, kick.dataset.umHref || '', kick);
+    }
   });
 
   /* 行内交互（按钮） */

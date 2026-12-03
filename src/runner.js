@@ -1095,7 +1095,7 @@ export class Runner {
           const { removeMemberRpc } = await import('./google/family-proto.js');
           const rr = await removeMemberRpc(session.page, memberId, { authuser: 0 });
           if (rr.ok) {
-            r = { ok: true, detail: `协议移除成员 ${member.name || memberId}`, state: 'removed' };
+            r = { ok: true, detail: `协议移除成员 ${member.name || memberId}`, state: 'removed', method: 'protocol' };
             logger.ok(`[${account.email}] 协议移除成员 ${member.name || memberId}: 已移除`);
           } else {
             logger.warn(`[${account.email}] 协议移除失败（回落 UI 流程）: ${rr.errCode || rr.error || rr.snippet || ''}`.slice(0, 110));
@@ -1104,7 +1104,29 @@ export class Runner {
           logger.dim(`[${account.email}] 未解析到 memberId，走 UI 移除流程`);
         }
       }
-      if (!r) r = await removeFamilyMember(account, session.page, member, { dryRun: Boolean(job?.params?.dryRun) });
+      if (!r) {
+        r = await removeFamilyMember(account, session.page, member, { dryRun: Boolean(job?.params?.dryRun) });
+        if (r?.ok) r.method = 'ui';
+      }
+      /* 踢出台账：移除不可逆，必须可回溯（邮箱从侦察 memberRefs 富化，memberId 从 href 提取） */
+      if (r.ok && !job?.params?.dryRun) {
+        try {
+          const acc0 = getAccount(account.id);
+          const refs = acc0?.inspect?.family?.memberRefs || [];
+          const hit = refs.find((x) => x.name === member.name || (member.href && x.href === member.href)) || {};
+          const entry = {
+            email: hit.email || (String(member.name || '').includes('@') ? member.name : ''),
+            name: hit.name || member.name || '',
+            memberId: /\/g\/(\d+)/.exec(member.href || '')?.[1] || '',
+            at: Date.now(),
+            method: r.method || 'ui'
+          };
+          const kicks = [entry, ...(acc0?.familyKicks || [])].slice(0, 50);
+          await patchAccount(account.id, { familyKicks: kicks });
+        } catch (e) {
+          logger.dim(`[${account.email}] 踢出台账记账失败（不影响移除结果）: ${e.message}`);
+        }
+      }
       // 成功后重侦察家庭状态——成员名单/容量是 UI 决策依据，必须刷新
       if (r.ok && !job?.params?.dryRun) {
         try {

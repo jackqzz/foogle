@@ -263,6 +263,7 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     childrenProfileId: acc.childrenProfileId || '', // 母号专属：子号容器环境 id（无=未建）
     capacity: capOf(acc),
     inviteState: acc.inviteState || 'none',
+    familyKicks: Array.isArray(acc.familyKicks) ? acc.familyKicks.slice(0, 50) : [],
     inspect: acc.inspect || null, // 母号侦察：{family, payments, checkedAt}（login 成功自动跑，见 google/inspect.js）
     agy: acc.agy
       ? {

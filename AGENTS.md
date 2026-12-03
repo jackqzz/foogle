@@ -423,3 +423,16 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
 - **保留一处**：容器台账对账（runner.js ~1332，挂载子号名单匹配）——本质就是枚举全会话，
   操作者手动触发不进批量链
 - 未做（方向）：把发现的 authuser 槽位持久化进账号记录，后续单槽直连免复核
+
+## 层级铁律 v2（2026-12-03）：单一导入入口 + 未纳管成员区
+
+- **导入只有一个按钮**（顶栏「导入账号」），按钻取上下文变形：外层=导入母号（mastersOnly），
+  母号子页=导入子号（角色+归属双锁定，按钮文案变为「导入子号」）。母号信息卡不再单设导入按钮
+  ——两个入口并存是错层导入事故的温床（实证：zombocoe/christekus474 误成母号）
+- **母号降级为子号是运维事故修正，不走 adopt**（adopt 有 target_is_master 防御）：
+  停服改库 role/parentId/parentEmail，前提是该号名下无子号、无 childrenProfileId
+- **母号子页「未纳管家庭成员」区**（renderUnmanaged）：inspect.memberRefs 减去已纳管子号
+  减去 familyKicks 台账（侦察滞后于踢出，台账是对账真相源）。行内 补充纳管/踢出 直出，
+  masterId 取 state.masterView 而非 drawerState
+- **normEmail（前端）与 src/util/gmail.js（后端）同规**：gmail 域去点去加号 googlemail≡gmail，
+  两边必须同步改——成员↔子号对账的关联键
