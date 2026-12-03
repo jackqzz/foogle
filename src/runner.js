@@ -963,12 +963,20 @@ export class Runner {
         return { ok: false, detail: `登录失败，未执行邀请: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
       }
 
-      const invitees = (job?.params?.invitees?.length ? job.params.invitees : config.family?.invitees || [])
+      let invitees = (job?.params?.invitees?.length ? job.params.invitees : config.family?.invitees || [])
         .map((s) => String(s).trim())
         .filter(Boolean);
+      /* 无手填清单时默认邀请名下子号（2026-12-03 用户心智对齐：勾母号点邀请=请它自己的子号，
+         与 doChainMaster 的 autoInviteChildren 同语义；已 joined 的不重复请） */
+      if (!invitees.length && config.family?.autoInviteChildren !== false) {
+        invitees = listAccounts()
+          .filter((a) => a.parentId === account.id && String(a.inviteState || 'none') !== 'joined')
+          .map((a) => String(a.email || '').trim().toLowerCase())
+          .filter(Boolean);
+      }
       if (!invitees.length) {
         const overview = await readFamilyOverview(account, session.page);
-        return { ok: false, detail: '没有配置被邀请邮箱（家庭概况已读取）', overview };
+        return { ok: false, detail: '没有配置被邀请邮箱且名下无待邀请子号（家庭概况已读取）', overview };
       }
 
       const overview = await readFamilyOverview(account, session.page);
