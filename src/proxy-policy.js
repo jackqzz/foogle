@@ -17,7 +17,7 @@
  */
 
 /** 会提交凭据或改动账号状态的动作：默认必须走代理 */
-export const PROXY_REQUIRED_ACTIONS = ['login', 'chain', 'family', 'familyremove', 'familyaccept', 'familysetup', 'payments', 'qrdowngrade', 'agauth', 'agprobe', 'precheck', 'cloudcheck', 'shellunlock'];
+export const PROXY_REQUIRED_ACTIONS = ['login', 'chain', 'family', 'familyremove', 'familycancel', 'familyaccept', 'familysetup', 'payments', 'qrdowngrade', 'agauth', 'agprobe', 'precheck', 'cloudcheck', 'shellunlock'];
 
 /** 只读 / 本地动作：不碰凭据提交，不强制代理。
  *  watchlogin 监听人工登录、自身不导航也不提交凭据（ensureSession 用的是 'probe' 档） */

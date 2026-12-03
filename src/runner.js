@@ -49,7 +49,8 @@ export const ACTIONS = [
   'cloudcheck',
   'shellunlock',
   'childenv',
-  'precheck'
+  'precheck',
+  'familycancel',
 ];
 
 /* ------------------------------------------------------------------ *
@@ -602,6 +603,8 @@ export class Runner {
         return this.doFamilyAccept(account, job);
       case 'familysetup':
         return this.doFamilySetup(account);
+      case 'familycancel':
+        return this.doFamilyCancel(account, job);
       case 'payments':
         return this.doPayments(account);
       case 'probe':
@@ -1014,7 +1017,7 @@ export class Runner {
         ok: sent > 0,
         detail: results.map((r) => `${r.invitee}:${r.state}`).join(', ').slice(0, 300)
       });
-      keepAlive = sent === 0 && this.keepOnError();
+      keepAlive = true; // 母号窗一律留开：用户要实时盯操作纠错
       return {
         ok: sent > 0,
         detail: `邀请成功 ${sent}/${results.length}`,
@@ -1023,8 +1026,38 @@ export class Runner {
         keepOpen: keepAlive
       };
     } finally {
-      // 容器窗（session.profileOwner）永不自动关——共享工作台，只认显式 close
-      if (opened && !keepAlive && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 母号窗永不自动关：用户要实时盯操作纠错，只认显式 close
+    }
+  }
+
+  /** 取消待处理邀请：母号专属，协议直发。params.emails 指定要取消的邮箱；缺省=全部待处理。 */
+  async doFamilyCancel(account, job) {
+    if (account.parentId || account.role === 'child') return { ok: false, detail: '取消邀请只能由母号执行' };
+    const { session, opened } = await this.ensureSession(account, 'familycancel');
+    try {
+      const auth = await this.ensureLoggedIn(account, session);
+      if (!auth.ok) return { ok: false, detail: `登录失败: ${auth.login?.detail || ''}`, keepOpen: this.keepOnError() };
+      const { listFamilyEntries, cancelInvitationRpc } = await import('./google/family-proto.js');
+      await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+      await sleep(1200);
+      const { entries } = await listFamilyEntries(session.page, { authuser: 0 });
+      const want = (job?.params?.emails || []).map((e) => String(e).toLowerCase());
+      const targets = entries.filter((e) => e.kind === 'invitation' && (!want.length || want.includes(String(e.email).toLowerCase())));
+      if (!targets.length) return { ok: true, detail: `无匹配待处理邀请（当前共 ${entries.filter((e) => e.kind === 'invitation').length} 条）`, entries };
+      const results = [];
+      for (const t of targets) {
+        const r = await cancelInvitationRpc(session.page, t.id, { authuser: 0 });
+        results.push({ email: t.email || t.name, id: t.id, ok: Boolean(r.ok), detail: (r.errCode || r.error || '').slice(0, 80) });
+        logger[r.ok ? 'info' : 'warn'](`[${account.email}] 取消邀请 ${t.email || t.name}: ${r.ok ? '已取消' : '失败 ' + (r.errCode || r.error || '')}`);
+        await sleep(1200);
+        // 取消同时把子号 inviteState 打回 none
+        const child = listAccounts().find((a) => String(a.email || '').toLowerCase() === String(t.email).toLowerCase() && a.parentId === account.id);
+        if (r.ok && child) await patchAccount(child.id, { inviteState: 'none', lastCheckAt: Date.now() });
+      }
+      const okN = results.filter((r) => r.ok).length;
+      return { ok: okN > 0, detail: `取消 ${okN}/${results.length}`, results, keepOpen: true };
+    } finally {
+      // 母号窗一律留开：用户要实时盯操作纠错
     }
   }
 
@@ -1060,7 +1093,7 @@ export class Runner {
       return { ok: r.ok, detail: r.detail, state: r.state, keepOpen: keepAlive };
     } finally {
       // 容器窗（session.profileOwner）永不自动关——共享工作台，只认显式 close
-      if (opened && !keepAlive && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 母号窗永不自动关：用户要实时盯操作纠错，只认显式 close
     }
   }
 
@@ -1108,7 +1141,7 @@ export class Runner {
       return { ok, detail, create: c.state, sharing: s.state, keepOpen: keepAlive };
     } finally {
       // 容器窗（session.profileOwner）永不自动关——共享工作台，只认显式 close
-      if (opened && !keepAlive && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 母号窗永不自动关：用户要实时盯操作纠错，只认显式 close
     }
   }
 
@@ -1477,7 +1510,7 @@ export class Runner {
       return { ...r, ok: r.ok, state: r.state, counted: decision.countClosed, keepOpen: keepAlive };
     } finally {
       // 容器窗（session.profileOwner）永不自动关——共享工作台，只认显式 close
-      if (opened && !keepAlive && !session?.profileOwner) await closeSession(this.resolveSessionTarget(account).key).catch(() => {});
+      // 母号窗永不自动关：用户要实时盯操作纠错，只认显式 close
     }
   }
 

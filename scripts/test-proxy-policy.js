@@ -38,7 +38,7 @@ function check(name, fn) {
   }
 }
 
-const REQUIRED = ['login', 'chain', 'family', 'familyremove', 'familyaccept', 'familysetup', 'payments', 'qrdowngrade', 'agauth', 'agprobe', 'precheck', 'cloudcheck', 'shellunlock'];
+const REQUIRED = ['login', 'chain', 'family', 'familyremove', 'familycancel', 'familyaccept', 'familysetup', 'payments', 'qrdowngrade', 'agauth', 'agprobe', 'precheck', 'cloudcheck', 'shellunlock'];
 const READONLY = ['launch', 'close', 'verify', 'probe', 'warmup', 'watchlogin', 'childenv'];
 const ENABLED = { proxy: { requireForLogin: true } };
 const DISABLED = { proxy: { requireForLogin: false } };
