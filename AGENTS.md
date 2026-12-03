@@ -124,7 +124,16 @@
   "Member since X"=开通日；**续费日看同窗 YouTube Premium（同计费周期）**
 - evidence 数组留原文便于再校准；manage-membership 是懒加载 SPA 抓不到东西，别走那条路
 
-## 家庭成员移除 familyremove（2026-12-02 实证校准）
+## 家庭成员移除 familyremove（2026-12-03 协议化）
+
+**协议优先**（`family-proto.js#removeMemberRpc`）：rpcids=`Csu7b`，inner=
+`[[null,null,["v2",18,null,["googleaccount"]]],"<memberId>"]`，memberId=family/member/g/<id> 数字。
+逆向方法：UI 流程跑生产任务 + CDP 抓包器录 batchexecute（nynpwsqimyz 录链）→ 裸发复刻
+（kutvjtcqvwzn4 服务端复核真消失）。**免 rapt**——新鲜登录态本身即强认证（抓包 URL 里的
+rapt 参数是 UI 重验证门产物，非必需）；协议失败回落 UI 流程（自动过密码+TOTP 门）。
+memberId 解析：href 末段优先，缺 href 用 listFamilyEntries 按名字/邮箱匹配。
+
+### 旧 UI 流程（兜底路径，2026-12-02 实证校准）
 
 - 流程：details 页成员锚点 `family/member/g/<id>` → 成员页点 Remove member → **重验证门**
   （challenge/pwd → challenge/totp，rapt 有效期内部分或全部跳过）→ `family/remove/g/<id>` 确认页点 Remove

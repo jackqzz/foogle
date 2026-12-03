@@ -81,6 +81,40 @@ export async function cancelInvitationRpc(page, invitationId, { authuser = 0 } =
   }, { invitationId, authuser }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 100) }));
 }
 
+/** 移除家庭成员。rpcids=Csu7b（2026-12-03 现场抓包逆向：UI 确认页点击"Remove"时 firing 的真实 mutation，
+ * naoki19730528 家庭实证——nynpwsqimyz 走 UI 录链、kutvjtcqvwzn4 裸发协议复核服务端真消失）。
+ * inner payload: [[null,null,["v2",18,null,["googleaccount"]]],"<memberId>"]
+ * memberId = family/member/g/<id> 里的数字（listFamilyEntries 的 entries[].id 或 href 末段）。
+ * rapt 说明：抓包 URL 带 rapt 参数（UI 重验证门的产物），但**裸发实测成功**——
+ * 新鲜登录态本身即强认证，服务端不强制 rapt；万一账号态 stale 被拒（无成功载荷），
+ * 调用方回落 UI 流程（那边自动过密码+TOTP 重验证门）。 */
+export async function removeMemberRpc(page, memberId, { authuser = 0 } = {}) {
+  return page.evaluate(async ({ memberId, authuser }) => {
+    const base = 'https://myaccount.google.com';
+    const html = await (await fetch(`${base}/u/${authuser}/family/details?hl=en`, { credentials: 'include' })).text();
+    const at = html.match(/"SNlM0e":"([^"]+)"/)?.[1];
+    const fSid = html.match(/"FdrFJe":"([^"]+)"/)?.[1];
+    const bl = html.match(/"cfb2h":"([^"]+)"/)?.[1];
+    if (!at) return { ok: false, error: '无 at 令牌（会话死/未登录）' };
+    const inner = [[null, null, ['v2', 18, null, ['googleaccount']]], String(memberId)];
+    const outer = [[['Csu7b', JSON.stringify(inner), null, 'generic']]];
+    const qs = new URLSearchParams({
+      rpcids: 'Csu7b', 'source-path': `/family/remove/g/${memberId}`,
+      'f.sid': fSid || '', bl: bl || '', hl: 'en', 'soc-app': '1', 'soc-platform': '1', 'soc-device': '2'
+    });
+    const body = 'f.req=' + encodeURIComponent(JSON.stringify(outer)) + '&at=' + encodeURIComponent(at) + '&';
+    const r = await fetch(`${base}/_/AccountSettingsUi/data/batchexecute?${qs}`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body
+    });
+    const text = await r.text();
+    /* 成功载荷形状："wrb.fr","Csu7b","[[["AKctkz...==",300]]]"——必须见到 wrb.fr 非 null 载荷 */
+    const hasResult = /"wrb\.fr","Csu7b","[^n]/.test(text);
+    const errCode = text.match(/null,null,null,\[(\d+)\]/)?.[1];
+    return { ok: r.status === 200 && !errCode && hasResult, status: r.status, errCode, snippet: text.slice(0, 200) };
+  }, { memberId: String(memberId), authuser }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 100) }));
+}
+
 /** 子号侧：接受家庭邀请。rpcids=SZ903d（2026-12-03 现场抓包逆向，gabouerfritz 实证进组）。
  * 链路（两段都实证过）：
  *   1. pendinginvitations 服务端 HTML 里有邀请卡片，Join href 指向

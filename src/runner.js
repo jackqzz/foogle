@@ -1076,7 +1076,35 @@ export class Runner {
         keepAlive = this.keepOnError();
         return { ok: false, detail: `登录失败，未执行移除: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
       }
-      const r = await removeFamilyMember(account, session.page, member, { dryRun: Boolean(job?.params?.dryRun) });
+      /* 协议优先（2026-12-03 逆向实证：Csu7b 一次到位、免 rapt——新鲜登录态即强认证）：
+         memberId 从 href 末段提取，缺 href 时用名单解析按名字/邮箱找回；
+         协议失败（stale 会话可能要 rapt）回落 UI 流程——那边自动过密码+TOTP 重验证门。 */
+      let r = null;
+      if (!job?.params?.dryRun) {
+        let memberId = /\/g\/(\d+)/.exec(member.href || '')?.[1] || '';
+        if (!memberId) {
+          try {
+            const { listFamilyEntries } = await import('./google/family-proto.js');
+            const { entries } = await listFamilyEntries(session.page, { authuser: 0 });
+            const hit = (entries || []).find((e) => e.kind === 'member' &&
+              (sameGoogleAccount(e.email, member.name) || e.name === member.name));
+            if (hit) memberId = hit.id;
+          } catch { /* 解析失败就走 UI */ }
+        }
+        if (memberId) {
+          const { removeMemberRpc } = await import('./google/family-proto.js');
+          const rr = await removeMemberRpc(session.page, memberId, { authuser: 0 });
+          if (rr.ok) {
+            r = { ok: true, detail: `协议移除成员 ${member.name || memberId}`, state: 'removed' };
+            logger.ok(`[${account.email}] 协议移除成员 ${member.name || memberId}: 已移除`);
+          } else {
+            logger.warn(`[${account.email}] 协议移除失败（回落 UI 流程）: ${rr.errCode || rr.error || rr.snippet || ''}`.slice(0, 110));
+          }
+        } else {
+          logger.dim(`[${account.email}] 未解析到 memberId，走 UI 移除流程`);
+        }
+      }
+      if (!r) r = await removeFamilyMember(account, session.page, member, { dryRun: Boolean(job?.params?.dryRun) });
       // 成功后重侦察家庭状态——成员名单/容量是 UI 决策依据，必须刷新
       if (r.ok && !job?.params?.dryRun) {
         try {
