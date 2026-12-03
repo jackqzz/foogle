@@ -360,3 +360,14 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
   选择页**点第二项 SMS**（用户实证指示）→ 原生 SMS 表单即可提交，武装链只是无插件兜底
 - 插件在 QR 页注入悬浮按钮「⚡ 一键降级到短信选择框」——DOM 可找可点，是降级入口
 - 实证：选择页点 SMS → smsbower 取号填入 → **6 秒收到码** → 提交 → state=clean 解锁
+
+## scanless 槽位取证（2026-12-03，废逐槽扫描）
+
+- **逐槽扫描（readSignedInEmails 遍历 /u/0../u/7）= 全部会话串门**，N 个子号批量任务扫 N 遍，
+  死号连坐风险——用户实锤痛恨。容器窗轮巡切换的可见症状就是它
+- **替代**：`verifyContainerAccount(context, email)`（container-identity.js）——`myaccount?authuser=<email>`
+  单导航 + marker 复核：活会话准确路由直达本槽；回落默认槽/登录页 = 无会话。**全程零串门**
+- 已清扫：ensureLoggedIn / doFamilyAccept / payments / doProbe / doShellUnlock / doCloudCheck 容器分支
+- **保留一处**：容器台账对账（runner.js ~1332，挂载子号名单匹配）——本质就是枚举全会话，
+  操作者手动触发不进批量链
+- 未做（方向）：把发现的 authuser 槽位持久化进账号记录，后续单槽直连免复核

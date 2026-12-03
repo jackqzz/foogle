@@ -905,9 +905,11 @@ export class Runner {
   async ensureLoggedIn(account, session, { fresh = false } = {}) {
     const target = this.resolveSessionTarget(account);
     if (target.container) {
-      // 容器子号：判据 = 会话名单成员，缺失则 AddSession 补登（绝不能走单号 logout 路径）
-      const jar = await readSignedInEmails(session.page).catch(() => []);
-      if (jar.some((e) => e.email === account.email.toLowerCase())) return { ok: true, jar };
+      /* scanless 成员判定（2026-12-03 废扫描）：逐槽扫描 = 全部会话串门连坐风险。
+         authuser=email 单导航 + marker 复核：活会话直达本槽；回落/登录页 = 无会话，补登。 */
+      const { verifyContainerAccount } = await import('./google/container-identity.js');
+      const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+      if (proof?.ok) return { ok: true, authuser: Number.isSafeInteger(proof.authuser) ? proof.authuser : null };
       logger.warn(`[${account.email}] 容器内无本号会话，执行 AddSession 补登`);
       const page = await this.workPage(session, fresh);
       const r0 = await loginGoogle(account, page, session.context, {
@@ -1151,13 +1153,14 @@ export class Runner {
       const target = this.resolveSessionTarget(account);
       let url = 'https://shell.cloud.google.com/?hl=en';
       if (target.container) {
-        const jar = await readSignedInEmails(session.page).catch(() => []);
-        const mine = jar.find((e) => e.email === account.email.toLowerCase());
-        if (!mine) {
+        // scanless 槽位取证（废扫描）
+        const { verifyContainerAccount } = await import('./google/container-identity.js');
+        const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+        if (!proof?.ok || !Number.isSafeInteger(proof.authuser)) {
           keepAlive = Boolean(opened);
-          return { ok: false, detail: `不在容器会话名单（${jar.length} 个会话），无法以本号身份访问`, keepOpen: keepAlive };
+          return { ok: false, detail: '不在容器会话（scanless 单导航复核），无法以本号身份访问', keepOpen: keepAlive };
         }
-        url += `&authuser=${mine.authuser}`;
+        url += `&authuser=${proof.authuser}`;
       }
       const page = await this.workPage(session, !opened);
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
@@ -1195,13 +1198,14 @@ export class Runner {
       const target = this.resolveSessionTarget(account);
       let url = 'https://shell.cloud.google.com/?hl=en';
       if (target.container) {
-        const jar = await readSignedInEmails(session.page).catch(() => []);
-        const mine = jar.find((e) => e.email === account.email.toLowerCase());
-        if (!mine) {
+        // scanless 槽位取证（废扫描）
+        const { verifyContainerAccount } = await import('./google/container-identity.js');
+        const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+        if (!proof?.ok || !Number.isSafeInteger(proof.authuser)) {
           keepAlive = Boolean(opened);
-          return { ok: false, detail: `不在容器会话名单（${jar.length} 个会话），无法以本号身份访问`, keepOpen: keepAlive };
+          return { ok: false, detail: '不在容器会话（scanless 单导航复核），无法以本号身份访问', keepOpen: keepAlive };
         }
-        url += `&authuser=${mine.authuser}`;
+        url += `&authuser=${proof.authuser}`;
       }
       const page = await this.workPage(session, !opened);
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
@@ -1415,8 +1419,12 @@ export class Runner {
       const target = this.resolveSessionTarget(account);
       let payOpts = {};
       if (target.container) {
-        const jar = auth.jar || (await readSignedInEmails(session.page).catch(() => []));
-        const au = jar.find((e) => e.email === account.email.toLowerCase())?.authuser;
+        let au = Number.isSafeInteger(auth.authuser) ? auth.authuser : null;
+        if (au == null) {
+          const { verifyContainerAccount } = await import('./google/container-identity.js');
+          const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+          au = proof?.ok && Number.isSafeInteger(proof.authuser) ? proof.authuser : null;
+        }
         if (au == null) {
           keepAlive = this.keepOnError();
           return { ok: false, detail: '容器名单里找不到本号 authuser，拒绝执行关支付（防误关 authuser=0）', keepOpen: keepAlive };
@@ -1452,14 +1460,16 @@ export class Runner {
       if (target.container) {
         // 容器子号：probeLogin 读的是 authuser=0——子号判据只能是名单成员；
         // 家庭/付款侦察是母号侧职责，子号页按 authuser=0 导航会看错号，跳过。
-        const jar = await readSignedInEmails(session.page).catch(() => []);
-        const mine = jar.find((e) => e.email === account.email.toLowerCase());
+        // scanless 成员判定（废扫描，同 ensureLoggedIn）
+        const { verifyContainerAccount } = await import('./google/container-identity.js');
+        const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+        const au = proof?.ok && Number.isSafeInteger(proof.authuser) ? proof.authuser : null;
         await patchAccount(account.id, {
           lastCheckAt: Date.now(),
-          status: mine ? 'logged_in' : 'logged_out',
-          statusDetail: mine ? `容器会话有效 (authuser=${mine.authuser})` : `不在容器名单（${jar.length} 个会话）`
+          status: proof?.ok ? 'logged_in' : 'logged_out',
+          statusDetail: proof?.ok ? `容器会话有效 (authuser=${au})` : '不在容器会话（scanless 单导航复核）'
         });
-        return { ok: true, detail: '容器探测完成', jar, authuser: mine?.authuser ?? null };
+        return { ok: true, detail: '容器探测完成', authuser: au };
       }
       const auth = await probeLogin(session.page, session.context, { navigate: true });
       const fam = auth.loggedIn ? await readFamilyOverview(account, session.page) : null;
@@ -1508,17 +1518,20 @@ export class Runner {
       const target = this.resolveSessionTarget(account);
       let authuser = null;
       if (target.container) {
-        // 容器子号：名单成员 + 记住 authuser 位（接受邀请页按它寻址）
-        const jar = await readSignedInEmails(session.page).catch(() => []);
-        authuser = jar.find((e) => e.email === account.email.toLowerCase())?.authuser ?? null;
+        /* scanless 槽位取证（2026-12-03 废扫描）：逐槽 /u/N 扫描 = 全部会话串门，
+           N 个子号扫 N 遍，死号连坐风险——登录路径已废，这里同款替换。
+           authuser=email 单导航：活会话准确路由直达本槽，无会话回落默认槽由 marker 复核识别。 */
+        const { verifyContainerAccount } = await import('./google/container-identity.js');
+        const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+        authuser = proof?.ok && Number.isSafeInteger(proof.authuser) ? proof.authuser : null;
         if (authuser == null) {
           const auth = await this.ensureLoggedIn(account, session, { fresh: !opened });
           if (!auth.ok) {
             keepAlive = this.keepOnError();
             return { ok: false, detail: `登录失败，未执行接受邀请: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
           }
-          const jar2 = await readSignedInEmails(session.page).catch(() => []);
-          authuser = jar2.find((e) => e.email === account.email.toLowerCase())?.authuser ?? null;
+          const proof2 = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+          authuser = proof2?.ok && Number.isSafeInteger(proof2.authuser) ? proof2.authuser : null;
           if (authuser == null) {
             keepAlive = this.keepOnError();
             return { ok: false, detail: '补登后仍不在容器名单，放弃接受邀请', keepOpen: keepAlive };
