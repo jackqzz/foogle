@@ -465,7 +465,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const dryRun = body.dryRun === true || body.dryRun === '1' || body.dryRun === 'true';
       // 解析 / 校验 / 冲突判定全在 store.js：这里只透传（含 dryRun 选项）
-      const result = await importAccounts(body.text, body.defaults || {}, { dryRun });
+      const result = await importAccounts(body.text, body.defaults || {}, { dryRun, mastersOnly: body.mastersOnly === true });
       let proxyAssign = null;
       if (!dryRun && result.added > 0) {
         /* 导入成功自动从代理池补齐：不止新号，历史上没分到代理的号也一起补

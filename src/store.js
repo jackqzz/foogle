@@ -1193,6 +1193,11 @@ function emptyPasswordWarn(acc) {
  */
 export async function importAccounts(text, defaults = {}, opts = {}) {
   const dryRun = Boolean(opts && opts.dryRun);
+  /* mastersOnly：外层母号列表导入专用。钻取层级纪律——外层只许产母号，
+     行内结构里的子号行（缩进/段属/parentEmail）一律跳过并明示，
+     子号必须进对应母号的子号页导入（2026-12-03 用户裁决） */
+  const mastersOnly = Boolean(opts && opts.mastersOnly);
+  if (mastersOnly) defaults = { ...defaults, role: 'master', parentEmail: '' };
   const cap = defaultCapacity();
   const parsed = parseImportText(text);
 
@@ -1235,6 +1240,17 @@ export async function importAccounts(text, defaults = {}, opts = {}) {
       }
       if (r.role === 'child' || prev.role === 'child') {
         warn(r.line, r.email, 'duplicate_child', '重复出现的账号，已合并字段');
+      }
+    }
+
+    /* mastersOnly：行内结构子号（显式 child / 带 parentEmail 且非显式 master）标死跳过 */
+    if (mastersOnly) {
+      for (const r of merged) {
+        if (r.dead) continue;
+        if (r.role === 'child' || (r.parentEmail && r.role !== 'master')) {
+          r.dead = 'masters_only';
+          warn(r.line, r.email, 'masters_only', '外层导入只收母号——该行按结构是子号已跳过，请进对应母号的子号页导入');
+        }
       }
     }
 
@@ -1291,7 +1307,12 @@ export async function importAccounts(text, defaults = {}, opts = {}) {
     const outcome = new Map();
     for (const r of order) {
       if (r.dead) {
-        outcome.set(r.email, 'error');
+        if (r.dead === 'masters_only') {
+          outcome.set(r.email, 'skipped');
+          result.skipped++;
+        } else {
+          outcome.set(r.email, 'error');
+        }
         continue;
       }
       const id = idForEmail(r.email);

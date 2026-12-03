@@ -1002,9 +1002,15 @@ function openImportForChild(masterEmail) {
   resetImportSteps({ keepText: true });
   state.importCtx = 'child';
   const roleSel = $('#import-role');
+  roleSel.closest('label').hidden = false;
   const childOpt = [...roleSel.options].find((o) => o.value === 'child');
   if (childOpt) childOpt.hidden = false;
   roleSel.value = 'child';
+  const note = $('#imp-ctx-note');
+  if (note) {
+    note.textContent = '归属已锁定为当前母号——这批账号将全部作为它的子号';
+    note.hidden = false;
+  }
   syncImportRoleUI();
   const sel = $('#import-parent');
   if (sel) sel.value = masterEmail;
@@ -1719,7 +1725,7 @@ async function doPreview({ silent = false } = {}) {
   try {
     const r = await api('/api/accounts/import', {
       method: 'POST',
-      body: { text, defaults: importDefaults(), dryRun: true }
+      body: { text, defaults: importDefaults(), dryRun: true, mastersOnly: state.importCtx === 'outer' }
     });
     state.preview = r;
     const hasGroups = Array.isArray(r.groups);
@@ -1783,7 +1789,7 @@ async function doImport() {
   try {
     const r = await api('/api/accounts/import', {
       method: 'POST',
-      body: { text, defaults: importDefaults(), dryRun: false }
+      body: { text, defaults: importDefaults(), dryRun: false, mastersOnly: state.importCtx === 'outer' }
     });
     const conflicts = Array.isArray(r.conflicts) ? r.conflicts.length : 0;
     const added = pickNum(r.added, 0);
@@ -1845,11 +1851,17 @@ function bind() {
     state.importCtx = 'outer';
     const roleSel = $('#import-role');
     roleSel.disabled = false;
-    const childOpt = [...roleSel.options].find((o) => o.value === 'child');
-    if (childOpt) childOpt.hidden = true;
-    if (roleSel.value === 'child') roleSel.value = '';
+    roleSel.value = 'master';
+    /* 外层=只收母号：角色选择器整行隐藏（没有可选项），
+       行内结构子号会被服务端 mastersOnly 跳过并在预览里点名 */
+    roleSel.closest('label').hidden = true;
+    $('#import-parent-row').hidden = true;
     $('#import-parent').disabled = false;
-    syncImportRoleUI();
+    const note = $('#imp-ctx-note');
+    if (note) {
+      note.textContent = '外层导入只收母号：文本里的子号行（缩进/段属结构）会被跳过并点名——子号请进母号子页导入';
+      note.hidden = false;
+    }
     $('#modal-import').hidden = false;
     $('#import-text').focus();
   };
