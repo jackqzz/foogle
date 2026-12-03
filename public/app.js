@@ -678,13 +678,15 @@ function renderUnmanaged() {
     if (ne && kicked.has(ne)) return false;
     return true;
   });
-  if (!rows.length) {
+  /* 踢出台账与未纳管区同居一箱：移除不可逆，谁被踢/何时/协议还是 UI 必须一眼可回溯 */
+  const kicks = Array.isArray(m.familyKicks) ? m.familyKicks : [];
+  if (!rows.length && !kicks.length) {
     box.hidden = true;
     box.innerHTML = '';
     return;
   }
-  box.innerHTML = `
-    <div class="um-head">家庭成员 · 未纳管（${rows.length}）<span class="dim" style="font-weight:normal">——在家庭组里但系统没有凭据，补充后才能自动化</span></div>
+  const umHtml = rows.length
+    ? `<div class="um-head">家庭成员 · 未纳管（${rows.length}）<span class="dim" style="font-weight:normal">——在家庭组里但系统没有凭据，补充后才能自动化</span></div>
     ${rows
       .map((r) => {
         const email = (r.email || '').toLowerCase();
@@ -699,8 +701,23 @@ function renderUnmanaged() {
           </span>
         </div>`;
       })
-      .join('')}
-  `;
+      .join('')}`
+    : '';
+  const kickHtml = kicks.length
+    ? `<div class="um-head" style="margin-top:${rows.length ? '10px' : '0'}">踢出历史（${kicks.length}）</div>
+    ${kicks
+      .slice(0, 20)
+      .map(
+        (k) =>
+          `<div class="um-row kick-row"><span class="um-id"><span class="um-email" style="text-decoration:line-through;opacity:.75">${esc(
+            k.email || k.name || k.memberId || '?'
+          )}</span><span class="dim" style="font-size:10px">${esc(k.name && k.name !== k.email ? k.name : '')}</span></span><span class="role-tag" title="${
+            k.method === 'protocol' ? '协议注入移除' : 'UI 流程移除'
+          }">${esc(fmtTime(k.at))} · ${k.method === 'protocol' ? '协议' : 'UI'}</span></div>`
+      )
+      .join('')}`
+    : '';
+  box.innerHTML = umHtml + kickHtml;
   box.hidden = false;
 }
 
