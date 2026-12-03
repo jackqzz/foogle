@@ -72,10 +72,17 @@ export async function verifyContainerAccount(context, email) {
       /* 人机墙甄别（用户规则 2026-12-03）：recaptcha 挑战路径是确定性判据；
          其余验证墙用复合判据——「Verify it's you/验证是您本人」+ 无可见密码框 + 已渲染。
          与 login.js classify 同规则两处独立实现：此处是 scanless 取证层，
-         判 captcha 后 doLogin 走死号档案而不是笼统「待核对」（hadija/samia 实证）。 */
-      if (/\/challenge\/recaptcha/.test(landing0.pathname)) {
-        return { ok: false, state: 'captcha', reason: 'captcha', detail: '命中 reCAPTCHA 人机验证墙（scanless 取证）' };
-      }
+         判 captcha 后 doLogin 走死号档案而不是笼统「待核对」（hadija/samia 实证）。
+
+         墙归属判别（2026-12-04 ngongochan 实证）：目标无会话时 authuser 回落默认槽，
+         默认槽若挂着别人（如前账号人机墙被吊销会话后）的重验证墙，墙文本同样是
+         「Verify it's you」——但墙不是目标的！v3 重验证墙为当前会话渲染账号 tile，
+         可见 [data-profile-identifier] 的文本就是归属邮箱（zombocoe 墙实证）。
+           · 归属=别人 → 目标只是无会话，按 signed_out 走登录，绝不连坐判死
+           · 归属=本号 → 真是目标的人机墙，captcha
+           · 归属读不出 → 宁可待核对不误杀（渲染完成的重验证墙上该元素稳定存在，
+             读不到更可能是非账号特定的拦截页） */
+      const isRecapPath = /\/challenge\/recaptcha/.test(landing0.pathname);
       for (let i = 0; i < 4; i++) {
         /* 探测本身失败（页面死/导航中/evaluate 不可用）= 证据不足，
            立即按普通验证页处理——不空转重试（坏页 1.2s 内不会自愈） */
@@ -97,12 +104,27 @@ export async function verifyContainerAccount(context, email) {
           const verifyYou = /verify it['’]s you|验证是您本人|确认是您本人/.test(text);
           const noPassword = !anyVisible('input[type="password"]');
           const rendered = anyVisible('input') || anyVisible('button') || anyVisible('[role="button"]') || anyVisible('iframe') || anyVisible('a[href]');
-          return { verifyYou, noPassword, rendered };
+          let owner = '';
+          for (const el of document.querySelectorAll('[data-profile-identifier], [data-identifier]')) {
+            if (!isVisible(el)) continue;
+            const t = (el.textContent || '').trim();
+            if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) { owner = t; break; }
+          }
+          return { verifyYou, noPassword, rendered, owner };
         })).catch(() => null);
-        if (wall?.verifyYou && wall?.noPassword && wall?.rendered) {
-          return { ok: false, state: 'captcha', reason: 'captcha', detail: '命中人机验证墙（Verify it\'s you 无密码框，scanless 取证）' };
+        if (!wall) break; // 探测失败 = 证据不足
+        const isWall = wall.rendered && (isRecapPath || (wall.verifyYou && wall.noPassword));
+        if (isWall) {
+          const ownerCanon = wall.owner ? canonGoogleEmail(wall.owner) : '';
+          if (ownerCanon && ownerCanon !== expected) {
+            return { ok: false, state: 'session_unconfirmed', reason: 'signed_out', detail: `验证墙归属 ${wall.owner}（非本号连坐墙），目标无会话按未登录处理` };
+          }
+          if (ownerCanon === expected) {
+            return { ok: false, state: 'captcha', reason: 'captcha', detail: '命中人机验证墙（归属已核对为本号，scanless 取证）' };
+          }
+          break; // 墙真实但归属读不出——不连坐不误杀，按普通验证页待核对
         }
-        if (!wall || wall.rendered) break; // 渲染完成但不构成墙 = 普通验证页；探测失败 = 证据不足
+        if (wall.rendered) break; // 渲染完成但不构成墙 = 普通验证页
         await new Promise((r) => setTimeout(r, 1200));
       }
       return unconfirmedSession('verification');

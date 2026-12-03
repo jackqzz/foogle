@@ -129,3 +129,52 @@ test('a query hint is never stored as a verified numeric slot', async()=>{
      用一个错误的 hint=5 放在根路径上：读 hint 会报 5，正确行为是报根语义的 0 */
   const f=fixture({landing:'https://myaccount.google.com/?authuser=5'}); const result=await reader(f.context,email); assert.equal(result.ok,true); assert.equal(result.authuser,0);
 });
+
+/* 墙归属判别（2026-12-04 ngongochan 实证）：目标无会话时 authuser 回落默认槽，
+   撞上别人重验证墙不能连坐判死。夹具给探测页补 evaluate（墙探针是页面函数，
+   这里用 vm 在 DOM Mock 上跑真函数，同 waitForFunction 的夹具哲学） */
+function wallFixture({ landing='https://accounts.google.com/v3/signin/confirmidentifier?authuser=0&continue=x', ownerEmail='', verifyYou=true, passwordVisible=false, rendered=true }={}) {
+  const mkEl=(visible,text='')=>({textContent:text,parentElement:null,getClientRects:()=>visible?[{}]:[],getAttribute:()=>null});
+  const pwEls=passwordVisible?[mkEl(true)]:[];
+  const inputEls=rendered?[mkEl(true)]:[];
+  const ownerEls=ownerEmail?[mkEl(true,ownerEmail)]:[];
+  const bodyText=verifyYou?'Loading Verify it’s you\n'+(ownerEmail?ownerEmail+'\n':'')+'sign in again Next':'Sign in';
+  const qsa=(sel)=>{
+    if(sel==='input[type="password"]')return pwEls;
+    if(sel==='[data-profile-identifier], [data-identifier]')return ownerEls;
+    if(['input','button','[role="button"]','iframe','a[href]'].includes(sel))return inputEls;
+    return [];
+  };
+  const pages=[];
+  const context={pages:()=>[],cookies:async()=>[],storageState:async()=>({cookies:[],origins:[]}),
+    async newPage(){ let at='about:blank';
+      const page={closed:false,url:()=>at,close:async()=>{page.closed=true;},goto:async u=>{at=landing;},
+        evaluate:async(fn)=>vm.runInNewContext('('+fn.toString()+')',{document:{querySelectorAll:qsa,body:{innerText:bodyText}},getComputedStyle:()=>({display:'block',visibility:'visible'})})()
+      }; pages.push(page); return page;
+    }};
+  return {context,pages};
+}
+test('verify-you wall owned by ANOTHER account is not attributed to the target; signed_out for re-login', async()=>{
+  const f=wallFixture({ownerEmail:'someoneelse@gmail.com'}); const r=await reader(f.context,email);
+  assert.equal(r.ok,false); assert.equal(r.state,'session_unconfirmed'); assert.equal(r.reason,'signed_out'); assert.ok(f.pages.every(p=>p.closed));
+});
+test('verify-you wall owned by the TARGET itself is captcha (user rule)', async()=>{
+  const f=wallFixture({ownerEmail:email}); const r=await reader(f.context,email);
+  assert.equal(r.ok,false); assert.equal(r.state,'captcha'); assert.equal(r.reason,'captcha');
+});
+test('recaptcha path wall owned by another account: attribution beats the deterministic path rule', async()=>{
+  const f=wallFixture({landing:'https://accounts.google.com/v3/signin/challenge/recaptcha?TL=x',ownerEmail:'someoneelse@gmail.com'}); const r=await reader(f.context,email);
+  assert.equal(r.state,'session_unconfirmed'); assert.equal(r.reason,'signed_out');
+});
+test('recaptcha path wall owned by target: captcha', async()=>{
+  const f=wallFixture({landing:'https://accounts.google.com/v3/signin/challenge/recaptcha?TL=x',ownerEmail:email}); const r=await reader(f.context,email);
+  assert.equal(r.state,'captcha');
+});
+test('rendered wall with unreadable owner: never a death misjudgment, falls back to verification review', async()=>{
+  const f=wallFixture({ownerEmail:''}); const r=await reader(f.context,email);
+  assert.equal(r.ok,false); assert.equal(r.state,'session_unconfirmed'); assert.equal(r.reason,'verification');
+});
+test('verify-you text but password box visible: not a wall (normal reauth), verification review', async()=>{
+  const f=wallFixture({ownerEmail:email,passwordVisible:true}); const r=await reader(f.context,email);
+  assert.equal(r.state,'session_unconfirmed'); assert.equal(r.reason,'verification');
+});
