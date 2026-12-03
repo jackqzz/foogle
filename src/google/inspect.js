@@ -14,6 +14,7 @@
 import { config } from '../config.js';
 import { goto, pageText, hasText } from './common.js';
 import { logger } from '../util/log.js';
+import { probeFamilyProto, probePaymentsProto, probeSubscriptionProto } from './probe-proto.js';
 
 const FAMILY_CREATE_HINTS = ['创建家庭', '开始使用家庭', '建立家庭', 'Create family', 'Get started', '创建家庭群组'];
 const FAMILY_INVITE_HINTS = ['邀请家庭成员', '邀请成员', '添加家庭成员', 'Invite family member', 'Invite member', 'Add family member'];
@@ -220,24 +221,29 @@ export async function probeSubscription(page) {
   return out;
 }
 
-/** 母号登录成功后的完整侦察入口。所有失败都吞掉降级为 unknown，绝不影响登录主链路 */
+/** 母号登录成功后的完整侦察入口。所有失败都吞掉降级为 unknown，绝不影响登录主链路。
+ *  协议优先（2026-12-03）：fetch+离线解析免渲染等待、成员邮箱并行富化；
+ *  proto 返回 null（SSR 空壳/特征不足/跨源失败）自动回落 DOM 探测——最坏=原行为。 */
 export async function inspectMaster(account, page) {
   const result = { checkedAt: Date.now() };
   try {
-    result.family = await probeFamily(page);
-    logger.dim(`[${account.email}] 家庭组侦察: ${result.family.state} ${result.family.detail}`);
+    const protoF = await probeFamilyProto(page, config.family?.detailsUrl).catch(() => null);
+    result.family = protoF || await probeFamily(page);
+    logger.dim(`[${account.email}] 家庭组侦察: ${result.family.state} ${result.family.detail}${result.family.proto ? '（协议）' : ''}`);
   } catch (e) {
     result.family = { state: 'error', detail: String(e.message || e).slice(0, 100), checkedAt: Date.now() };
   }
   try {
-    result.payments = await probePayments(page);
-    logger.dim(`[${account.email}] 付款资料侦察: ${result.payments.state} ${result.payments.detail}`);
+    const protoP = await probePaymentsProto(page, config.payments?.settingsUrl).catch(() => null);
+    result.payments = protoP || await probePayments(page);
+    logger.dim(`[${account.email}] 付款资料侦察: ${result.payments.state} ${result.payments.detail}${result.payments.proto ? '（协议）' : ''}`);
   } catch (e) {
     result.payments = { state: 'error', detail: String(e.message || e).slice(0, 100), checkedAt: Date.now() };
   }
   try {
-    result.subscription = await probeSubscription(page);
-    logger.dim(`[${account.email}] 订阅侦察: ${result.subscription.state} ${result.subscription.detail}`);
+    const protoS = await probeSubscriptionProto(page).catch(() => null);
+    result.subscription = protoS || await probeSubscription(page);
+    logger.dim(`[${account.email}] 订阅侦察: ${result.subscription.state} ${result.subscription.detail}${result.subscription.proto ? '（协议）' : ''}`);
   } catch (e) {
     result.subscription = { state: 'error', detail: String(e.message || e).slice(0, 100), checkedAt: Date.now() };
   }
