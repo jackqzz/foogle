@@ -184,7 +184,7 @@ function parseUrl(raw) {
  *   5) 其余按内容 NEEDLE 依次判（bad_password / no_account / suspended / captcha / blocked / verify）
  */
 function classify(rawUrl, text, domHint) {
-  const hintText = typeof domHint === 'string' ? domHint : '';
+  const hintText = typeof domHint === 'string' ? domHint : (domHint && typeof domHint === 'object' && typeof domHint.text === 'string' ? domHint.text : '');
   const hintCaptcha = Boolean(domHint && typeof domHint === 'object' && domHint.captcha === true);
   const low = ((text || '') + (hintText ? `\n${hintText}` : '')).toLowerCase();
   const has = (arr) => arr.some((n) => low.includes(String(n).toLowerCase()));
@@ -221,6 +221,11 @@ function classify(rawUrl, text, domHint) {
     // 二维码挑战（/challenge/iap/qrcode 一类）单独标出来，交给 qr-downgrade 处理
     if (isQrChallengeUrl(rawUrl) || /qrcode/i.test(rawUrl || '')) return { state: 'qr_challenge' };
     if (/\/challenge\/(totp|ipp|iap|sk)/.test(path)) return { state: 'otp_required' };
+    /* reCAPTCHA 人机挑战墙：URL 确定性判据（hadjia/samia 实证 2026-12-03——
+       /v3/signin/challenge/recaptcha 上挂 "Verify it's you" 人机墙）。
+       此类页没有 input#ca 文本验证码元素（reCAPTCHA 在 iframe 里），
+       旧 captchaPage/选择器判据全部落空，必须靠 URL 一锤定音。 */
+    if (/\/challenge\/recaptcha/.test(path)) return { state: 'captcha' };
   }
 
   if (has(NEEDLE.badPassword)) return { state: 'bad_password' };
@@ -229,6 +234,22 @@ function classify(rawUrl, text, domHint) {
   // 内容级同样先判 captcha：挑战页常把「无法验证此浏览器」一类文案和输入框放在同一页，
   // 先判 blocked 会把人类可过的挑战页误判成硬拦截。
   if (has(NEEDLE.captchaPage) || hintCaptcha) return { state: 'captcha' };
+  /* Verify-it's-you 人机墙（用户规则 2026-12-03）：
+     「Verify it's you / 验证是您本人」标题 + 无可见密码输入框 + 页面已渲染 = 跳人机。
+     两个守卫缺一不可：
+       · 密码框守卫——重验证密码页也是同标题（challenge/pwd 虽然在 URL 层已被放行，
+         但 confirmidentifier 等重验证变体同样有框）——有框 = 正常流程，放行；
+       · rendered 守卫——SPA Loading 相位什么元素都没有，无框是假象，防误判。
+     hintObj 由 captchaDomHints() 结构化返回；旧字符串/缺字段形态 = 信息不足，不判。 */
+  const hintObj = domHint && typeof domHint === 'object' ? domHint : null;
+  if (
+    host === 'accounts.google.com'
+    && /verify it['’]s you|验证是您本人|确认是您本人/i.test(low)
+    && hintObj?.noPassword === true
+    && hintObj?.rendered === true
+  ) {
+    return { state: 'captcha' };
+  }
   if (has(NEEDLE.blocked)) return { state: 'blocked' };
   if (has(NEEDLE.captcha)) return { state: 'captcha' };
   if (has(NEEDLE.verify)) return { state: 'needs_verification' };
@@ -317,7 +338,24 @@ async function captchaDomHints(page) {
         if (aria) found.push(`aria-label="${aria}"`);
       }
       if (probe('audio')) found.push('audio challenge');
-      return found.join(' | ');
+      /* 结构化扩展（Verify-it's-you 复合判据用）：
+         noPassword = 无可见密码框（重验证密码页有框→放行；人机墙无框→判死）；
+         rendered   = 有任何可见交互元素（SPA Loading 相位什么都没有→不判，防加载期误判）。
+         reCAPTCHA 墙的 iframe 也是 rendered 证据之一。 */
+      const hasPassword = Boolean(probe('input[type="password"]'));
+      const rendered = Boolean(
+        probe('input')
+        || probe('button')
+        || probe('[role="button"]')
+        || probe('iframe')
+        || probe('a[href]')
+      );
+      return {
+        text: found.join(' | '),
+        captcha: found.length > 0,
+        noPassword: !hasPassword,
+        rendered
+      };
     }, CAPTCHA_SELECTORS);
   } catch {
     return '';

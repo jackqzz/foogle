@@ -67,7 +67,45 @@ export async function verifyContainerAccount(context, email) {
     await page.goto(destination.href, { waitUntil: 'domcontentloaded', timeout: 20000 });
     const landing0 = new URL(page.url());
     if (landing0.origin === 'https://accounts.google.com') {
-      return unconfirmedSession(/^(?:\/(?:v\d+\/)?signin(?:\/v\d+)?\/identifier|\/ServiceLogin|\/AccountChooser)\/?$/i.test(landing0.pathname) ? 'signed_out' : 'verification');
+      const plainSignin = /^(?:\/(?:v\d+\/)?signin(?:\/v\d+)?\/identifier|\/ServiceLogin|\/AccountChooser)\/?$/i.test(landing0.pathname);
+      if (plainSignin) return unconfirmedSession('signed_out');
+      /* 人机墙甄别（用户规则 2026-12-03）：recaptcha 挑战路径是确定性判据；
+         其余验证墙用复合判据——「Verify it's you/验证是您本人」+ 无可见密码框 + 已渲染。
+         与 login.js classify 同规则两处独立实现：此处是 scanless 取证层，
+         判 captcha 后 doLogin 走死号档案而不是笼统「待核对」（hadija/samia 实证）。 */
+      if (/\/challenge\/recaptcha/.test(landing0.pathname)) {
+        return { ok: false, state: 'captcha', reason: 'captcha', detail: '命中 reCAPTCHA 人机验证墙（scanless 取证）' };
+      }
+      for (let i = 0; i < 4; i++) {
+        /* 探测本身失败（页面死/导航中/evaluate 不可用）= 证据不足，
+           立即按普通验证页处理——不空转重试（坏页 1.2s 内不会自愈） */
+        const wall = await Promise.resolve().then(() => page.evaluate(() => {
+          const isVisible = (el) => {
+            try {
+              if (!el.getClientRects().length) return false;
+              let node = el;
+              while (node && node !== document.body) {
+                const s = getComputedStyle(node);
+                if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false;
+                node = node.parentElement;
+              }
+              return true;
+            } catch { return false; }
+          };
+          const anyVisible = (sel) => [...document.querySelectorAll(sel)].some((el) => isVisible(el));
+          const text = (document.body?.innerText || '').toLowerCase();
+          const verifyYou = /verify it['’]s you|验证是您本人|确认是您本人/.test(text);
+          const noPassword = !anyVisible('input[type="password"]');
+          const rendered = anyVisible('input') || anyVisible('button') || anyVisible('[role="button"]') || anyVisible('iframe') || anyVisible('a[href]');
+          return { verifyYou, noPassword, rendered };
+        })).catch(() => null);
+        if (wall?.verifyYou && wall?.noPassword && wall?.rendered) {
+          return { ok: false, state: 'captcha', reason: 'captcha', detail: '命中人机验证墙（Verify it\'s you 无密码框，scanless 取证）' };
+        }
+        if (!wall || wall.rendered) break; // 渲染完成但不构成墙 = 普通验证页；探测失败 = 证据不足
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+      return unconfirmedSession('verification');
     }
     /* 全员签出的容器：myaccount 被服务端重定向到营销落地页 www.google.com/account/about/。
        这是 signed_out 的另一种面孔（不是"读不到标识"）——判 no_identity 会让 doLogin

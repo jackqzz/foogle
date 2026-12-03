@@ -199,6 +199,54 @@ check('回归：myaccount 仍是 logged_in，营销页仍是 logged_out（本次
 });
 
 /* ------------------------------------------------------------------ *
+ * 2b) Verify-it's-you 人机墙（2026-12-03 用户规则 + hadjia/samia 实证）
+ *     URL /challenge/recaptcha = 确定性 captcha；
+ *     文本 verify-you + 无密码框 + 已渲染 = captcha（复合判据）
+ * ------------------------------------------------------------------ */
+
+console.log('\n=== Verify-it\'s-you 人机墙判据（用户规则） ===');
+
+const RECAPTCHA_URL = 'https://accounts.google.com/v3/signin/challenge/recaptcha?TL=AAx&flowName=GlifWebSignIn';
+const VERIFY_YOU_TEXT = 'Verify it’s you To help keep your account safe, Google wants to make sure it’s really you 下一步';
+
+check('recaptcha URL：正文为空也判 captcha（URL 确定性，不等渲染）', () => {
+  const got = RUNTIME.classify(RECAPTCHA_URL, '');
+  assert.strictEqual(got?.state, 'captcha', `实际判成 ${got?.state}`);
+});
+
+check('verify-you + 无密码框 + 已渲染 → captcha（人机墙实证形态）', () => {
+  const got = RUNTIME.classify(RECAPTCHA_URL, VERIFY_YOU_TEXT, { noPassword: true, rendered: true, text: '', captcha: false });
+  assert.strictEqual(got?.state, 'captcha', `实际判成 ${got?.state}`);
+});
+
+check('verify-you + confirmidentifier 路径（非 recaptcha URL）也判 captcha——复合判据不限路径', () => {
+  const got = RUNTIME.classify('https://accounts.google.com/v3/signin/confirmidentifier?authuser=0', VERIFY_YOU_TEXT, { noPassword: true, rendered: true, text: '', captcha: false });
+  assert.strictEqual(got?.state, 'captcha', `实际判成 ${got?.state}`);
+});
+
+check('守卫1：verify-you 但有可见密码框 → 不判 captcha（重验证密码页放行）', () => {
+  const got = RUNTIME.classify('https://accounts.google.com/v3/signin/confirmidentifier?authuser=0', VERIFY_YOU_TEXT, { noPassword: false, rendered: true, text: '', captcha: false });
+  assert.notStrictEqual(got?.state, 'captcha', `误判成 captcha（有密码框被冤枉）`);
+});
+
+check('守卫2：verify-you 但页面未渲染（Loading 相位，非确定性路径）→ 不判 captcha', () => {
+  /* 注意必须用 confirmidentifier 这类非确定性路径——recaptcha URL 本身就是铁证，
+     URL 规则不需要等渲染（Loading 期的 recaptcha 墙也是真墙），rendered 守卫只护文本复合判据 */
+  const got = RUNTIME.classify('https://accounts.google.com/v3/signin/confirmidentifier?authuser=0', `Loading ${VERIFY_YOU_TEXT}`, { noPassword: true, rendered: false, text: '', captcha: false });
+  assert.notStrictEqual(got?.state, 'captcha', `误判成 captcha（Loading 期被冤枉）`);
+});
+
+check('守卫3：verify-you 但 domHint 是旧字符串形态（无结构信息）→ 不判 captcha', () => {
+  const got = RUNTIME.classify('https://accounts.google.com/v3/signin/confirmidentifier?authuser=0', VERIFY_YOU_TEXT, '');
+  assert.notStrictEqual(got?.state, 'captcha', `误判成 captcha（信息不足不应判死）`);
+});
+
+check('中文版：验证是您本人 + 无密码框 + 已渲染 → captcha', () => {
+  const got = RUNTIME.classify(RECAPTCHA_URL, '验证是您本人 为了帮助保护您的账号安全', { noPassword: true, rendered: true, text: '', captcha: false });
+  assert.strictEqual(got?.state, 'captcha', `实际判成 ${got?.state}`);
+});
+
+/* ------------------------------------------------------------------ *
  * 3) 静态断言（源码口径）
  * ------------------------------------------------------------------ */
 
