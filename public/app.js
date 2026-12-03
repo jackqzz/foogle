@@ -177,10 +177,9 @@ function roleBadge(acc, kind) {
 }
 
 function slotBadge(acc, children) {
+  /* 挂载数是组织关系不是家庭席位——容量概念已废（2026-12-03 用户裁决），只展示纯计数 */
   const s = slotsOf(acc, children);
-  const label = s.overCapacity ? `${s.used}/${s.capacity} 超容` : `${s.used}/${s.capacity}`;
-  const cls = s.overCapacity ? 'tree-slot tree-slot-over' : 'tree-slot';
-  return `<span class="${cls}" title="槽位 ${s.used}/${s.capacity} · 空闲 ${s.free}">${label}</span>`;
+  return `<span class="tree-slot" title="挂载子号 ${s.used} 个">${s.used} 子号</span>`;
 }
 
 const INVITE_MAP = {
@@ -289,11 +288,7 @@ function statCounts() {
   const masters = pickNum(s.masters, cnt('master'));
   const children = pickNum(s.children, cnt('child'));
   const standalone = pickNum(s.standalone, cnt('standalone'));
-  let over = pickNum(s.overCapacity, NaN);
-  if (!Number.isFinite(over)) {
-    over = state.model.tree.filter((g) => slotsOf(g.master, g.children).overCapacity).length;
-  }
-  return { masters, children, standalone, over };
+  return { masters, children, standalone };
 }
 
 /* ------------------------------- 渲染：统计条 ------------------------------- */
@@ -310,11 +305,10 @@ function renderStats() {
   if (state.roleAware) {
     const c = statCounts();
     items.push(['母号', c.masters], ['子号', c.children], ['未分组', c.standalone]);
-    items.push(['超容', c.over]);
   }
   items.push(['运行中', rt.active || 0], ['排队', rt.queued || 0]);
   $('#stats').innerHTML = items
-    .map(([k, v]) => `<div class="stat${k === '超容' && v ? ' stat-bad' : ''}">${k}<b>${num(v)}</b></div>`)
+    .map(([k, v]) => `<div class="stat">${k}<b>${num(v)}</b></div>`)
     .join('');
 }
 
@@ -497,7 +491,7 @@ function actionButtons(acc, isMaster, group) {
   const drill = isMaster
     ? `<button class="btn mini drill" data-drill="${esc(acc.id)}" title="进入该母号的子号操作台">子号 ${
         slotsOf(acc, group?.children || []).used
-      }/${slotsOf(acc, group?.children || []).capacity} ›</button>`
+      } ›</button>`
     : '';
   return [
     drill,
@@ -618,7 +612,6 @@ function renderMasterCard() {
     return;
   }
   const m = g.master;
-  const sl = slotsOf(m, g.children || []);
   const power = m.live
     ? `<button class="btn mini" data-act="close" data-id="${esc(m.id)}">关闭实例</button>`
     : `<button class="btn mini" data-act="launch" data-id="${esc(m.id)}">启动</button>`;
@@ -642,7 +635,7 @@ function renderMasterCard() {
         ${(g.children || []).length ? `<button class="btn mini" data-release="${esc(m.id)}" title="解除全部子号（变为未分组，不删除）">解除全部</button>` : ''}
       </div>
     </div>
-    ${sl.overCapacity ? `<div class="mc-warn">⚠ 槽位超容 ${sl.used}/${sl.capacity}——Google 家庭组上限 5 成员，超出的无法接受邀请</div>` : ''}`;
+`;
   box.hidden = false;
 }
 
@@ -1512,9 +1505,7 @@ function openAdopt(masterId) {
   const masterEmail = g?.master?.email || masterId;
   const list = $('#adopt-list');
   const items = adoptCandidates();
-  $('#adopt-hint').textContent = `把未分组账号挂到 ${masterEmail} 下（当前 ${g?.children?.length ?? 0}/${
-    g ? slotsOf(g.master, g.children).capacity : 5
-  }）。`;
+  $('#adopt-hint').textContent = `把未分组账号挂到 ${masterEmail} 下（当前 ${g?.children?.length ?? 0} 个子号）。`;
   list.innerHTML = items.length
     ? items
         .map(

@@ -1077,17 +1077,6 @@ const server = http.createServer(async (req, res) => {
           conflicts
         });
       }
-      if (slotsNow.used + incoming > slotsNow.capacity) {
-        return sendJson(res, 409, {
-          ok: false,
-          error: `母号容量不足：已用 ${slotsNow.used}/${slotsNow.capacity}，本次需再挂 ${incoming} 个`,
-          capacity: slotsNow.capacity,
-          used: slotsNow.used,
-          free: slotsNow.free,
-          requested: incoming
-        });
-      }
-
       if (role !== 'master') {
         await patchAccount(master.id, { role: 'master', capacity: capOf(master) });
       }
