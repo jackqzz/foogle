@@ -45,7 +45,7 @@ const AGY_UA = 'antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64
 const X_GOOG_API_CLIENT = 'gl-go/1.25.3';
 
 /** 授权 URL：state 由调用方保存用于回调校验 */
-export function buildAuthUrl(state) {
+export function buildAuthUrl(state, { authuser } = {}) {
   const q = new URLSearchParams({
     access_type: 'offline',
     client_id: AGY_CLIENT_ID,
@@ -55,6 +55,9 @@ export function buildAuthUrl(state) {
     scope: AGY_SCOPES,
     state
   });
+  /* 多签容器靶向：子号授权必须打到本号槽位，否则默认落 u/0——
+     RT 静默串号比失败更糟。query 参数被忽略时由 userinfo 反查兜底（agauth.js） */
+  if (Number.isSafeInteger(authuser)) q.set('authuser', String(authuser));
   return `${AGY_AUTH_URL}?${q.toString()}`;
 }
 
@@ -159,6 +162,54 @@ async function tunneledPost(host, path, headers, payload, proxies, timeoutMs = 1
       /* ignore */
     }
   }
+}
+
+async function tunneledGet(host, path, headers, proxies, timeoutMs = 15000) {
+  let sock = null;
+  try {
+    sock = await chainTunnel(proxies.exit, proxies.upstream || null, host, 443, timeoutMs);
+    const stream = await new Promise((resolve, reject) => {
+      const t = tls.connect({ socket: sock, servername: host }, () => resolve(t));
+      t.once('error', (e) => reject(new Error(`TLS 失败: ${e.message}`)));
+      setTimeout(() => reject(new Error('TLS 握手超时')), timeoutMs);
+    });
+    const result = await new Promise((resolve, reject) => {
+      let buf = '';
+      const finish = () => {
+        const idx = buf.indexOf('\r\n\r\n');
+        if (idx === -1) return reject(new Error('响应不完整'));
+        resolve({ head: buf.slice(0, idx), body: buf.slice(idx + 4) });
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      stream.on('data', (chunk) => { buf += chunk.toString('latin1'); });
+      stream.once('end', () => { clearTimeout(timer); finish(); });
+      stream.once('close', () => { clearTimeout(timer); finish(); });
+      stream.once('error', (e) => { clearTimeout(timer); reject(new Error(`读取失败: ${e.message}`)); });
+      const head =
+        `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n` +
+        Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n';
+      stream.write(head);
+    });
+    const json = bodyJson(result.head, result.body);
+    return { status: statusOf(result.head), json, text: result.body.slice(0, 300) };
+  } finally {
+    try { if (sock) sock.destroy(); } catch { /* ignore */ }
+  }
+}
+
+/** 反查 access_token 归属邮箱——容器多签授权的串号兜底：
+ * authuser 参数一旦被 Google 忽略，同意流会静默落到默认号；
+ * 存 RT 前必须用它调 userinfo 验明正身，邮箱不符=拒存。 */
+export async function verifyTokenEmail(accessToken, account, { timeoutMs = 12000 } = {}) {
+  const r = await tunneledGet(
+    'www.googleapis.com',
+    '/oauth2/v2/userinfo',
+    { Authorization: `Bearer ${accessToken}`, 'User-Agent': AGY_UA },
+    proxiesFor(account),
+    timeoutMs
+  ).catch((e) => ({ status: 0, error: String(e.message || e).slice(0, 80) }));
+  const email = r.json?.email ? String(r.json.email).toLowerCase() : null;
+  return { ok: Boolean(email), status: r.status, email, error: r.error || null };
 }
 
 /** 账号的链式代理上下文：exit=账号绑定代理，upstream=全局一级出口 */

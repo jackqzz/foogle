@@ -1154,12 +1154,31 @@ export class Runner {
     const { session, opened } = await this.ensureSession(account, 'agauth');
     let keepAlive = false;
     try {
+      // 容器子号：先 scanless 取证本号槽位——OAuth 同意流必须带 authuser 靶向，
+      // 否则静默落 u/0 串号（userinfo 反查兜底，但带对参数才是一等正确）
+      const target = this.resolveSessionTarget(account);
+      let authuser = null;
+      if (target.container) {
+        const { verifyContainerAccount } = await import('./google/container-identity.js');
+        const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+        if (proof?.ok && Number.isSafeInteger(proof.authuser)) authuser = proof.authuser;
+      }
       const auth = await this.ensureLoggedIn(account, session);
       if (!auth.ok) {
         keepAlive = this.keepOnError();
         return { ok: false, detail: `登录失败，未执行授权: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
       }
-      const r = await authorizeAntigravity(account, session.page);
+      // 补登后槽位可能变化（新会话进新槽）——复核一次
+      if (target.container && authuser == null) {
+        const { verifyContainerAccount } = await import('./google/container-identity.js');
+        const proof2 = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+        if (proof2?.ok && Number.isSafeInteger(proof2.authuser)) authuser = proof2.authuser;
+      }
+      // 子号容器模型：全家同 IP——子号没带代理时回退母号的代理（与 doAgProbe 同款，
+      // token 交换/userinfo 反查的隧道都必须走家庭共享出口，与浏览器流量一致）
+      const owner = account.parentId ? getAccount(account.parentId) : null;
+      const effAccount = !account.proxy && owner?.proxy ? { ...account, proxy: owner.proxy } : account;
+      const r = await authorizeAntigravity(effAccount, session.page, { authuser });
       if (r.ok) {
         const prev = getAccount(account.id)?.agy || {};
         await patchAccount(account.id, { agy: { ...prev, refreshToken: r.refreshToken, authorizedAt: Date.now(), state: prev.state || 'unknown' } });

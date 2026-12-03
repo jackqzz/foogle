@@ -9,7 +9,7 @@
  * ------------------------------------------------------------------ */
 
 import crypto from 'node:crypto';
-import { buildAuthUrl, exchangeCode, AGY_REDIRECT_URI } from './antigravity.js';
+import { buildAuthUrl, exchangeCode, verifyTokenEmail, AGY_REDIRECT_URI } from './antigravity.js';
 import { goto, clickFirst, fillFirst, shot } from './common.js';
 import { logger } from '../util/log.js';
 import { totp } from '../totp.js';
@@ -54,9 +54,9 @@ function extractCode(url) {
  * 在已登录会话的 page 上跑完整授权流。
  * @returns {Promise<{ok:boolean, detail:string, refreshToken?:string}>}
  */
-export async function authorizeAntigravity(account, page, { timeoutMs = 120000 } = {}) {
+export async function authorizeAntigravity(account, page, { timeoutMs = 120000, authuser } = {}) {
   const state = crypto.randomBytes(12).toString('hex');
-  const authUrl = buildAuthUrl(state);
+  const authUrl = buildAuthUrl(state, { authuser });
 
   // 双保险截 code：request 事件（导航发起即触发）+ url 轮询（导航失败场景）
   let captured = null;
@@ -180,6 +180,14 @@ export async function authorizeAntigravity(account, page, { timeoutMs = 120000 }
     if (!tok.refreshToken) {
       return { ok: false, detail: 'token 交换成功但无 refresh_token（prompt=consent 应保证有）' };
     }
+    /* 串号兜底（容器多签命门）：authuser 一旦被忽略，同意流静默落默认号——
+       用 access_token 调 userinfo 验明正身，邮箱不符=拒存宁可失败 */
+    const ver = await verifyTokenEmail(tok.accessToken, account).catch(() => ({ ok: false }));
+    if (ver.ok && ver.email && ver.email !== String(account.email).trim().toLowerCase()) {
+      logger.warn(`[${account.email}] 授权串号！RT 归属 ${ver.email}，已拒存`);
+      return { ok: false, detail: `授权串号：凭证归属 ${ver.email} 而非本号，已拒存（authuser=${authuser ?? 'default'} 未生效）` };
+    }
+    if (!ver.ok) logger.dim(`[${account.email}] userinfo 反查失败（不影响入库）: ${ver.error || ver.status}`);
     return { ok: true, detail: '反重力授权成功，refresh token 已入库', refreshToken: tok.refreshToken };
   } finally {
     page.off('request', onReq);
