@@ -79,10 +79,12 @@ const SEL = {
   // 最后一条是唯一允许的纯文案兜底，且只在离开 identifier 页时启用（见 stepNextCandidates）
   totpNext: ['#totpNext', 'button[jsname="Njthtb"]', 'button[name="action"][value="1"]', 'button:has-text("验证")'],
   // 2FA 方式选择页（challenge/selection）的「Google 身份验证器应用」选项：
-  // 选择器层级先语义（button/role/challengeid），最后才文案兜底——
-  // data-challengeid=6 是 TOTP 挑战的历史约定 id。
+  // 活体实证（2026-12-04 hadja 选择页）：cid=2=身份验证器 / cid=3=备用码 / cid=6=Google prompt
+  // / cid=8=短信——challengeid 是该选项要启动的挑战 id，TOTP 恒为 2（不是 6！）。
+  // 行本身即 div[role="link"][tabindex=0] 可点（实测点击后推进 challenge/totp）。
   authenticatorPick: [
-    '[data-challengeid="6"]',
+    '[data-challengeid="2"][role="link"]',
+    '[data-challengeid="2"]',
     'button:has-text("Google Authenticator")',
     '[role="button"]:has-text("Google Authenticator")',
     '[role="link"]:has-text("Google Authenticator")',
@@ -93,6 +95,16 @@ const SEL = {
     'li:has-text("身份验证器")'
   ]
 };
+
+/**
+ * 2FA 方式选择页判定：URL 判据优先；v3 SPA 内容先于 URL 渲染——URL 滞后的
+   那一拍用内容特征兜底：选择页会有多个可见 [data-challengeid] 选项并存
+   （实证：cid=2 身份验证器 / cid=8 短信 / cid=3 备用码），单一挑战页只有一个容器。
+   不判会撞竞态：verifyPage 硬退出抢在 selection URL 出现前杀死流程（hadja 实证）。 */
+async function selectionVisible(page) {
+  if (/\/challenge\/selection/.test(page.url() || '')) return true;
+  return (await page.locator('[data-challengeid]:visible').count().catch(() => 0)) >= 2;
+}
 
 /**
  * 跨步骤提交按钮的步骤闸门：还在 identifier 页时，只留本条步骤专属 id 候选。
@@ -1090,7 +1102,7 @@ async function loginGoogleInner(account, page, context, opts = {}) {
     if (pwField) break;
 
     // 2FA 方式选择页也可能出现在密码步之前（重验证流）——先点身份验证器再等
-    if (/\/challenge\/selection/.test(page.url() || '') && !pwSelTried) {
+    if ((await selectionVisible(page)) && !pwSelTried) {
       pwSelTried = true;
       logger.step(`[${account.email}] 2FA 方式选择页 → 自动选 Google 身份验证器`);
       await clickFirst(page, SEL.authenticatorPick, { timeout: 8000, label: '身份验证器选项' });
@@ -1222,7 +1234,8 @@ async function loginGoogleInner(account, page, context, opts = {}) {
     // 2FA 方式选择页（challenge/selection）：自动点「Google 身份验证器应用」落到 totp 页。
     // 必须在 captcha/needs_verification 分发之前——本页文本会被分类成 needs_verification
     // 误进人工等待（300s 卡死的实病）。URL 判据可靠，不看页面文案。
-    if (/\/challenge\/selection/.test(page.url() || '')) {
+    const onSelection = await selectionVisible(page);
+    if (onSelection) {
       if (!selTried) {
         selTried = true;
         logger.step(`[${account.email}] 2FA 方式选择页 → 自动选 Google 身份验证器`);
@@ -1327,7 +1340,7 @@ async function loginGoogleInner(account, page, context, opts = {}) {
       continue;
     }
 
-    if (verifyPage && !totpField) {
+    if (verifyPage && !totpField && !onSelection) {
       if (rowContainerLogin) return { ok: false, state: 'needs_verification', detail: '命中验证页（needs_verification），已停止自动化' };
       // 验证页里可能挂着扫码二维码（g.co/verify 短链或 devicephoneverification/begin 直链）
       if (!qrTried && (await looksLikeQrChallenge(page))) {
