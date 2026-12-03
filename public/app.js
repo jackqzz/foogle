@@ -24,9 +24,9 @@ const state = {
   meta: null,
   logLines: 0,
 
-  /* 树形视图 */
-  view: 'tree', // tree | flat | masters | children
-  collapsed: new Set(), // 折叠的母号 id（默认全部展开）
+  /* 钻取层级：null=母号列表外层；masterId=钻进该母号的子号操作台。
+     搜索（state.q 非空）时强制扁平全局结果，跨层级找人不被层级挡住。 */
+  masterView: null,
   standaloneOpen: true,
   roleAware: false,
   serverTree: false,
@@ -35,6 +35,7 @@ const state = {
   model: { tree: [], standalone: [] },
 
   /* 导入 */
+  importCtx: 'outer', // outer=外层（隐藏子号角色）| child=母号子页（锁定归属）
   preview: null,
   importDegraded: false,
   adoptMasterId: null,
@@ -349,13 +350,14 @@ function renderHead() {
   }
   const all = $('#check-all');
   if (!all) return;
-  const ids = (state.accounts || []).map((a) => a.id);
+  /* 全选边界=当前可见行：母号列表里全选只选母号，子号操作台里全选只选子号 */
+  const ids = buildRows().filter((d) => d.acc).map((d) => d.acc.id);
   const n = ids.filter((id) => state.selected.has(id)).length;
-  all.checked = n > 0 && n === ids.length;
+  all.checked = n > 0 && ids.length > 0 && n === ids.length;
   all.indeterminate = n > 0 && n < ids.length;
   all.onchange = (e) => {
-    if (e.target.checked) (state.accounts || []).forEach((a) => state.selected.add(a.id));
-    else state.selected.clear();
+    if (e.target.checked) ids.forEach((id) => state.selected.add(id));
+    else ids.forEach((id) => state.selected.delete(id));
     renderAll();
   };
 }
@@ -458,15 +460,7 @@ function accountCell(acc, kind, group) {
     .join('');
   const emailCls =
     kind === 'master' ? 'tree-email tree-email-master' : kind === 'child' ? 'tree-email tree-email-child' : 'tree-email';
-  const collapsed = state.collapsed.has(acc.id);
-  const lead =
-    kind === 'master'
-      ? `<button class="tree-toggle" data-toggle="${esc(acc.id)}" title="${collapsed ? '展开子号' : '折叠子号'}">${
-          collapsed ? '▸' : '▾'
-        }</button>`
-      : kind === 'child'
-        ? '<span class="tree-branch">└</span>'
-        : '<span class="tree-branch tree-branch-none"></span>';
+  const lead = kind === 'child' ? '<span class="tree-branch">└</span>' : '<span class="tree-branch tree-branch-none"></span>';
   let extras = '';
   if (kind === 'master') extras = `${roleBadge(acc, kind)}${slotBadge(acc, group?.children || [])}`;
   else if (kind === 'child') extras = `${roleBadge(acc, kind)}${inviteBadge(acc)}`;
@@ -499,7 +493,14 @@ function actionButtons(acc, isMaster, group) {
   const b = (act, label, cls = '') =>
     `<button class="btn mini ${cls}" data-act="${act}" data-id="${esc(acc.id)}">${label}</button>`;
   const power = acc.live ? b('close', '关闭') : b('launch', '启动');
+  /* 母号的钻取入口：「子号 n/5 ›」点进该母号的子号操作台（计数用服务端槽位，未侦察回落 children 长度） */
+  const drill = isMaster
+    ? `<button class="btn mini drill" data-drill="${esc(acc.id)}" title="进入该母号的子号操作台">子号 ${
+        slotsOf(acc, group?.children || []).used
+      }/${slotsOf(acc, group?.children || []).capacity} ›</button>`
+    : '';
   return [
+    drill,
     power,
     b('login', '登录'),
     `<button class="btn mini" data-act="shellunlock" data-id="${esc(acc.id)}" title="GCP 验证：打开 Cloud Shell 过验证门（验证方式页人工完成），与登录解耦单独触发">GCP验证</button>`,
@@ -512,15 +513,6 @@ function cellsFor(acc, desc) {
   return colKeys()
     .map((k) => {
       if (k === 'check') {
-        if (kind === 'master') {
-          const ids = [acc.id, ...((desc.group?.children || []).map((c) => c.id) || [])];
-          const n = ids.filter((id) => state.selected.has(id)).length;
-          const all = n > 0 && n === ids.length;
-          const partial = n > 0 && n < ids.length;
-          return `<td class="c-check"><input type="checkbox" data-check-master="${esc(acc.id)}" ${
-            all ? 'checked' : ''
-          } data-partial="${partial ? 1 : 0}" /></td>`;
-        }
         const sel = state.selected.has(acc.id) ? 'checked' : '';
         return `<td class="c-check"><input type="checkbox" data-check="${esc(acc.id)}" ${sel} /></td>`;
       }
@@ -539,6 +531,11 @@ function cellsFor(acc, desc) {
     .join('');
 }
 
+function drillGroup() {
+  return state.masterView ? state.model.tree.find((g) => g.master.id === state.masterView) || null : null;
+}
+
+/** 当前上下文实际可见的行描述——批量作用域/全选都以此为边界（你看到的就是作用域） */
 function buildRows() {
   const out = [];
   const { tree, standalone } = state.model;
@@ -546,25 +543,28 @@ function buildRows() {
     (state.accounts || []).forEach((acc) => out.push({ kind: 'plain', acc }));
     return out;
   }
-  const view = state.view;
-  if (view === 'flat') {
-    (state.accounts || []).forEach((acc) => out.push({ kind: 'plain', acc }));
+  /* 搜索态：全局扁平，母子混排——否则在母号列表里永远搜不到子号 */
+  if (state.q) {
+    for (const g of tree) {
+      const inTree = (state.accounts || []).some((a) => a.id === g.master.id);
+      if (inTree) out.push({ kind: 'master', acc: g.master, group: g });
+      for (const c of g.children || []) {
+        if ((state.accounts || []).some((a) => a.id === c.id)) out.push({ kind: 'child', acc: c, group: g });
+      }
+    }
+    for (const acc of standalone) {
+      if ((state.accounts || []).some((a) => a.id === acc.id)) out.push({ kind: 'plain', acc });
+    }
     return out;
   }
-  if (view === 'masters') {
-    tree.forEach((g) => out.push({ kind: 'master', acc: g.master, group: g }));
+  /* 子号操作台：只渲染当前母号的子号 */
+  const g = drillGroup();
+  if (g) {
+    for (const c of g.children || []) out.push({ kind: 'child', acc: c, group: g });
     return out;
   }
-  if (view === 'children') {
-    tree.forEach((g) => (g.children || []).forEach((c) => out.push({ kind: 'child', acc: c, group: g })));
-    return out;
-  }
-  /* 默认：树形 */
-  for (const g of tree) {
-    const collapsed = state.collapsed.has(g.master.id);
-    out.push({ kind: 'master', acc: g.master, group: g, collapsed });
-    for (const c of g.children || []) out.push({ kind: 'child', acc: c, group: g, hidden: collapsed });
-  }
+  /* 母号列表外层：只有母号 + 未分组区，子号绝不出现 */
+  for (const grp of tree) out.push({ kind: 'master', acc: grp.master, group: grp });
   if (standalone.length) {
     out.push({ kind: 'sep', count: standalone.length, open: state.standaloneOpen });
     if (state.standaloneOpen) standalone.forEach((acc) => out.push({ kind: 'plain', acc }));
@@ -605,17 +605,62 @@ function inspectBadges(acc) {
   return chips.join('');
 }
 
+/* ------------------------------- 母号信息卡（钻取子页头） -------------------------------
+ * 钻进母号后替换树形展开的全部职能：面包屑 + 母号状态一览 + 母号级操作 + 子号管理入口。
+ * 动作按钮全部走 data-* 契约（与行/抽屉同一套 sharedActionClick），不另造轮子。 */
+function renderMasterCard() {
+  const box = $('#master-card');
+  if (!box) return;
+  const g = drillGroup();
+  if (!g) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  const m = g.master;
+  const sl = slotsOf(m, g.children || []);
+  const power = m.live
+    ? `<button class="btn mini" data-act="close" data-id="${esc(m.id)}">关闭实例</button>`
+    : `<button class="btn mini" data-act="launch" data-id="${esc(m.id)}">启动</button>`;
+  box.innerHTML = `
+    <div class="mc-crumb"><button class="link" data-back-masters>‹ 母号列表</button><span class="mc-crumb-sep">/</span><span class="mc-crumb-here">${esc(m.email)}</span></div>
+    <div class="mc-main">
+      <div class="mc-id">
+        <div class="mc-line1">${roleBadge(m, 'master')}${slotBadge(m, g.children || [])}${inspectBadges(m)}${statusChip(m)}</div>
+        <div class="mc-line2 dim">${esc(m.label || m.statusDetail || '')}</div>
+      </div>
+      <div class="mc-actions">
+        ${power}
+        <button class="btn mini" data-act="login" data-id="${esc(m.id)}">登录</button>
+        <button class="btn mini" data-act="family" data-id="${esc(m.id)}" title="协议邀请名下未 joined 子号（xN05r 注入母号窗执行）">邀请成员</button>
+        <button class="btn mini" data-act="chain" data-id="${esc(m.id)}">一键链路</button>
+        <button class="btn mini" data-act="payments" data-id="${esc(m.id)}">关支付</button>
+        <button class="btn mini" data-detail="${esc(m.id)}">详情</button>
+        <span class="mc-sep"></span>
+        <button class="btn mini primary" data-import-child-master="${esc(m.email)}" title="导入子号并归属到当前母号">导入子号</button>
+        <button class="btn mini" data-adopt="${esc(m.id)}" title="把未分组账号挂到本母号下">挂载子号</button>
+        ${(g.children || []).length ? `<button class="btn mini" data-release="${esc(m.id)}" title="解除全部子号（变为未分组，不删除）">解除全部</button>` : ''}
+      </div>
+    </div>
+    ${sl.overCapacity ? `<div class="mc-warn">⚠ 槽位超容 ${sl.used}/${sl.capacity}——Google 家庭组上限 5 成员，超出的无法接受邀请</div>` : ''}`;
+  box.hidden = false;
+}
+
 function renderRows() {
   const tbody = $('#rows');
   const span = colKeys().length;
   const rows = buildRows();
+  renderMasterCard();
   if (!rows.length) {
+    const g = drillGroup();
     const msg =
       state.filter || state.q
         ? '没有匹配的账号'
-        : state.roleAware && state.view === 'children'
-          ? '还没有子号'
-          : '还没有账号，点右上角「导入账号」';
+        : g
+          ? '还没有子号——点信息卡上的「导入子号」或「挂载子号」'
+          : state.roleAware
+            ? '还没有母号，点右上角「导入账号」'
+            : '还没有账号，点右上角「导入账号」';
     tbody.innerHTML = `<tr><td colspan="${span}" class="empty">${msg}</td></tr>`;
     renderHead();
     return;
@@ -629,17 +674,12 @@ function renderRows() {
       }
       const acc = desc.acc;
       const cls = ['tree-row', `tree-row-${desc.kind}`];
-      if (desc.hidden) cls.push('is-hidden');
       return `<tr class="${cls.join(' ')}" data-id="${esc(acc.id)}"${
         desc.group?.master?.id ? ` data-parent="${esc(desc.group.master.id)}"` : ''
       }>${cellsFor(acc, desc)}</tr>`;
     })
     .join('');
 
-  /* 半选态必须用 DOM 属性设置 */
-  $$('#rows input[data-check-master]').forEach((cb) => {
-    cb.indeterminate = cb.dataset.partial === '1';
-  });
   renderHead();
 }
 
@@ -667,19 +707,21 @@ function renderJobs() {
   redrawContainer();
 }
 
-function syncSeg() {
-  const seg = $('#view-seg');
-  if (seg) seg.hidden = !state.roleAware;
-  $$('#view-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === state.view));
+/* 批量按钮按钻取上下文显隐：母号层不给「批量接受邀请」，子号层不给「批量邀请/一键链路」 */
+function syncBatchCtx() {
+  const ctx = drillGroup() ? 'child' : 'master';
+  $$('[data-batch][data-ctx]').forEach((b) => {
+    b.hidden = b.dataset.ctx !== ctx;
+  });
 }
 
 function renderAll() {
   renderStats();
-  syncSeg();
+  syncBatchCtx();
   renderRows();
   renderJobs();
   const n = state.selected.size;
-  $('#sel-info').textContent = n ? `已选 ${n}` : '未选择（批量作用于当前筛选）';
+  $('#sel-info').textContent = n ? `已选 ${n}` : '未选择（批量作用于当前可见行）';
 }
 
 /* ------------------------------- 日志 ------------------------------- */
@@ -746,6 +788,9 @@ async function loadAccounts() {
 
   rebuildModel();
   pruneSelection();
+  if (state.masterView && !state.model.tree.some((g) => g.master.id === state.masterView)) {
+    state.masterView = null;
+  }
   renderAll();
 }
 
@@ -958,15 +1003,21 @@ async function saveAgyRt(accountId, rt, btn) {
   }
 }
 
-/** 从抽屉打开导入弹窗并预填：角色=子号 + 归属母号=当前母号 */
+/** 从母号子页/抽屉打开导入弹窗：角色锁定=子号 + 归属锁定=当前母号（层级不可选错） */
 function openImportForChild(masterEmail) {
   closeDrawer();
   resetImportSteps({ keepText: true });
-  $('#import-role').value = 'child';
+  state.importCtx = 'child';
+  const roleSel = $('#import-role');
+  const childOpt = [...roleSel.options].find((o) => o.value === 'child');
+  if (childOpt) childOpt.hidden = false;
+  roleSel.value = 'child';
   syncImportRoleUI();
-  // fillImportParents 之后选中本母号
   const sel = $('#import-parent');
   if (sel) sel.value = masterEmail;
+  /* 锁定而非隐藏：用户看得见归属但改不了，防止一不留神把子号挂错母号 */
+  roleSel.disabled = true;
+  if (sel) sel.disabled = true;
   $('#modal-import').hidden = false;
   $('#import-text').focus();
 }
@@ -1418,10 +1469,15 @@ async function runAction(id, act) {
 }
 
 async function runBatch(action) {
-  const ids = [...state.selected];
+  /* 作用域铁律：勾选用勾选；空选=当前可见行。绝不发空 ids 让服务端自作主张
+     扩大到全部账号——钻取模型下那会穿过层级打到看不见的号（安全红线）。 */
+  let ids = [...state.selected];
+  if (!ids.length) ids = buildRows().filter((d) => d.acc).map((d) => d.acc.id);
+  if (!ids.length) {
+    toast('当前没有可作用的账号', 'warn');
+    return;
+  }
   const body = { action, ids };
-  if (!ids.length && state.filter) body.status = state.filter;
-  if (!ids.length && !state.filter) body.status = '';
   const invitees = ($('#cfg-invitees')?.value || '')
     .split(/[,;\s]+/)
     .map((s) => s.trim())
@@ -1793,6 +1849,15 @@ function bind() {
   bindSupplement();
   $('#btn-import').onclick = () => {
     resetImportSteps({ keepText: true });
+    /* 外层导入：层级铁律——子号必须从母号子页进，这里不提供「全部作为子号」。
+       文本里写了结构（[母号]/缩进）的照旧，结构优先级高于选择器。 */
+    state.importCtx = 'outer';
+    const roleSel = $('#import-role');
+    roleSel.disabled = false;
+    const childOpt = [...roleSel.options].find((o) => o.value === 'child');
+    if (childOpt) childOpt.hidden = true;
+    if (roleSel.value === 'child') roleSel.value = '';
+    $('#import-parent').disabled = false;
     syncImportRoleUI();
     $('#modal-import').hidden = false;
     $('#import-text').focus();
@@ -2058,6 +2123,9 @@ function bind() {
 
   $('#q').oninput = (e) => {
     state.q = e.target.value.trim();
+    /* 搜索是全局找人工具：非空即跳出母号子页扁平展示（含子号），
+       否则子号永远搜不到。清空搜索不自动钻回去。 */
+    if (state.q && state.masterView) state.masterView = null;
     scheduleRefresh(250);
   };
   $('#status-filter').onchange = (e) => {
@@ -2065,24 +2133,44 @@ function bind() {
     loadAccounts();
   };
 
-  /* 视图切换 */
-  $$('#view-seg .seg-btn').forEach(
-    (b) =>
-      (b.onclick = () => {
-        state.view = b.dataset.view;
-        syncSeg();
-        renderRows();
-      })
-  );
+  /* 钻取导航：进母号子页清选择（跨层批量事故保险丝），退回外层同理 */
+  function enterMaster(id) {
+    state.masterView = id;
+    state.selected.clear();
+    renderAll();
+  }
+  function exitMaster() {
+    state.masterView = null;
+    state.selected.clear();
+    renderAll();
+  }
+  window.__drill = { enterMaster, exitMaster }; // 调试/测试钩子
+
+  /* 母号信息卡交互：动作/详情/挂载/解除全部走 sharedActionClick 契约，
+     导入子号预设并锁定归属母号，面包屑返回外层 */
+  $('#master-card').addEventListener('click', (e) => {
+    if (e.target.closest('[data-back-masters]')) {
+      exitMaster();
+      return;
+    }
+    const imp = e.target.closest('button[data-import-child-master]');
+    if (imp) {
+      openImportForChild(imp.dataset.importChildMaster);
+      return;
+    }
+    const detail = e.target.closest('button[data-detail]');
+    if (detail) {
+      openDrawer(detail.dataset.detail);
+      return;
+    }
+    sharedActionClick(e);
+  });
 
   /* 行内交互（按钮） */
   $('#rows').addEventListener('click', (e) => {
-    const toggle = e.target.closest('button[data-toggle]');
-    if (toggle) {
-      const id = toggle.dataset.toggle;
-      if (state.collapsed.has(id)) state.collapsed.delete(id);
-      else state.collapsed.add(id);
-      renderRows();
+    const drill = e.target.closest('button[data-drill]');
+    if (drill) {
+      enterMaster(drill.dataset.drill);
       return;
     }
     const sep = e.target.closest('button[data-sep-toggle]');
@@ -2152,16 +2240,6 @@ function bind() {
 
   /* 行内交互（勾选） */
   $('#rows').addEventListener('change', (e) => {
-    const master = e.target.closest('input[data-check-master]');
-    if (master) {
-      const id = master.dataset.checkMaster;
-      const g = findGroup(id);
-      const ids = [id, ...((g?.children || []).map((c) => c.id) || [])];
-      if (master.checked) ids.forEach((x) => state.selected.add(x));
-      else ids.forEach((x) => state.selected.delete(x));
-      renderAll();
-      return;
-    }
     const cb = e.target.closest('input[data-check]');
     if (cb) {
       const id = cb.dataset.check;

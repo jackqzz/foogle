@@ -500,3 +500,35 @@ tr.px-checked td { background: rgba(88, 141, 255, 0.08); }
 .container-pick small { display: block; color: var(--dim); margin-top: 2px; }
 .container-prompt { grid-column: 1 / -1; border-left: 2px solid var(--warn); padding: 4px 8px; font-size: 11px; color: var(--txt); }
 .container-prompt .drawer-actions { margin-top: 4px; }
+
+/* ==================== 钻取层级：母号信息卡 + 钻取按钮（2026-12-03） ==================== */
+/* 批量按钮上下文显隐靠 hidden 属性——.btn 若有 display 规则会吃掉 hidden，这里强制兜底 */
+[data-batch][hidden], .master-card[hidden] { display: none !important; }
+
+.master-card {
+  padding: 10px 12px 12px;
+  border-bottom: 1px solid var(--line, #2a2f3a);
+  background: var(--panel2, rgba(255, 255, 255, 0.02));
+}
+.mc-crumb { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 8px; }
+.mc-crumb .link { padding: 0; font-size: 12px; }
+.mc-crumb-sep { color: var(--dim); }
+.mc-crumb-here { color: var(--dim); font-family: ui-monospace, monospace; font-size: 11px; }
+.mc-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.mc-id { min-width: 0; flex: 1 1 auto; }
+.mc-line1 { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.mc-line2 { font-size: 11px; margin-top: 4px; }
+.mc-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; flex: 0 0 auto; }
+.mc-sep { width: 1px; height: 16px; background: var(--line, #2a2f3a); margin: 0 3px; }
+.mc-warn {
+  margin-top: 8px; font-size: 11px; color: var(--warn, #d9a13b);
+  padding: 5px 8px; border: 1px solid rgba(217, 161, 59, 0.35); border-radius: 6px;
+  background: rgba(217, 161, 59, 0.08);
+}
+
+/* 母号行的钻取入口：比普通行内按钮醒目半档，一眼看到「从这里进去」 */
+.btn.mini.drill {
+  border-color: var(--accent, #4c8dff);
+  color: var(--accent, #4c8dff);
+}
+.btn.mini.drill:hover { background: var(--accent, #4c8dff); color: #fff; }

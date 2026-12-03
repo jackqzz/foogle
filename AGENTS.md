@@ -36,15 +36,33 @@
    优先取 "UI Looks like"（逻辑分辨率），Retina 主屏无该行时物理分辨率 ÷2。
 3. Electron 桌面壳（`gugugaga-desktop/`）是 Windows 专用，macOS 直接用网页面板即可。
 
-## UI 布局（2026-12-02 重构）
+## UI 布局（2026-12-03 钻取式层级重构）
 
 右侧导航栏 + 三页面结构：`public/index.html`
-- **账号页** `#page-accounts`：账号表格 + 任务队列 + 日志（默认页），页头有 刷新/导入/导出
+- **账号页** `#page-accounts`：钻取式两级层级 + 任务队列 + 日志（默认页），页头有 刷新/导入/导出
 - **代理页** `#page-proxies`：代理池全量管理
 - **设置页** `#page-settings`：运行设置（保存后停留本页，toast 反馈）
 - 切换逻辑在 app.js bind() 的「右侧导航」段：进代理页触发 loadPool()、进设置页触发 loadConfig()
-- 仍为弹窗的：导入三段式 / 文本导出 / 挂载子号（这些都是一次性工作流，适合弹窗）
-- 注意 `.page[hidden]` 必须显式 `display:none`（flex 会吃掉 hidden 属性，老坑）
+- 仍为弹窗的：导入三段式 / 文本导出 / 挂载子号 / 补充子号资料
+- 注意 `.page[hidden]` 必须显式 `display:none`（flex 会吃掉 hidden 属性，老坑）；
+  `[data-batch][hidden]` 同理已兜底
+
+### 钻取层级（核心心智：母子绝不同表）
+
+- **外层=母号列表**：只有母号行 + 未分组折叠区（standalone 不是子号，不违反层级），
+  子号绝不出现。母号行首按钮「子号 n/5 ›」（data-drill）进入子号操作台
+- **内层=母号子页**（`state.masterView`）：`#master-card` 信息卡 = 面包屑返回 + 母号徽章/状态 +
+  母号级操作（邀请/链路/关支付走 data-act 契约）+ 导入子号/挂载子号/解除全部；
+  下面表格只有该母号的子号
+- **搜索=全局扁平**：输入即退出子页（`#q` oninput 清 masterView），母子混排否则子号永远搜不到
+- **进出子页必清空选择**——跨层批量事故的保险丝
+- **批量作用域铁律**：勾选用勾选；空选=**当前可见行**（buildRows），绝不发空 ids 给服务端
+  （/api/batch 空 ids 语义=全部账号，钻取模型下会穿过层级打到看不见的号）
+- **批量按钮按上下文显隐**（data-ctx 属性）：master 层有 批量邀请/一键链路；
+  child 层有 批量接受邀请（familyaccept 本就在 ACTIONS 里，纯前端补按钮）
+- **导入层级纪律**：外层导入隐藏「全部作为子号」选项（文本结构 [母号]/缩进 照旧有效，
+  结构优先级高于选择器）；母号子页「导入子号」锁定 role=child + 归属母号（disabled 可见不可改）
+- 母号被删/降级时 masterView 自动复位（loadAccounts 里修剪）
 
 ## 代理池（后加，原 Sidecar 基座没有）
 

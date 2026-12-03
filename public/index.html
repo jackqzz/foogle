@@ -37,24 +37,18 @@
             </div>
 
             <section class="toolbar">
-              <input id="q" class="input search" placeholder="搜索邮箱 / 备注 / 代理" />
+              <input id="q" class="input search" placeholder="搜索邮箱 / 备注 / 代理（全局，含子号）" />
               <select id="status-filter" class="input">
                 <option value="">全部状态</option>
               </select>
-              <!-- 视图切换：树形 / 扁平 / 仅母号 / 仅子号（有 role 数据时才显示） -->
-              <div class="seg" id="view-seg" hidden>
-                <button class="seg-btn active" data-view="tree">树形</button>
-                <button class="seg-btn" data-view="flat">扁平</button>
-                <button class="seg-btn" data-view="masters">仅母号</button>
-                <button class="seg-btn" data-view="children">仅子号</button>
-              </div>
               <div class="spacer"></div>
               <span class="pill" id="sel-info">未选择</span>
               <button class="btn" data-batch="launch">批量启动</button>
               <button class="btn" data-batch="login">批量登录</button>
-              <button class="btn" data-batch="family">批量邀请</button>
+              <button class="btn" data-batch="family" data-ctx="master">批量邀请</button>
+              <button class="btn" data-batch="familyaccept" data-ctx="child" title="勾选子号批量接受家庭邀请（协议注入，容器窗内执行）">批量接受邀请</button>
               <button class="btn" data-batch="payments">批量关支付</button>
-              <button class="btn" data-batch="chain">一键链路</button>
+              <button class="btn" data-batch="chain" data-ctx="master">一键链路</button>
               <button class="btn" data-batch="verify">核对状态</button>
               <button class="btn" data-batch="agauth" title="勾选账号批量走反重力 OAuth 授权流拿 refresh token（容器子号自动带 authuser 靶向+串号拒存）">批量授权</button>
               <button class="btn" id="btn-export-cpa" title="勾选账号 → 每号一个 CPA（CLIProxyAPI）antigravity auth JSON 打成 zip 下载，解压进 CPA auth-dir 即用">导出CPA</button>
@@ -63,6 +57,7 @@
 
             <main class="layout">
               <div class="table-wrap">
+                <div class="master-card" id="master-card" hidden></div>
                 <table class="grid">
                   <thead>
                     <tr id="head-row">
