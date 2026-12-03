@@ -983,8 +983,25 @@ export class Runner {
       }
 
       const overview = await readFamilyOverview(account, session.page);
-      const results = await inviteFamilyBatch(account, session.page, invitees);
+      /* 协议直发（2026-12-03，用户实证：UI 驱动找不到按钮反复失败）。
+         xN05r batchexecute 不需要 rapt——UI 那条路死就死在按钮定位/重验证门。 */
+      const { inviteViaRpc } = await import('./google/family-proto.js');
+      await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+      await sleep(1500);
+      const results = [];
+      for (const email of invitees) {
+        const r = await inviteViaRpc(session.page, email, { authuser: 0, log: (m) => logger.dim(`[${account.email}] ${m}`) });
+        const state = r.ok ? 'sent' : 'error';
+        results.push({ ok: Boolean(r.ok), invitee: email, state, detail: (r.errCode ? `RPC[${r.errCode}]` : r.error || r.snippet || '').slice(0, 120) });
+        logger[r.ok ? 'info' : 'warn'](`[${account.email}] 协议邀请 ${email}: ${r.ok ? '已发出' : `失败 ${r.errCode || r.error || r.snippet || ''}`.slice(0, 90)}`);
+        await sleep(1800); // 协议很快，节奏上别太机枪
+      }
       const sent = results.filter((r) => r.ok).length;
+      // 裸 family 也标 sent（原来只有 chain 标——子号 accept 依赖这个状态才合理排队）
+      for (const r of results.filter((x) => x.ok)) {
+        const child = listAccounts().find((a) => String(a.email || '').toLowerCase() === String(r.invitee || '').toLowerCase() && a.parentId === account.id);
+        if (child) await patchAccount(child.id, { inviteState: 'sent', lastCheckAt: Date.now() });
+      }
       // 母号链路里由 doChainMaster 逐个成功子号 +1，这里不重复计（countStat:false）
       if (sent && job?.params?.countStat !== false) await bumpStat(account.id, 'familySent', sent);
       await patchAccount(account.id, {
