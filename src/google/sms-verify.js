@@ -13,6 +13,7 @@ import { config } from '../config.js';
 import { logger } from '../util/log.js';
 import { clickFirst, fillFirst, pageText, waitAny, hasText, shot, dumpDom, sleep } from './common.js';
 import { smsBower, SmsError } from './smsbower.js';
+import { submitPhoneProto, submitCodeProto, stashUplevelCtx } from './uplevel-proto.js';
 
 export const SMS_SEL = {
   // 选验证方式：短信 / 语音 / 身份验证器
@@ -131,6 +132,7 @@ async function fillVisible(page, sels, value, { timeout = 10000, label = '' } = 
 
 /** 判断当前是哪一步：phone | code | method | unknown */
 export async function detectSmsStep(page) {
+  stashUplevelCtx(page); // 顺路快照 selection URL——协议层 continue/TL1 的唯一来源
   const text = await pageText(page);
   const low = text.toLowerCase();
   const has = (arr) => arr.some((n) => low.includes(String(n).toLowerCase()));
@@ -287,9 +289,27 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
       logger.ok(`  [${tag}] 取到 ${act.phone}（激活 ${act.id}）`);
       progress({ phase: 'number', round, phone: act.phone, activationId: act.id });
 
-      // 1) 填号（同一号码内可重试几次）
+      // 1) 填号：协议优先（B4hajb 直发），失败/上下文不齐回落 DOM 填表。
+      //    协议成功的判定 = 导航到 verify URL 后 DOM 渲染出验证码步（server 态已推进）。
       let filled = { ok: false, reason: '未尝试' };
-      for (let i = 0; i < attemptsPerNumber; i++) {
+      const proto = await submitPhoneProto(page, act.phone).catch((e) => ({ ok: false, detail: String(e.message || e) }));
+      if (proto.ok) {
+        const verifyUrl = (page.url() || '').replace('/challenge/iap/qrcode', '/challenge/iap').replace('/challenge/iap', '/challenge/iap/verify');
+        await page.goto(verifyUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+        await sleep(2500);
+        const st = await detectSmsStep(page);
+        if (st.step === 'code') {
+          filled = { ok: true, value: act.phone };
+          logger.ok(`  [${tag}] 协议提交手机号被接受（verify 步已现）`);
+        } else if (await hasText(page, NEEDLE.noNumbersThis)) {
+          filled = { ok: false, reason: 'Google 拒绝该号码（协议路径）' };
+        } else {
+          logger.dim(`  [${tag}] 协议送号后未现 verify 步（${st.step}），回落 DOM 填表`);
+        }
+      } else {
+        logger.dim(`  [${tag}] 协议路径不可用（${proto.detail}），走 DOM 填表`);
+      }
+      for (let i = 0; !filled.ok && i < attemptsPerNumber; i++) {
         filled = await fillPhoneAndSubmit(page, act.phone, opts.country || {});
         if (filled.ok) break;
         logger.warn(`  [${tag}] 填号失败(${i + 1}/${attemptsPerNumber}): ${filled.reason}`);
@@ -322,12 +342,35 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
       if (!wait.ok) throw new Error(`等码失败: ${wait.state}（${wait.attempts} 次 / ${Math.round(wait.waitedMs / 1000)}s）`);
       logger.ok(`  [${tag}] 收到验证码 ${String(wait.code).slice(0, 2)}****`);
 
-      // 4) 填码
+      // 4) 填码：协议优先（WZfWSd 信标 + B4hajb），回落 DOM。
+      //    协议成功的判定 = reload 后不再渲染 code 步（server 态已前进）；
+      //    仍在 code 步且出现拒绝文案 = 验证码被拒。
       const stepNow = await detectSmsStep(page);
       if (stepNow.step !== 'code') logger.warn(`  [${tag}] 当前页面不像验证码页（${stepNow.step}），仍尝试填入`);
-      const sent = await fillCodeAndSubmit(page, wait.code);
-      if (!sent.ok) throw new Error('填码失败: 找不到输入框或提交按钮');
-      if (await codeRejected(page)) throw new Error('验证码被拒');
+      let sent = { ok: false };
+      const protoC = await submitCodeProto(page, wait.code).catch((e) => ({ ok: false, detail: String(e.message || e) }));
+      if (protoC.ok) {
+        await sleep(2000);
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+        await sleep(2500);
+        const st2 = await detectSmsStep(page);
+        if (st2.step === 'code' && (await codeRejected(page))) {
+          throw new Error('验证码被拒（协议路径）');
+        }
+        if (st2.step !== 'code') {
+          sent = { ok: true };
+          logger.ok(`  [${tag}] 协议提交验证码被接受（页面已离开 code 步）`);
+        } else {
+          logger.dim(`  [${tag}] 协议送码后仍停在 code 步（无拒绝文案），回落 DOM 填码`);
+        }
+      } else {
+        logger.dim(`  [${tag}] 协议送码不可用（${protoC.detail}），走 DOM 填码`);
+      }
+      if (!sent.ok) {
+        sent = await fillCodeAndSubmit(page, wait.code);
+        if (!sent.ok) throw new Error('填码失败: 找不到输入框或提交按钮');
+        if (await codeRejected(page)) throw new Error('验证码被拒');
+      }
 
       await cli.complete(act.id).catch((e) => logger.dim(`  complete 失败: ${e.message}`));
       logger.ok(`  [${tag}] 短信验证已提交`);

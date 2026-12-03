@@ -153,7 +153,13 @@ export async function challengeToSms(context, { log = () => {}, excludePages, pr
     ch = context.pages().find(isFresh) || null;
   }
   if (!ch) { log('无新鲜挑战 tab（Verify 未开出/未复用刷新）'); return null; }
+  /* 协议层快照：selection URL 是 B4hajb flow 描述符 continue/TL1 唯一来源，
+     页面前进到 iap 后再也看不到——见一次捕一次（uplevel-proto 协议路径依赖）。 */
+  const { stashUplevelCtx } = await import('./google/uplevel-proto.js');
+  stashUplevelCtx(ch);
+  ch.on('framenavigated', (f) => { if (f === ch.mainFrame()) stashUplevelCtx(ch); });
   await downgradeChallengePage(ch, log);
+  stashUplevelCtx(ch);
   await ch.bringToFront().catch(() => {});
   return ch;
 }
