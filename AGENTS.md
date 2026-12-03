@@ -3,6 +3,15 @@
 **当前状态**：本项目已从自研 Python/Flask 系统切换为 Node.js 主体（原 Sidecar 源码演化而来）。
 旧 Python 版文件（`app.py` `database.py` `totp.py` `templates/` `static/` `venv/`）已退役，仅作参考留存，可删。
 
+## 重启（务必用脚本，别手动 kill+起）
+
+```bash
+./restart.sh       # 幂等安全重启：kill → 等端口真释放（旧实例关远程浏览器要十几秒）→ 起 → 健康检查
+```
+
+**手动 `kill + nohup node` 是自杀式重启**：旧进程关远程浏览器连接需 10-20 秒，端口未释放
+新进程秒起必撞 EADDRINUSE 双死（2026-12-03 实证掉线根因）。restart.sh 等最多 40 秒+强杀兜底。
+
 ## 启动
 
 ```bash
