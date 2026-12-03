@@ -436,3 +436,16 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
   masterId 取 state.masterView 而非 drawerState
 - **normEmail（前端）与 src/util/gmail.js（后端）同规**：gmail 域去点去加号 googlemail≡gmail，
   两边必须同步改——成员↔子号对账的关联键
+
+## 容器全员签出的营销页陷阱（2026-12-03 实证）
+
+- **myaccount 在零会话浏览器里不重定向到登录页，而是营销页 `www.google.com/account/about/`**——
+  container-identity 曾判 `no_identity`，doLogin 分支只有 `signed_out` 才触发补登，
+  于是全员签出的容器里子号登录陷入"不登录所以签出、签出所以不登录"死锁（zombocoe 实证）。
+  修复：营销页落地 = signed_out 的另一张脸，必须判在 no_identity 兜底之前
+- **Roxy 环境"关闭重建"可能丢全部 cookie**：login 需要无扩展环境触发的重建后，
+  容器 auth cookie 物理蒸发（0 个 SID 族），所有多签会话归零需重登。
+  重建不是免费操作——尽量用对的开窗参数一次开对，避免带扩展/无扩展来回重建
+- 测试契约滞后教训：根路径=0 号槽语义（multi-signin 实证）修复后，
+  "query hint 不信任"用例仍期望 null。已改为错误 hint=5+根路径→期望 0
+  （既认根语义又证 hint 不被读取）

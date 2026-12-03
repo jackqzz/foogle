@@ -125,5 +125,7 @@ test('known official signed-out landing is distinct from an arbitrary redirect o
   }
 });
 test('a query hint is never stored as a verified numeric slot', async()=>{
-  const f=fixture({landing:'https://myaccount.google.com/?authuser=0'}); const result=await reader(f.context,email); assert.equal(result.ok,true); assert.equal(result.authuser,null);
+  /* 槽位只信 /u/N/ 路径与根路径语义（根=0 号槽，multi-signin 实证），绝不读 ?authuser= 查询参数——
+     用一个错误的 hint=5 放在根路径上：读 hint 会报 5，正确行为是报根语义的 0 */
+  const f=fixture({landing:'https://myaccount.google.com/?authuser=5'}); const result=await reader(f.context,email); assert.equal(result.ok,true); assert.equal(result.authuser,0);
 });

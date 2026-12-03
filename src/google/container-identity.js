@@ -69,6 +69,11 @@ export async function verifyContainerAccount(context, email) {
     if (landing0.origin === 'https://accounts.google.com') {
       return unconfirmedSession(/^(?:\/(?:v\d+\/)?signin(?:\/v\d+)?\/identifier|\/ServiceLogin|\/AccountChooser)\/?$/i.test(landing0.pathname) ? 'signed_out' : 'verification');
     }
+    /* 全员签出的容器：myaccount 被服务端重定向到营销落地页 www.google.com/account/about/。
+       这是 signed_out 的另一种面孔（不是"读不到标识"）——判 no_identity 会让 doLogin
+       放弃补登，整个容器的子号陷入"不登录所以签出、签出所以不登录"的死锁（zombocoe 实证）。
+       注意必须在 no_identity 兜底之前判，且 origin 精确匹配 www.google.com */
+    if (landing0.origin === 'https://www.google.com' && /^\/account\/about/.test(landing0.pathname)) return unconfirmedSession('signed_out');
     if (landing0.origin !== 'https://myaccount.google.com') return unconfirmedSession('no_identity');
     const handle0 = await page.waitForFunction(activeAccountMarker, expected, { timeout: 5000, polling: 150 });
     let m0;
