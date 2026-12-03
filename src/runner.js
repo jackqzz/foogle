@@ -475,7 +475,7 @@ export class Runner {
    * @param {object} account
    * @param {string} action runner 动作名，决定代理策略（'login' 必检 / 'probe' 放行）
    */
-  async ensureSession(account, action = '', { publishLaunching = true } = {}) {
+  async ensureSession(account, action = '', { publishLaunching = false } = {}) {
     const target = this.resolveSessionTarget(account);
     const existing = getSession(target.key);
 
@@ -521,7 +521,7 @@ export class Runner {
 
     const policy = proxyPolicyFor(action, config);
     logger.dim(`[${account.email}] ${describePolicy(action, config)}`);
-    if (publishLaunching) await setStatus(account.id, 'launching', '正在启动实例');
+    if (publishLaunching && !target.container) await setStatus(account.id, 'launching', '正在启动实例');
     // login 族动作（含 watchlogin）需要无扩展环境：QR 降级助手插件会被 Google 判「浏览器不安全」
     const disableExtensions = /login/i.test(action);
     const session = await openProfile(account, {
@@ -670,7 +670,7 @@ export class Runner {
   }
 
   async doLaunch(account) {
-    const { session, opened } = await this.ensureSession(account, 'launch');
+    const { session, opened } = await this.ensureSession(account, 'launch', { publishLaunching: true });
     // 复用路径必须置前：用户点「启动」看不到任何窗口 = 以为没反应（这次抱怨的第二个病灶）
     if (!opened) {
       const ok = await focusSession(session.sessionKey || account.id).catch(() => false);
