@@ -21,6 +21,8 @@ export const SMS_SEL = {
   smsMethod: [
     'li:has-text("短信")',
     'li:has-text("SMS")',
+    'li:has-text("رسالة نصية")',
+    'li:has-text("الرسائل النصية")',
     'div[role="link"]:has-text("短信")',
     'div[role="button"]:has-text("短信")',
     '[jsname="pS1Yp"]:has-text("短信")',
@@ -34,6 +36,8 @@ export const SMS_SEL = {
     'input[aria-label*="phone" i]',
     'input[aria-label*="电话"]',
     'input[aria-label*="手机"]',
+    'input[aria-label*="رقم الهاتف"]',
+    'input[aria-label*="الهاتف"]',
     'input[type="tel"]'
   ],
   // 国家选择器
@@ -47,48 +51,149 @@ export const SMS_SEL = {
   // 下一步 / 发送
   next: [
     '#submit',
+    '#idvanyphoneverifyNext button',
+    '#idvanyphoneverifyNext > div > button',
+    '#idvanyphoneverifyNext',
     'button[type="submit"]',
     'button:has-text("下一步")',
     'button:has-text("Next")',
     'button:has-text("发送")',
     'button:has-text("Send")',
+    'button:has-text("التالي")',
     'div[role="button"]:has-text("下一步")'
   ],
   // 验证码输入（Google 常见为多格，也有单格）
   codeInput: [
+    '#idvAnyPhonePin',
     'input[name="smsUserPin"]',
     'input[name="totpPin"]',
+    'input[name="pin"]',
     'input[aria-label*="验证码"]',
     'input[aria-label*="code" i]',
+    'input[aria-label*="إدخال الرمز"]',
+    'input[aria-label*="رمز التحقق"]',
+    'input[aria-label*="الرمز"]',
     'input[type="tel"][maxlength="1"]',
     'input[type="tel"]'
   ],
   codeNext: [
     '#submit',
+    '#idvanyphoneverifyNext button',
+    '#idvanyphoneverifyNext > div > button',
+    '#idvanyphoneverifyNext',
     'button[type="submit"]',
     'button:has-text("下一步")',
     'button:has-text("验证")',
     'button:has-text("Next")',
-    'button:has-text("Verify")'
+    'button:has-text("Verify")',
+    'button:has-text("التالي")',
+    'button:has-text("تحقّق")',
+    'button:has-text("إرسال")'
   ],
-  resend: ['button:has-text("重新发送")', 'button:has-text("Resend")', 'a:has-text("重新发送")'],
+  resend: [
+    'button:has-text("重新发送")',
+    'button:has-text("Resend")',
+    'a:has-text("重新发送")',
+    'button:has-text("إعادة إرسال")',
+    'button:has-text("إعادة الإرسال")'
+  ],
   // 换号重试前退回填号步
   otherWay: [
     'button:has-text("尝试其他方式")',
     'button:has-text("Try another way")',
     'div[role="button"]:has-text("尝试其他方式")',
     'button:has-text("重新发送")',
-    'button:has-text("Resend")'
+    'button:has-text("Resend")',
+    'button:has-text("جرّب طريقة أخرى")',
+    'button:has-text("طريقة أخرى")'
   ]
 };
 
+/* 阿语页面实测（2026-12-04 mohamed，hl=ar 的 iap/verify 页）：
+   标题「تلقّي رمز في رسالة SMS」、输入框 aria-label「إدخال الرمز」、按钮「التالي」、
+   号码已发提示「تم إرسال رسالة نصية للتو…」、超限警告「تعذّر إتمام محاولات كثيرة」。
+   Google 的语言是跟 hl / 账号偏好走的，不是跟 UA——选择器必须多语候补，不能只认中英。 */
 const NEEDLE = {
-  codePage: ['输入您收到的验证码', '输入验证码', 'Enter the code', 'Enter the verification code', '6 位', 'G-'],
-  codeWrong: ['验证码错误', '验证码无效', 'Incorrect code', 'Invalid code', '该验证码不正确', '代码有误'],
-  phonePage: ['输入您的手机号', '手机号码', 'Enter your phone number', 'phone number', '电话号码'],
-  noNumbersThis: ['该电话号码无法用于验证', '此电话号码无法用于验证', "This phone number can't be used", '无法使用此电话号码'],
-  tooMany: ['尝试次数过多', 'Too many attempts', '请稍后再试']
+  codePage: [
+    '输入您收到的验证码',
+    '输入验证码',
+    'Enter the code',
+    'Enter the verification code',
+    '6 位',
+    'G-',
+    'تلقّي رمز',
+    'إدخال الرمز',
+    'رمز تحقّق',
+    'تم إرسال رسالة نصية'
+  ],
+  codeWrong: [
+    '验证码错误',
+    '验证码无效',
+    'Incorrect code',
+    'Invalid code',
+    '该验证码不正确',
+    '代码有误',
+    'رمز غير صحيح',
+    'الرمز غير صحيح',
+    'رمز التحقق غير صالح'
+  ],
+  phonePage: [
+    '输入您的手机号',
+    '手机号码',
+    'Enter your phone number',
+    'phone number',
+    '电话号码',
+    'رقم الهاتف',
+    'إدخال رقم الهاتف'
+  ],
+  noNumbersThis: [
+    '该电话号码无法用于验证',
+    '此电话号码无法用于验证',
+    "This phone number can't be used",
+    '无法使用此电话号码',
+    'لا يمكن استخدام رقم الهاتف هذا',
+    'لا يمكن استخدام هذا الرقم'
+  ],
+  tooMany: [
+    '尝试次数过多',
+    'Too many attempts',
+    '请稍后再试',
+    'تعذّر إتمام محاولات كثيرة',
+    'محاولات كثيرة',
+    'عدد كبير جدًا من المحاولات'
+  ],
+  /* 号码被 Google 判「验证次数过多」——号码层面的废号，不是账号问题，换号立刻有用。
+     实证原文：This number has been used too many times for verification.
+     Enter a different phone number where you can receive a text message.
+     命中必须立刻弃号换下一个：留着干等只会白烧接码费。 */
+  numberUsedTooMany: [
+    'used too many times',
+    'has been used too many times',
+    'Enter a different phone number',
+    'Enter a different phone',
+    '验证次数过多',
+    '已多次用于验证',
+    '多次用于验证',
+    '请输入其他电话号码',
+    '请输入其他手机号码',
+    '请另换一个手机号',
+    'استخدام هذا الرقم مرات كثيرة',
+    'رقم آخر'
+  ]
 };
+
+/**
+ * 填号阶段被 Google 拒的具体原因。
+ * 区分两类，处置不同：
+ *   no_numbers     —— 该号码不可用于验证（号段/风控拒收）→ 换号
+ *   used_too_many  —— 该号码验证次数过多（号被别人烧烂）→ 换号，更硬的信号
+ *   ''             —— 没被拒
+ */
+export async function phoneRejection(page) {
+  if (await hasText(page, NEEDLE.noNumbersThis)) return 'no_numbers';
+  if (await hasText(page, NEEDLE.numberUsedTooMany)) return 'used_too_many';
+  return '';
+}
 
 /**
  * 本地版可见性查找：遍历同名选择器的所有匹配节点，而不是只看 .first()。
@@ -333,6 +438,8 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
           logger.ok(`  [${tag}] 协议提交手机号被接受（verify 步已现）`);
         } else if (await hasText(page, NEEDLE.noNumbersThis)) {
           filled = { ok: false, reason: 'Google 拒绝该号码（协议路径）' };
+        } else if (await hasText(page, NEEDLE.numberUsedTooMany)) {
+          filled = { ok: false, reason: '该号码验证次数过多（协议路径）' };
         } else {
           logger.dim(`  [${tag}] 协议送号后未现 verify 步（${st.step}），回落 DOM 填表`);
         }
@@ -351,7 +458,12 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
         throw new Error(`填号失败: ${filled.reason}`);
       }
 
-      if (await hasText(page, NEEDLE.noNumbersThis)) throw new Error('Google 拒绝该号码');
+      /* 填号后复核：Google 的两类号码拒绝都必须在「等码」之前收口，
+         否则会对着一个已经废掉的号空等满 codeTimeoutMs 再退款。 */
+      const rejectKind = await phoneRejection(page);
+      if (rejectKind === 'no_numbers') throw new Error('Google 拒绝该号码');
+      if (rejectKind === 'used_too_many')
+        throw new Error('该号码已被 Google 用太多次（used too many times），直接换号');
 
       // 2) 告知平台短信开始发送
       await cli.ready_(act.id).catch((e) => logger.dim(`  ready 失败: ${e.message}`));
