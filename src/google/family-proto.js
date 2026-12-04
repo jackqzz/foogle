@@ -70,22 +70,43 @@ export async function listFamilyEntries(page, { authuser = 0 } = {}) {
 /** 协议提取指定成员详情页中的邮箱集合（同源 fetch SSR HTML，不切换浏览器当前页、不触发 TrustedTypes）。
  * 返回 { [memberId]: string[] } */
 export async function probeMemberEmailsRpc(page, memberIds = [], { authuser = 0 } = {}) {
+  /* 渲染化重写（2026-12-05 zeolrgqdxuaq 错配案结案）：旧 SSR fetch+全文正则方案从原理上就是死的——
+     成员页 SSR HTML 里主人邮箱压根不存在（主体数据 JS 异步渲染，实证 gabouerfritz 邮箱只在
+     99-100% 位置出现），全文正则抓到的是尾部**账号切换器弹层**里容器全部登录账号，
+     与家庭成员毫无关系；每个成员页返回同一串邮箱，entries.find() 必撞第一个条目（母号自己），
+     于是 memberId 错配成母号 ID → Csu7b 移除管理员 errCode=7 → UI 打开母号页无 Remove 按钮。
+     正确提取只有渲染化：成员页主体 [role=main] 里**唯一可见**的叶子邮箱就是主人
+     （zeolrgqdxuaq 实证：可见邮箱仅它自己一个；切换器弹层邮箱全部不可见，天然排除）。
+     代价：逐页导航 ~3s/成员——只在其他解析路径全 miss 时才被调用，可接受。
+     注意：此函数会改变 page 的导航位置（调用方后续步骤都自带导航，无影响）。 */
   if (!Array.isArray(memberIds) || !memberIds.length) return {};
-  return page.evaluate(async ({ memberIds, authuser }) => {
-    const out = {};
-    const decode = (h) => h.replace(/&#64;/g, '@').replace(/\\u0040/gi, '@').replace(/&#46;/g, '.');
-    for (const id of memberIds) {
-      try {
-        const r = await fetch(`https://myaccount.google.com/u/${authuser}/family/member/g/${id}?hl=en`, { credentials: 'include' });
-        const html = decode(await r.text());
-        const emails = [...new Set((html.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((e) => e.toLowerCase()))];
-        out[String(id)] = emails;
-      } catch {
-        out[String(id)] = [];
-      }
+  const out = {};
+  for (const id of memberIds.map(String)) {
+    try {
+      await page.goto(`https://myaccount.google.com/u/${authuser}/family/member/g/${id}?hl=en`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.waitForTimeout(2800);
+      const emails = await page.evaluate(() => {
+        const vis = (e) => {
+          try {
+            if (!e || !e.getClientRects().length) return false;
+            const s = getComputedStyle(e);
+            return s.display !== 'none' && s.visibility !== 'hidden';
+          } catch { return false; }
+        };
+        const main = document.querySelector('[role="main"]') || document.body;
+        const found = [];
+        main.querySelectorAll('p,div,span,h1,h2').forEach((el) => {
+          const t = (el.textContent || '').trim();
+          if (/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(t) && el.children.length === 0 && vis(el)) found.push(t.toLowerCase());
+        });
+        return [...new Set(found)];
+      }).catch(() => []);
+      out[id] = emails;
+    } catch {
+      out[id] = [];
     }
-    return out;
-  }, { memberIds: memberIds.map(String), authuser }).catch(() => ({}));
+  }
+  return out;
 }
 
 /** 取消待处理邀请。rpcids=fijTGe，免 rapt（同邀请协议族）。 */

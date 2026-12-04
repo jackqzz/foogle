@@ -1346,9 +1346,12 @@ export class Runner {
           memberId = /\/g\/(-?\d+)/.exec(memberHref)?.[1] || '';
         }
 
+        /* 母号护栏（zeolrgqdxuaq 错配案）：移除目标永远不可能是家庭管理员自己——
+           任何匹配路径命中 manager 条目都是错配信号，直接跳过，绝不采用其 ID。 */
+        const isManagerEntry = (e) => /manager|管理员/i.test(String(e.role || ''));
         if (!memberId && !dryRun) {
           const hitEntry = entries.find((e) =>
-            e.kind === 'member' &&
+            e.kind === 'member' && !isManagerEntry(e) &&
             ((targetEmail && e.email && sameGoogleAccount(e.email, targetEmail)) || (t.name && e.name === t.name))
           );
           if (hitEntry) memberId = hitEntry.id;
@@ -1361,7 +1364,7 @@ export class Runner {
           }
           if (memberEmailsMap) {
             const byPage = entries.find((e) =>
-              e.kind === 'member' &&
+              e.kind === 'member' && !isManagerEntry(e) &&
               (memberEmailsMap[e.id] || []).some((em) => !sameGoogleAccount(em, account.email) && sameGoogleAccount(em, targetEmail))
             );
             if (byPage) {
@@ -1443,7 +1446,8 @@ export class Runner {
         if (!r) {
           const uiMember = {
             name: hitRef?.name || t.name || targetEmail,
-            href: memberHref || (memberId ? `https://myaccount.google.com/family/member/g/${memberId}` : '')
+            href: memberHref || (memberId ? `https://myaccount.google.com/family/member/g/${memberId}` : ''),
+            email: targetEmail
           };
           r = await removeFamilyMember(account, session.page, uiMember, { dryRun });
           if (r?.ok) r.method = 'ui';

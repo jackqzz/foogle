@@ -2,6 +2,7 @@ import { config } from '../config.js';
 import { sleep } from '../util/fsx.js';
 import { logger } from '../util/log.js';
 import { clickFirst, fillFirst, firstVisible, goto, hasText, pageText, shot, dumpDom, waitAny, dismissPrompts } from './common.js';
+import { sameGoogleAccount } from '../util/gmail.js';
 
 const INVITE_TRIGGER = [
   'button:has-text("邀请家庭成员")',
@@ -785,14 +786,40 @@ export async function removeFamilyMember(account, page, memberRef = {}, opts = {
   // 2) 成员详情页 → 点 Remove member
   await goto(page, href, { timeout: 45000, tries: 1 });
   await sleep(2000);
+
+  /* 身份核验（2026-12-05 zeolrgqdxuaq 错配案）：成员页主体唯一可见邮箱 = 页主本人。
+     给了目标邮箱就必须核验——页面主人不是目标 = ID 错配/档案错乱的铁证，
+     继续点下去移除的是别人（曾差点把母号自己当目标移除）。fail-closed。 */
+  const targetEmail = String(memberRef.email || (name.includes('@') ? name : '')).trim();
+  if (targetEmail) {
+    const ownerEmail = await page.evaluate(() => {
+      const vis = (e) => {
+        try {
+          if (!e || !e.getClientRects().length) return false;
+          const s = getComputedStyle(e);
+          return s.display !== 'none' && s.visibility !== 'hidden';
+        } catch { return false; }
+      };
+      const main = document.querySelector('[role="main"]') || document.body;
+      for (const el of main.querySelectorAll('p,div,span,h1,h2')) {
+        const t = (el.textContent || '').trim();
+        if (/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(t) && el.children.length === 0 && vis(el)) return t.toLowerCase();
+      }
+      return '';
+    }).catch(() => '');
+    if (ownerEmail && !sameGoogleAccount(ownerEmail, targetEmail)) {
+      await shot(page, account, 'familyrm-mismatch');
+      return { state: 'error', ok: false, detail: `成员页身份核验失败：页面主人是 ${ownerEmail} 不是 ${targetEmail}（memberId 错配，已中止防误杀）` };
+    }
+  }
+
   const clicked = await clickFirst(page, MEMBER_REMOVE_BTN, { timeout: 9000, label: 'Remove member' });
   if (!clicked) {
     await shot(page, account, 'familyrm-no-remove-btn');
     await dumpDom(page, account, 'familyrm-no-remove-btn');
-    /* 死 member URL 的回退页实证（2026-12-05 zeolrgqdxuaq）：成员已不在家庭时，
-       family/member/g/<id> 不报错，而是回退渲染家庭总览——只有管理员自己的卡片
-       +「Delete Family Group」按钮。见到总览信号 = 成员早已缺席，按 not_found 收口
-       （runner 幂等转化为成功），不当 error 吓人。 */
+    /* Delete Family Group 按钮 = 家庭管理员自己页面的专属元素（普通成员页没有——
+       管理员不能移除自己，只能删整个家庭组）。走错到这里 = memberId 错配开了母号的页，
+       是 error 不是"成员缺席"——zeolrgqdxuaq 错配案实证，绝不可幂等当成已移除。 */
     const overviewFallback = await page.evaluate(() => {
       const vis = (e) => {
         try {
@@ -806,7 +833,7 @@ export async function removeFamilyMember(account, page, memberRef = {}, opts = {
       );
     }).catch(() => false);
     if (overviewFallback) {
-      return { state: 'not_found', ok: false, detail: '成员已不在家庭组（成员页回退到家庭总览）' };
+      return { state: 'error', ok: false, detail: '打开的是家庭管理员自己的页面（无 Remove member 属正常）——memberId 错配，已中止防误杀' };
     }
     return { state: 'error', ok: false, detail: '成员页找不到 Remove member 按钮' };
   }
