@@ -117,5 +117,32 @@ await t('extractAnchors：href+文本提取', async () => {
   assert.match(as[0].text, /Name/);
 });
 
+await t('真实 SSR 相对路径 href + 排除管理员自身 + This plan is being shared 判据', async () => {
+  const realSsrHtml = `<html><body>
+    <a href="family/member/g/100"><div>Iveris Dovranthorne</div><div>Family manager</div></a>
+    <a href="family/member/g/111"><div>Hadriel Ormford</div><div>Member</div></a>
+    <a href="family/member/g/222"><div>Warren Jarman</div><div>Member</div></a>
+    <div>Google AI Ultra</div>
+    <div>This plan is being shared with your family</div>
+    <a href="family/stopgoogleonesharing">Stop sharing</a>
+  </body></html>`;
+  const page = mockPage({
+    'https://myaccount.google.com/family/details': { html: realSsrHtml, finalUrl: 'https://myaccount.google.com/family/details?hl=en' },
+    'https://myaccount.google.com/family/member/g/111': { html: '<html><body><div>manager.owner@gmail.com</div><div>hadriel@gmail.com</div></body></html>' },
+    'https://myaccount.google.com/family/member/g/222': { html: '<html><body><div>warren@gmail.com</div></body></html>' }
+  });
+  const r = await probeFamilyProto(page, 'https://myaccount.google.com/family/details', { accountEmail: 'manager.owner@gmail.com' });
+  assert.ok(r, '相对路径不应触发 Invalid URL 回落');
+  assert.strictEqual(r.proto, true);
+  assert.strictEqual(r.state, 'manager');
+  assert.strictEqual(r.memberCount, 2);
+  assert.strictEqual(r.memberRefs.length, 2, '应剔除 Family manager 本人锚点');
+  assert.strictEqual(r.memberRefs[0].name, 'Hadriel Ormford');
+  assert.strictEqual(r.memberRefs[0].href, 'https://myaccount.google.com/family/member/g/111');
+  assert.strictEqual(r.memberRefs[0].email, 'hadriel@gmail.com', '应过滤掉母号自身邮箱');
+  assert.strictEqual(r.memberRefs[1].email, 'warren@gmail.com');
+  assert.strictEqual(r.sharing, 'on');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

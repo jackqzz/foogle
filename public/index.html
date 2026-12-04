@@ -55,6 +55,8 @@
                 <button class="btn ghost sm" data-batch="close">关闭</button>
                 <span class="tb-sep"></span>
                 <button class="btn ghost sm" data-batch="family" data-ctx="child" title="勾选子号后连续完成：母号协议发送邀请 → 子号容器内自动接受并加入家庭组">邀请并加入</button>
+                <button class="btn ghost sm" data-batch="familyremove" data-ctx="child" title="将已勾选的子号从所属母号家庭组踢出（若处于待接受邀请则自动取消邀请）">踢出家庭</button>
+                <button class="btn ghost sm" data-batch="removechild" data-ctx="child" title="将已勾选的子号从母号的子号列表中移除（从系统删除，且同步容器时不再自动拉回）">移除子号</button>
                 <button class="btn ghost sm" data-batch="payments">关支付</button>
                 <button class="btn ghost sm" data-batch="verify">核对</button>
                 <span class="tb-sep"></span>
@@ -389,24 +391,6 @@
               <span class="hint" id="imp-confirm-hint">先点「预览」查看新增/更新/冲突，再确认导入</span>
               <button class="btn primary" id="imp-confirm" disabled>确认导入</button>
             </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 挂载子号 -->
-    <div class="modal" id="modal-adopt" hidden>
-      <div class="modal-box">
-        <div class="modal-head">
-          <h2>挂载子号</h2>
-          <button class="x" data-close>×</button>
-        </div>
-        <div class="modal-body">
-          <p class="hint" id="adopt-hint"></p>
-          <div class="tree-adopt-list" id="adopt-list"></div>
-          <div class="modal-foot">
-            <span class="hint">只列出未分组（standalone）账号</span>
-            <button class="btn primary" id="btn-adopt-submit">挂载</button>
           </div>
         </div>
       </div>

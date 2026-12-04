@@ -50,7 +50,11 @@ export function containerMarkup(acc, picker, jobs, esc, submitting = false, opts
     if (dom === 'gmail.com') local = local.split('+')[0].replace(/\./g, '');
     return `${local}@${dom}`;
   };
-  const managedSet = new Set([canon(acc.email), ...allKids.map(k => canon(k.email))]);
+  const excludedEmails = [
+    ...(Array.isArray(acc.removedChildren) ? acc.removedChildren : []),
+    ...(Array.isArray(acc.familyKicks) ? acc.familyKicks.map(k => k?.email).filter(Boolean) : [])
+  ].map(canon);
+  const managedSet = new Set([canon(acc.email), ...allKids.map(k => canon(k.email)), ...excludedEmails]);
   const unmanagedJar = (Array.isArray(acc.containerJar) ? acc.containerJar : []).filter(em => em && !managedSet.has(canon(em)));
 
   const headingBtns = [
@@ -79,6 +83,6 @@ export function containerMarkup(acc, picker, jobs, esc, submitting = false, opts
   const disabled = !n || submitting ? 'disabled' : '';
   return heading + `<div class="container-select"><label><input type="checkbox" data-container-all data-partial="${n > 0 && n < total ? '1' : '0'}" ${total && n === total ? 'checked' : ''} ${total ? '' : 'disabled'}> 全选</label><span>已选 ${n} / ${total}</span></div>
     <div class="container-roster">${rows}</div>
-    <div class="drawer-actions"><button class="btn mini" data-container-action="login" ${disabled}>串行登录</button><button class="btn mini" data-container-action="shellunlock" ${disabled}>串行办理 Cloud Shell</button><button class="btn mini" data-container-invite ${disabled} title="对本容器已勾选的子号连续执行：母号发送邀请 → 子号自动接受并加入">邀请并加入</button></div>
+    <div class="drawer-actions"><button class="btn mini" data-container-action="login" ${disabled}>串行登录</button><button class="btn mini" data-container-action="shellunlock" ${disabled}>串行办理 Cloud Shell</button><button class="btn mini" data-container-invite ${disabled} title="对本容器已勾选的子号连续执行：母号发送邀请 → 子号自动接受并加入">邀请并加入</button><button class="btn mini danger" data-container-kick ${disabled} title="将本容器已勾选的子号从母号家庭组踢出（若为待接受邀请则自动取消）">踢出家庭</button><button class="btn mini danger" data-container-remove ${disabled} title="将本容器已勾选的子号从子号列表中移除（同步容器时不再自动拉回）">移除子号</button></div>
     <div class="empty-hint">登录不会启动 Cloud Shell。需要验证时请在官方页面完成，10 分钟内确认或跳过。Cloud Shell 可用不代表 Antigravity 已开通。</div>`;
 }

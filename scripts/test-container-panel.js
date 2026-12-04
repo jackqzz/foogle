@@ -370,3 +370,123 @@ test('subscription badges render clearly for all accounts and hideNoSub hides co
   assert.match(nodes.get('#rows').innerHTML, /无订阅/);
   assert.match(nodes.get('#rows').innerHTML, /反重力封/);
 });
+
+test('batch familyremove groups selected children by master, rejects empty selection, and UI deduplicates overlapping buttons', async () => {
+  runner.queue.length = 0; runner.jobs.clear();
+
+  // 1) POST /api/batch familyremove: 空 ids 或只传母号 → 拒绝（防误踢全部子号）
+  assert.equal((await request('POST', '/api/batch', { action: 'familyremove', ids: [] })).status, 400);
+  assert.equal((await request('POST', '/api/batch', { action: 'familyremove', ids: ['f'] })).status, 400);
+  assert.equal(runner.queue.length, 0);
+
+  // 2) POST /api/batch familyremove: 勾选同母号子号 a、b + 另一母号子号 c → 按母号聚合成 2 条任务，不撞 DUPLICATE_JOB
+  const rBatch = await request('POST', '/api/batch', { action: 'familyremove', ids: ['a', 'b', 'c'] });
+  assert.equal(rBatch.status, 200);
+  assert.equal(rBatch.queued, 2);
+  const jobF = rBatch.jobs.find((j) => j.accountId === 'f');
+  const jobE = rBatch.jobs.find((j) => j.accountId === 'e');
+  assert.deepEqual(jobF.params.members.map((m) => m.email), ['a@example.test', 'b@example.test']);
+  assert.deepEqual(jobE.params.members.map((m) => m.email), ['c@example.test']);
+  runner.queue.length = 0; runner.jobs.clear();
+
+  // 3) POST /api/accounts/:id/familyremove: 单个子号自动重定向到所属母号；母号校验 childIds 归属；兼容未纳管 memberName/memberHref
+  const rSingleChild = await request('POST', '/api/accounts/a/familyremove', { params: {} });
+  assert.equal(rSingleChild.status, 200);
+  assert.equal(rSingleChild.job.accountId, 'f');
+  assert.deepEqual(rSingleChild.job.params.members.map((m) => m.childId), ['a']);
+  runner.queue.length = 0; runner.jobs.clear();
+
+  assert.equal((await request('POST', '/api/accounts/f/familyremove', { params: { childIds: ['c'] } })).status, 400);
+  assert.equal((await request('POST', '/api/accounts/f/familyremove', { params: { childIds: [] } })).status, 400);
+
+  const rLegacy = await request('POST', '/api/accounts/f/familyremove', {
+    params: { memberName: 'Outsider', memberHref: 'https://myaccount.google.com/family/member/g/999' }
+  });
+  assert.equal(rLegacy.status, 200);
+  assert.equal(rLegacy.job.params.memberName, 'Outsider');
+  runner.queue.length = 0; runner.jobs.clear();
+
+  // 4) UI 校验：顶栏子号上下文含「邀请并加入」与「踢出家庭」；母号信息卡与母号抽屉不再重复出现「邀请并加入」
+  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(html, /data-batch="family"[^>]*data-ctx="child"[^>]*>邀请并加入<\/button>/);
+  assert.match(html, /data-batch="familyremove"[^>]*data-ctx="child"[^>]*>踢出家庭<\/button>/);
+
+  const vm = await import('node:vm');
+  const helpers = await import('../public/container-workbench.js');
+  const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const element = () => ({
+    listeners: {}, innerHTML: '', textContent: '', value: '', checked: false, hidden: false, disabled: false, dataset: {},
+    classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, toggle(c, v) { v === undefined ? (this._s.has(c) ? this._s.delete(c) : this._s.add(c)) : (v ? this._s.add(c) : this._s.delete(c)); } },
+    setAttribute() {}, addEventListener(n, fn) { (this.listeners[n] ||= []).push(fn); },
+    querySelector() { return null; }, querySelectorAll() { return []; }, closest() { return null; }
+  });
+  const nodes = new Map([...html.matchAll(/\bid="([\w-]+)"/g)].map((m) => ['#' + m[1], element()]));
+  nodes.set('#drawer-container', element());
+  const document = { ...element(), querySelector: (s) => nodes.get(s) || null, querySelectorAll: () => [], createElement: element };
+  const fetch = async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : undefined;
+    const data = await request(opts.method || 'GET', url, body);
+    return { ok: data.status < 400, status: data.status, json: async () => data };
+  };
+  const scope = { ...helpers, document, fetch, setTimeout: () => 0, clearTimeout() {}, console, URLSearchParams, URL };
+  vm.runInNewContext(
+    src.replace(/^import [^;]+;\n/, '').replace(/\nboot\(\);\s*$/, '\nglobalThis.ui = { state, bind, rebuildModel, renderAll, openDrawer };'),
+    scope
+  );
+  scope.ui.bind();
+  scope.ui.state.serverTree = true;
+  scope.ui.state.treeData = [{
+    master: { id: 'f', role: 'master', email: 'f@example.test', status: 'logged_in', inspect: { subscription: { state: 'active', items: [{ name: 'AI Ultra' }] } } },
+    children: [{ id: 'a', role: 'child', parentId: 'f', email: 'a@example.test', status: 'logged_in' }]
+  }];
+  scope.ui.state.accounts = [scope.ui.state.treeData[0].master, ...scope.ui.state.treeData[0].children];
+  scope.ui.rebuildModel();
+  scope.ui.state.masterView = 'f';
+  scope.ui.renderAll();
+
+  const mcHtml = nodes.get('#master-card').innerHTML;
+  assert.doesNotMatch(mcHtml, /邀请并加入/, '母号信息卡不应重复顶栏的邀请并加入按钮');
+  assert.doesNotMatch(mcHtml, /关支付/, '母号信息卡不应重复关支付按钮');
+  assert.match(mcHtml, /母号登录/);
+  assert.match(mcHtml, /母号详情/);
+
+  await scope.ui.openDrawer('f');
+  const drawerTopHtml = nodes.get('#drawer-body').innerHTML;
+  const containerHtml = nodes.get('#drawer-container').innerHTML;
+  assert.doesNotMatch(drawerTopHtml, /邀请并加入/, '母号抽屉操作区不再重复邀请并加入');
+  assert.match(containerHtml, /邀请并加入/, '母号抽屉仅在子号容器勾选区保留邀请并加入');
+  assert.match(containerHtml, /踢出家庭/, '母号抽屉子号容器勾选区提供踢出家庭');
+  assert.match(containerHtml, /移除子号/, '母号抽屉子号容器勾选区提供移除子号');
+});
+
+test('POST /api/accounts/remove-children removes selected children, blocks master deletion, and prevents Roxy container auto-resurrection', async () => {
+  runner.queue.length = 0; runner.jobs.clear();
+
+  // 1) 空选与误传母号一律拦截
+  assert.equal((await request('POST', '/api/accounts/remove-children', { ids: [] })).status, 400);
+  assert.equal((await request('POST', '/api/accounts/remove-children', { ids: ['e'] })).status, 400);
+
+  // 2) 移除母号 e 下的子号 c：从数据库删除，并写入母号 removedChildren 防回流名单
+  const rRm = await request('POST', '/api/accounts/remove-children', { ids: ['c'] });
+  assert.equal(rRm.status, 200);
+  assert.equal(rRm.removed, 1);
+  assert.equal((await request('GET', '/api/accounts/c')).status, 404);
+
+  const me = (await request('GET', '/api/accounts/e')).account;
+  assert.deepEqual(me.removedChildren, ['c@example.test']);
+  assert.deepEqual(me.containerChildren, []);
+
+  // 3) 容器面板即使 containerJar 里残留已移除子号的会话，也不再提示“未入库会话”
+  const { containerMarkup, ContainerSelection } = await import('../public/container-workbench.js');
+  const html = containerMarkup(
+    { ...me, containerJar: ['c@example.test'] },
+    new ContainerSelection(),
+    [],
+    (s) => String(s ?? '')
+  );
+  assert.doesNotMatch(html, /未入库会话/);
+
+  // 4) 顶栏已包含「移除子号」按钮
+  const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(indexHtml, /data-batch="removechild"[^>]*data-ctx="child"[^>]*>移除子号<\/button>/);
+});

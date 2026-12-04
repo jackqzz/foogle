@@ -710,7 +710,17 @@ export class Runner {
           statusDetail: same ? `会话有效 (cookie ${probe.cookies})` : `会话属于 ${probe.email}`,
           lastCheckAt: Date.now()
         });
-        if (same) await saveStorageState(account, session.context);
+        if (same) {
+          await saveStorageState(account, session.context);
+          if (account.role === 'master') {
+            try {
+              const inspect = await inspectMaster(account, session.page);
+              await patchAccount(account.id, { inspect });
+            } catch (e) {
+              logger.dim(`[${account.email}] 核对顺带侦察失败（不影响核对结果）: ${String(e.message || e).slice(0, 100)}`);
+            }
+          }
+        }
         await addHistory(account.id, { action: 'verify', ok: same, detail: probe.email || `cookie ${probe.cookies}` });
         return { ok: same, detail: same ? `已登录 (${probe.email || 'cookie 有效'})` : `会话属于 ${probe.email}`, probe };
       }
@@ -1085,76 +1095,206 @@ export class Runner {
     }
   }
 
-  /** 移除家庭成员：母号专属。成功后重跑家庭侦察并合并进 inspect（保留付款/订阅结果） */
+  /** 移除家庭成员（支持单个 memberName/memberHref 或批量 params.members 子号列表）：母号专属。
+   *  - 已进家庭成员：协议优先 removeMemberRpc（Csu7b），失败回落 UI 流程，写踢出台账 + 子号 inviteState 复位 none
+   *  - 待接受邀请子号：自动走 cancelInvitationRpc（fijTGe）取消邀请 + 子号 inviteState 复位 none
+   *  - 成功后重跑一次家庭侦察并合并进 inspect（保留付款/订阅结果） */
   async doFamilyRemove(account, job) {
-    const { session, opened } = await this.ensureSession(account, 'familyremove');
+    if (account.parentId || account.role === 'child') {
+      return { ok: false, detail: '移除家庭成员只能由母号执行' };
+    }
+    const isBatch = Array.isArray(job?.params?.members);
+    const targets = isBatch
+      ? job.params.members.filter((m) => m && (m.email || m.name || m.href || m.childId))
+      : [{
+          name: job?.params?.memberName || '',
+          href: job?.params?.memberHref || '',
+          email: job?.params?.memberEmail || '',
+          childId: job?.params?.childId || ''
+        }];
+    if (!targets.length || (!isBatch && !targets[0].name && !targets[0].href && !targets[0].email)) {
+      return { ok: false, detail: isBatch ? '请先勾选要踢出家庭的子号' : '缺少成员标识（memberName/memberHref）' };
+    }
+
+    const { session } = await this.ensureSession(account, 'familyremove');
     let keepAlive = false;
+    const dryRun = Boolean(job?.params?.dryRun);
     try {
-      const member = { name: job?.params?.memberName || '', href: job?.params?.memberHref || '' };
-      if (!member.name && !member.href) {
-        return { ok: false, detail: '缺少成员标识（memberName/memberHref）' };
-      }
       const auth = await this.ensureLoggedIn(account, session);
       if (!auth.ok) {
         keepAlive = this.keepOnError();
         return { ok: false, detail: `登录失败，未执行移除: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
       }
-      /* 协议优先（2026-12-03 逆向实证：Csu7b 一次到位、免 rapt——新鲜登录态即强认证）：
-         memberId 从 href 末段提取，缺 href 时用名单解析按名字/邮箱找回；
-         协议失败（stale 会话可能要 rapt）回落 UI 流程——那边自动过密码+TOTP 重验证门。 */
-      let r = null;
-      if (!job?.params?.dryRun) {
-        let memberId = /\/g\/(\d+)/.exec(member.href || '')?.[1] || '';
-        if (!memberId) {
-          try {
-            const { listFamilyEntries } = await import('./google/family-proto.js');
-            const { entries } = await listFamilyEntries(session.page, { authuser: 0 });
-            const hit = (entries || []).find((e) => e.kind === 'member' &&
-              (sameGoogleAccount(e.email, member.name) || e.name === member.name));
-            if (hit) memberId = hit.id;
-          } catch { /* 解析失败就走 UI */ }
+
+      const {
+        listFamilyEntries,
+        removeMemberRpc,
+        cancelInvitationRpc,
+        probeMemberEmailsRpc
+      } = await import('./google/family-proto.js');
+
+      let entries = [];
+      let hasFamilyAuth = false;
+      if (!dryRun) {
+        if (!session.page.url().includes('myaccount.google.com')) {
+          await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+          await sleep(800);
         }
-        if (memberId) {
-          const { removeMemberRpc } = await import('./google/family-proto.js');
+        const listed = await listFamilyEntries(session.page, { authuser: 0 });
+        entries = Array.isArray(listed?.entries) ? listed.entries : [];
+        hasFamilyAuth = Boolean(listed?.hasAuth);
+      }
+
+      let memberEmailsMap = null;
+      const newKicks = [];
+      const results = [];
+      let changedServer = false;
+
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        const childAcc = t.childId
+          ? getAccount(t.childId)
+          : t.email
+            ? listAccounts().find((a) => a.parentId === account.id && sameGoogleAccount(a.email, t.email))
+            : null;
+        const targetEmail = String(
+          t.email || childAcc?.email || (String(t.name || '').includes('@') ? t.name : '')
+        ).trim().toLowerCase();
+        const label = targetEmail || t.name || t.href || '?';
+
+        const acc0 = getAccount(account.id);
+        const refs = acc0?.inspect?.family?.memberRefs || [];
+        let memberHref = t.href || '';
+        let memberId = /\/g\/(-?\d+)/.exec(memberHref)?.[1] || '';
+        const hitRef = refs.find((x) =>
+          (memberHref && x.href === memberHref) ||
+          (targetEmail && x.email && sameGoogleAccount(x.email, targetEmail)) ||
+          (t.name && x.name === t.name)
+        );
+        if (!memberId && hitRef?.href) {
+          memberHref = hitRef.href;
+          memberId = /\/g\/(-?\d+)/.exec(memberHref)?.[1] || '';
+        }
+
+        if (!memberId && !dryRun) {
+          const hitEntry = entries.find((e) =>
+            e.kind === 'member' &&
+            ((targetEmail && e.email && sameGoogleAccount(e.email, targetEmail)) || (t.name && e.name === t.name))
+          );
+          if (hitEntry) memberId = hitEntry.id;
+        }
+
+        if (!memberId && !dryRun && targetEmail) {
+          const memberIds = entries.filter((e) => e.kind === 'member').map((e) => e.id);
+          if (memberIds.length && !memberEmailsMap) {
+            memberEmailsMap = await probeMemberEmailsRpc(session.page, memberIds, { authuser: 0 });
+          }
+          if (memberEmailsMap) {
+            const byPage = entries.find((e) =>
+              e.kind === 'member' &&
+              (memberEmailsMap[e.id] || []).some((em) => !sameGoogleAccount(em, account.email) && sameGoogleAccount(em, targetEmail))
+            );
+            if (byPage) {
+              memberId = byPage.id;
+              if (!memberHref) memberHref = `https://myaccount.google.com/family/member/g/${byPage.id}`;
+            }
+          }
+        }
+
+        // 若不是正式成员，检查是否处于待接受邀请（invitation）状态，是则直接协议取消邀请
+        if (!memberId && !dryRun) {
+          const invHit = entries.find((e) =>
+            e.kind === 'invitation' &&
+            ((targetEmail && sameGoogleAccount(e.email || e.name, targetEmail)) || (t.name && e.name === t.name))
+          );
+          if (invHit) {
+            const cr = await cancelInvitationRpc(session.page, invHit.id, { authuser: 0 });
+            if (cr.ok) {
+              changedServer = true;
+              if (childAcc) await patchAccount(childAcc.id, { inviteState: 'none', lastCheckAt: Date.now() });
+              logger.ok(`[${account.email}] 取消待处理邀请 ${label}: 已取消`);
+              results.push({ target: label, ok: true, state: 'cancelled_invite', detail: `已取消待处理邀请 ${label}`, method: 'protocol' });
+            } else {
+              const errMsg = (cr.errCode || cr.error || '未知错误').slice(0, 80);
+              logger.warn(`[${account.email}] 取消待处理邀请 ${label} 失败: ${errMsg}`);
+              results.push({ target: label, ok: false, state: 'cancel_failed', detail: `取消邀请失败: ${errMsg}` });
+            }
+            if (i + 1 < targets.length) await sleep(800);
+            continue;
+          }
+
+          // 批量踢子号场景：服务端家庭页已鉴权且既无该成员也无待处理邀请 → 幂等同步子号状态
+          if (isBatch && hasFamilyAuth) {
+            if (childAcc && childAcc.inviteState && childAcc.inviteState !== 'none') {
+              await patchAccount(childAcc.id, { inviteState: 'none', lastCheckAt: Date.now() });
+            }
+            logger.info(`[${account.email}] ${label} 当前不在家庭组内（已同步状态）`);
+            results.push({ target: label, ok: true, state: 'not_in_family', detail: `${label} 不在家庭组内（状态已同步）`, method: 'noop' });
+            continue;
+          }
+        }
+
+        let r = null;
+        if (!dryRun && memberId) {
+          if (!session.page.url().includes('myaccount.google.com')) {
+            await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+            await sleep(600);
+          }
           const rr = await removeMemberRpc(session.page, memberId, { authuser: 0 });
           if (rr.ok) {
-            r = { ok: true, detail: `协议移除成员 ${member.name || memberId}`, state: 'removed', method: 'protocol' };
-            logger.ok(`[${account.email}] 协议移除成员 ${member.name || memberId}: 已移除`);
+            r = { ok: true, detail: `协议移除成员 ${label}`, state: 'removed', method: 'protocol' };
+            logger.ok(`[${account.email}] 协议移除成员 ${label}: 已移除`);
           } else {
-            logger.warn(`[${account.email}] 协议移除失败（回落 UI 流程）: ${rr.errCode || rr.error || rr.snippet || ''}`.slice(0, 110));
+            logger.warn(`[${account.email}] 协议移除 ${label} 失败（回落 UI 流程）: ${rr.errCode || rr.error || rr.snippet || ''}`.slice(0, 110));
           }
-        } else {
-          logger.dim(`[${account.email}] 未解析到 memberId，走 UI 移除流程`);
+        } else if (!dryRun) {
+          logger.dim(`[${account.email}] 未解析到 ${label} 的 memberId，走 UI 移除流程`);
         }
-      }
-      if (!r) {
-        r = await removeFamilyMember(account, session.page, member, { dryRun: Boolean(job?.params?.dryRun) });
-        if (r?.ok) r.method = 'ui';
-      }
-      /* 踢出台账：移除不可逆，必须可回溯（邮箱从侦察 memberRefs 富化，memberId 从 href 提取） */
-      if (r.ok && !job?.params?.dryRun) {
-        try {
-          const acc0 = getAccount(account.id);
-          const refs = acc0?.inspect?.family?.memberRefs || [];
-          const hit = refs.find((x) => x.name === member.name || (member.href && x.href === member.href)) || {};
-          const entry = {
-            email: hit.email || (String(member.name || '').includes('@') ? member.name : ''),
-            name: hit.name || member.name || '',
-            memberId: /\/g\/(\d+)/.exec(member.href || '')?.[1] || '',
+
+        if (!r) {
+          const uiMember = {
+            name: hitRef?.name || t.name || targetEmail,
+            href: memberHref || (memberId ? `https://myaccount.google.com/family/member/g/${memberId}` : '')
+          };
+          r = await removeFamilyMember(account, session.page, uiMember, { dryRun });
+          if (r?.ok) r.method = 'ui';
+        }
+
+        if (r?.ok && !dryRun) {
+          changedServer = true;
+          const entryEmail = targetEmail || hitRef?.email || '';
+          newKicks.push({
+            email: entryEmail,
+            name: hitRef?.name || t.name || '',
+            memberId: memberId || /\/g\/(-?\d+)/.exec(memberHref)?.[1] || '',
             at: Date.now(),
             method: r.method || 'ui'
-          };
-          const kicks = [entry, ...(acc0?.familyKicks || [])].slice(0, 50);
+          });
+          const matchedChild = childAcc || (entryEmail
+            ? listAccounts().find((a) => a.parentId === account.id && sameGoogleAccount(a.email, entryEmail))
+            : null);
+          if (matchedChild) {
+            await patchAccount(matchedChild.id, { inviteState: 'none', lastCheckAt: Date.now() });
+          }
+        }
+        results.push({ target: label, ok: Boolean(r?.ok), state: r?.state || 'unknown', detail: r?.detail || '', method: r?.method || '' });
+        if (i + 1 < targets.length) await sleep(1000);
+      }
+
+      if (newKicks.length && !dryRun) {
+        try {
+          const curAcc = getAccount(account.id);
+          const kicks = [...newKicks, ...(curAcc?.familyKicks || [])].slice(0, 50);
           await patchAccount(account.id, { familyKicks: kicks });
         } catch (e) {
           logger.dim(`[${account.email}] 踢出台账记账失败（不影响移除结果）: ${e.message}`);
         }
       }
-      // 成功后重侦察家庭状态——成员名单/容量是 UI 决策依据，必须刷新
-      if (r.ok && !job?.params?.dryRun) {
+
+      if (changedServer && !dryRun) {
         try {
-          const { probeFamily } = await import('./google/inspect.js');
-          const fresh = await probeFamily(session.page);
+          const { probeFamilyFast } = await import('./google/inspect.js');
+          const fresh = await probeFamilyFast(session.page, { accountEmail: account.email });
           const merged = { ...(getAccount(account.id)?.inspect || {}), family: fresh, checkedAt: Date.now() };
           await patchAccount(account.id, { inspect: merged });
           logger.dim(`[${account.email}] 移除后重侦察: ${fresh.state} ${fresh.detail}`);
@@ -1162,9 +1302,23 @@ export class Runner {
           logger.warn(`[${account.email}] 移除后重侦察失败（不影响移除结果）: ${e.message}`);
         }
       }
-      await addHistory(account.id, { action: 'familyremove', ok: r.ok, detail: `${member.name || member.href}: ${r.detail}` });
-      keepAlive = !r.ok && this.keepOnError();
-      return { ok: r.ok, detail: r.detail, state: r.state, keepOpen: keepAlive };
+
+      if (!isBatch) {
+        const one = results[0] || { ok: false, detail: '未执行', state: 'unknown' };
+        await addHistory(account.id, { action: 'familyremove', ok: one.ok, detail: `${one.target}: ${one.detail}`.slice(0, 300) });
+        keepAlive = !one.ok && this.keepOnError();
+        return { ok: one.ok, detail: one.detail, state: one.state, keepOpen: keepAlive };
+      }
+
+      const okCount = results.filter((x) => x.ok).length;
+      const summary = `踢出家庭 ${okCount}/${results.length} 完成`;
+      await patchAccount(account.id, { statusDetail: summary, lastCheckAt: Date.now() });
+      await addHistory(account.id, {
+        action: 'familyremove',
+        ok: okCount > 0,
+        detail: results.map((x) => `${x.target}:${x.state}`).join(', ').slice(0, 300)
+      });
+      return { ok: okCount > 0, detail: summary, results, keepOpen: true };
     } finally {
       // 容器窗（session.profileOwner）永不自动关——共享工作台，只认显式 close
       // 母号窗永不自动关：用户要实时盯操作纠错，只认显式 close
@@ -1201,8 +1355,8 @@ export class Runner {
       const ok = c.ok && s.ok;
       // 重侦察家庭状态（成员+共享文案都回 details 拿）
       try {
-        const { probeFamily } = await import('./google/inspect.js');
-        const fresh = await probeFamily(session.page);
+        const { probeFamilyFast } = await import('./google/inspect.js');
+        const fresh = await probeFamilyFast(session.page, { accountEmail: account.email });
         const merged = { ...(getAccount(account.id)?.inspect || {}), family: fresh, checkedAt: Date.now() };
         await patchAccount(account.id, { inspect: merged });
         logger.dim(`[${account.email}] 开启后重侦察: ${fresh.state} ${fresh.detail} sharing=${fresh.sharing ?? '?'}`);
@@ -1536,7 +1690,13 @@ export class Runner {
     }
     // 容器 jar = 窗内已登录的 Google 会话名单；自动关联本母号下子号（及未分组同邮箱账号）的登录态
     const jar = await readSignedInEmails(session.page).catch(() => []);
-    const jarEmails = jar.map((e) => e.email).filter(Boolean);
+    const masterBeforeSync = getAccount(account.id) || account;
+    const excludedFromAutoSync = [
+      ...(Array.isArray(masterBeforeSync.removedChildren) ? masterBeforeSync.removedChildren : []),
+      ...(Array.isArray(masterBeforeSync.familyKicks) ? masterBeforeSync.familyKicks.map((k) => k?.email).filter(Boolean) : [])
+    ];
+    const isExcludedSync = (em) => excludedFromAutoSync.some((x) => x && sameGoogleAccount(x, em));
+    const jarEmails = jar.map((e) => e.email).filter((em) => em && !isExcludedSync(em));
     await patchAccount(account.id, { containerJar: jarEmails });
     if (jar.length) {
       await saveStorageState(account, session.context, { name: `${account.email}.children` }).catch(() => {});
@@ -1554,7 +1714,9 @@ export class Runner {
       const famHit = familyRefs.find((r) => r?.email && sameGoogleAccount(r.email, entry.email));
 
       // 1) 容器窗内已有登录会话，但系统尚未录入：自动建档为本母号的子号并关联家庭状态
+      //    （已被踢出家庭或已被手动「移除子号」的邮箱，禁止自动回流进子号列表）
       if (!existing) {
+        if (isExcludedSync(entry.email)) continue;
         const cleanEmail = String(entry.email).trim().toLowerCase();
         await importAccounts(cleanEmail, { role: 'child', parentEmail: account.email });
         const createdId = idForEmail(cleanEmail);
@@ -1580,7 +1742,7 @@ export class Runner {
       }
 
       // 2) 系统内存在未分组（standalone）账号恰好已登录在该容器窗内：自动挂载到本母号下（绝不抢别的母号或降级母号）
-      if (existing.role === 'standalone' && !existing.parentId) {
+      if (existing.role === 'standalone' && !existing.parentId && !isExcludedSync(entry.email)) {
         await patchAccount(existing.id, {
           role: 'child',
           parentId: account.id,

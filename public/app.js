@@ -39,7 +39,6 @@ const state = {
   importCtx: 'outer', // outer=外层（隐藏子号角色）| child=母号子页（锁定归属）
   preview: null,
   importDegraded: false,
-  adoptMasterId: null,
   toastTimer: null,
   headSig: ''
 };
@@ -771,9 +770,8 @@ function renderMasterCard() {
   }
   const m = g.master;
   const power = m.live
-    ? `<button class="btn mini" data-act="close" data-id="${esc(m.id)}">关闭实例</button>`
-    : `<button class="btn mini" data-act="launch" data-id="${esc(m.id)}">启动</button>`;
-  const selectedKids = (g.children || []).filter((c) => state.selected.has(c.id));
+    ? `<button class="btn mini" data-act="close" data-id="${esc(m.id)}">关闭母号</button>`
+    : `<button class="btn mini" data-act="launch" data-id="${esc(m.id)}">母号启动</button>`;
   const mcSub = m.label || m.statusDetail || '';
   box.innerHTML = `
     <div class="mc-crumb"><button class="link" data-back-masters>‹ 母号列表</button><span class="mc-crumb-sep">/</span><span class="mc-crumb-here">${esc(m.email)}</span></div>
@@ -784,14 +782,9 @@ function renderMasterCard() {
       </div>
       <div class="mc-actions">
         ${power}
-        <button class="btn mini" data-act="login" data-id="${esc(m.id)}">登录</button>
-        <button class="btn mini" data-invite-selected="${esc(m.id)}" title="只对下方已勾选的子号连续执行：母号发邀请 → 子号容器内自动接受并加入">邀请并加入${selectedKids.length ? ` (${selectedKids.length})` : ''}</button>
-        <button class="btn mini" data-act="payments" data-id="${esc(m.id)}">关支付</button>
-        <button class="btn mini" data-detail="${esc(m.id)}">详情</button>
-        <span class="mc-sep"></span>
+        <button class="btn mini" data-act="login" data-id="${esc(m.id)}">母号登录</button>
         <button class="btn mini" data-open-bind-roxy="${esc(m.id)}" title="按窗口名称指定 Roxy 浏览器中已有的子号容器窗口，并自动关联已登录账号">${m.childrenProfileName ? `Roxy: ${esc(truncate(m.childrenProfileName, 18))}` : '指定Roxy窗口'}</button>
-        <button class="btn mini" data-adopt="${esc(m.id)}" title="把未分组账号挂到本母号下">挂载子号</button>
-        ${(g.children || []).length ? `<button class="btn mini" data-release="${esc(m.id)}" title="解除全部子号（变为未分组，不删除）">解除全部</button>` : ''}
+        <button class="btn mini" data-detail="${esc(m.id)}">母号详情</button>
       </div>
     </div>
 `;
@@ -879,7 +872,7 @@ function renderRows() {
         : g && state.hideDead && allKidsLen > 0
           ? `该母号下的 ${allKidsLen} 个子号均为死号/跳人机，已被过滤隐藏（点上方「隐藏死号/人机」可查看）`
           : g
-            ? '还没有子号——点右上角「导入子号」或信息卡上的「挂载子号」'
+            ? '还没有子号——点右上角「导入子号」或信息卡上的「指定Roxy窗口」'
             : state.roleAware
               ? '还没有母号，点右上角「导入账号」'
               : '还没有账号，点右上角「导入账号」';
@@ -929,9 +922,10 @@ function renderJobs() {
   redrawContainer();
 }
 
-/* 批量按钮按钻取上下文显隐：母号层不给「批量接受邀请」，子号层不给「批量邀请/一键链路」 */
+/* 批量按钮按钻取上下文显隐：母号外层隐藏子号专属家庭批量操作；钻入子页或搜索勾选了子号时显示 */
 function syncBatchCtx() {
-  const ctx = drillGroup() ? 'child' : 'master';
+  const hasSelectedChild = (state.accounts || []).some((a) => state.selected.has(a.id) && roleOf(a) === 'child');
+  const ctx = drillGroup() || (state.q && hasSelectedChild) ? 'child' : 'master';
   $$('[data-batch][data-ctx]').forEach((b) => {
     b.hidden = b.dataset.ctx !== ctx;
   });
@@ -1153,10 +1147,20 @@ async function runFamilyAccept(id) {
   }
 }
 
-/** job 事件里加入家庭（familyaccept）完成/失败提示 */
+/** job 事件里加入家庭（familyaccept）与踢出家庭（familyremove）完成/失败提示 */
 function notifyJobOutcome(job) {
-  if (!job || job.action !== 'familyaccept') return;
+  if (!job) return;
   const accEmail = (state.accounts || []).find((a) => a.id === job.accountId)?.email || '';
+  if (job.action === 'familyremove') {
+    if (job.state === 'done') {
+      toast(`${accEmail ? `[${accEmail}] ` : ''}${job.result?.detail || '已完成踢出家庭'}`, 'ok');
+    } else if (job.state === 'failed') {
+      const detail = job.result?.detail || job.error || '执行失败';
+      toast(`${accEmail ? `[${accEmail}] ` : ''}踢出家庭失败：${truncate(detail, 80)}`, 'error');
+    }
+    return;
+  }
+  if (job.action !== 'familyaccept') return;
   if (job.state === 'done' && job.result?.state === 'joined') {
     toast(`${accEmail ? `${accEmail} ` : ''}已成功加入家庭组`, 'ok');
     return;
@@ -1230,6 +1234,13 @@ function sharedActionClick(e) {
     unbindRoxyContainer(unbindRoxy.dataset.unbindRoxy);
     return;
   }
+  const rmChild = e.target.closest('button[data-remove-child]');
+  if (rmChild) {
+    const cid = rmChild.dataset.removeChild;
+    const acc = (state.accounts || []).find((a) => a.id === cid) || (drawerState.id === cid ? drawerState.acc : null);
+    if (acc) removeSelectedChildren([acc]);
+    return;
+  }
   const markDead = e.target.closest('button[data-mark-dead]');
   if (markDead) {
     setAccountsDead([markDead.dataset.markDead], true);
@@ -1238,16 +1249,6 @@ function sharedActionClick(e) {
   const unmarkDead = e.target.closest('button[data-unmark-dead]');
   if (unmarkDead) {
     setAccountsDead([unmarkDead.dataset.unmarkDead], false);
-    return;
-  }
-  const adopt = e.target.closest('button[data-adopt]');
-  if (adopt) {
-    openAdopt(adopt.dataset.adopt);
-    return;
-  }
-  const release = e.target.closest('button[data-release]');
-  if (release) {
-    releaseAll(release.dataset.release);
     return;
   }
   const totpBtn = e.target.closest('button[data-totp]');
@@ -1481,20 +1482,18 @@ function drawerActions(acc) {
   ];
 
   const auth = [b('login', '登录'), b('verify', '核对'), b('proxy-check', '测代理')];
-  if (isChild && acc.parentId) {
-    // 人机检测是子号凭据动作的准入闸：未过检的一切动作都会被门禁拦
-    const scr = acc.screen?.state;
-    auth.push(`<button class="btn mini ${scr === 'dead' ? 'danger' : ''}" data-act="precheck" data-id="${esc(acc.id)}" title="在母号容器窗里跑一遍登录流，撞人机挑战判死号">人机检测</button>`);
-  }
   if (acc.hasTotp) {
     auth.push(`<button class="btn mini" data-totp="${esc(acc.id)}" title="生成当前 2FA 验证码并复制到剪贴板">2FA</button>`);
   }
-  const isDead = acc.screen?.state === 'dead' || acc.status === 'dead';
-  auth.push(
-    isDead
-      ? `<button class="btn mini" data-unmark-dead="${esc(acc.id)}" title="解除死号标记，恢复正常可操作状态">解除死号</button>`
-      : `<button class="btn mini danger" data-mark-dead="${esc(acc.id)}" title="手动指定该账号为死号（禁用凭据动作，子号默认自动隐藏）">标为死号</button>`
-  );
+  // 容器子号的「复核/标死号」紧挨在下方「人机检测」分区里，此处不重复渲染
+  if (!(isChild && acc.parentId)) {
+    const isDead = acc.screen?.state === 'dead' || acc.status === 'dead';
+    auth.push(
+      isDead
+        ? `<button class="btn mini" data-unmark-dead="${esc(acc.id)}" title="解除死号标记，恢复正常可操作状态">解除死号</button>`
+        : `<button class="btn mini danger" data-mark-dead="${esc(acc.id)}" title="手动指定该账号为死号（禁用凭据动作，子号默认自动隐藏）">标为死号</button>`
+    );
+  }
 
   const family = [];
   if (isChild) {
@@ -1503,17 +1502,17 @@ function drawerActions(acc) {
       family.push(`<button class="btn mini" data-act="family" data-id="${esc(acc.id)}"${
         joined ? ' disabled' : ''
       } title="${esc(joined ? '已加入家庭组' : '连续执行：由所属母号发送邀请 → 本子号自动接受并加入家庭组')}">邀请并加入</button>`);
+      family.push(`<button class="btn mini danger" data-act="familyremove" data-id="${esc(acc.id)}" title="从所属母号家庭组移除本子号（若处于待接受邀请则自动取消邀请）">踢出家庭</button>`);
+      family.push(`<button class="btn mini danger" data-remove-child="${esc(acc.id)}" title="将该子号从母号的子号列表及系统中移除（同步容器时不再自动拉回）">移除子号</button>`);
     } else {
       family.push(`<button class="btn mini" data-act="familyaccept" data-id="${esc(acc.id)}"${
         joined ? ' disabled' : ''
       } title="${esc(acceptTitleFor(inviteState))}">接受邀请</button>`);
+      family.push(`<button class="btn mini danger" data-remove-child="${esc(acc.id)}" title="将该子号从系统中移除">移除子号</button>`);
     }
-  } else {
+  } else if (!isMaster) {
+    // 独立号保留邀请入口；母号的「邀请并加入 / 踢出家庭」统一在下方「子号容器」勾选子号操作，避免重复
     family.push(b('family', '邀请并加入'));
-  }
-  if (isMaster) {
-    family.push(`<button class="btn mini" data-adopt="${esc(acc.id)}">挂载子号</button>`);
-    family.push(`<button class="btn mini danger" data-release="${esc(acc.id)}">解除全部子号</button>`);
   }
   family.push(b('payments', '关支付'));
 
@@ -1825,8 +1824,80 @@ async function inviteSelectedChildren(masterId, children) {
   }
 }
 
+async function removeSelectedChildren(children) {
+  const list = (children || []).filter((c) => c && c.id && c.email);
+  if (!list.length) {
+    toast('请先勾选要移除的子号（不会自动作用于全部子号）', 'warn');
+    return;
+  }
+  const preview = list.slice(0, 6).map((c) => c.email).join('\n');
+  const more = list.length > 6 ? `\n…等共 ${list.length} 个子号` : '';
+  const stillJoined = list.filter((c) => String(c.inviteState || '').toLowerCase() === 'joined').length;
+  const joinedWarn = stillJoined
+    ? `\n\n⚠ 注意：其中 ${stillJoined} 个子号当前仍标为「已进家庭」——「移除子号」仅将其从本系统子号列表删除，不会自动从 Google 家庭组踢出（如需退组请先点「踢出家庭」）。`
+    : '';
+  const ok =
+    typeof confirm === 'function'
+      ? confirm(
+          `确定将以下 ${list.length} 个子号从子号列表中移除吗？\n\n${preview}${more}\n\n移除后将从系统删除，且后续同步 Roxy 容器窗口时不会自动拉回。${joinedWarn}`
+        )
+      : true;
+  if (!ok) return;
+  try {
+    const ids = list.map((c) => c.id);
+    const r = await api('/api/accounts/remove-children', { method: 'POST', body: { ids } });
+    const idSet = new Set(ids);
+    for (const id of ids) {
+      state.selected.delete(id);
+      drawerState.picker.selected.delete(id);
+    }
+    if (drawerState.id && idSet.has(drawerState.id)) closeDrawer();
+    appendLog({ ts: Date.now(), level: 'info', msg: `已从子号列表移除 ${r.removed ?? ids.length} 个子号` });
+    toast(`已移除 ${r.removed ?? ids.length} 个子号`, 'ok');
+    await loadAccounts();
+    if (drawerState.id) await refreshDrawer();
+  } catch (e) {
+    appendLog({ ts: Date.now(), level: 'error', msg: `移除子号失败: ${e.message}` });
+    toast(`移除子号失败：${e.message}`, 'error');
+  }
+}
+
+async function kickSelectedChildren(masterId, children) {
+  const list = (children || []).filter((c) => c && c.id && c.email);
+  if (!list.length) {
+    toast('请先勾选要踢出家庭的子号（不会自动作用于全部子号）', 'warn');
+    return;
+  }
+  const preview = list.slice(0, 5).map((c) => c.email).join('\n');
+  const more = list.length > 5 ? `\n…等共 ${list.length} 个子号` : '';
+  const ok =
+    typeof confirm === 'function'
+      ? confirm(`确定将以下 ${list.length} 个子号踢出家庭组（或取消待处理邀请）吗？\n\n${preview}${more}\n\n移除后成员将失去家庭共享权益。`)
+      : true;
+  if (!ok) return;
+  try {
+    const r = await api(`/api/accounts/${masterId}/familyremove`, {
+      method: 'POST',
+      body: { params: { childIds: list.map((c) => c.id) } }
+    });
+    appendLog({ ts: Date.now(), level: 'info', msg: `已提交 踢出家庭（${list.length} 个子号）→ ${r.job?.id || ''}` });
+    toast(`已提交「踢出家庭」：${list.length} 个子号`, 'ok');
+    scheduleRefresh(200);
+  } catch (e) {
+    appendLog({ ts: Date.now(), level: 'error', msg: `踢出家庭提交失败: ${e.message}` });
+    toast(`踢出家庭失败：${e.message}`, 'error');
+  }
+}
+
 async function runAction(id, act) {
   try {
+    if (act === 'familyremove') {
+      const targetAcc = (state.accounts || []).find((a) => a.id === id) || (drawerState.id === id ? drawerState.acc : null);
+      if (targetAcc && roleOf(targetAcc) === 'child' && targetAcc.parentId) {
+        await kickSelectedChildren(targetAcc.parentId, [targetAcc]);
+        return;
+      }
+    }
     if (act === 'family') {
       const targetAcc = (state.accounts || []).find((a) => a.id === id) || (drawerState.id === id ? drawerState.acc : null);
       if (targetAcc && roleOf(targetAcc) === 'child' && targetAcc.parentId) {
@@ -1890,6 +1961,37 @@ async function runBatch(action) {
     }
     return;
   }
+  if (action === 'removechild') {
+    const selectedAccs = (state.accounts || []).filter((a) => state.selected.has(a.id));
+    const selectedChildren = selectedAccs.filter((a) => roleOf(a) !== 'master');
+    await removeSelectedChildren(selectedChildren);
+    return;
+  }
+  if (action === 'familyremove') {
+    const selectedAccs = (state.accounts || []).filter((a) => state.selected.has(a.id));
+    const selectedChildren = selectedAccs.filter((a) => roleOf(a) === 'child' && a.parentId);
+    if (!selectedChildren.length) {
+      toast('请先勾选要踢出家庭的子号（不会自动作用于全部子号）', 'warn');
+      return;
+    }
+    const preview = selectedChildren.slice(0, 5).map((c) => c.email).join('\n');
+    const more = selectedChildren.length > 5 ? `\n…等共 ${selectedChildren.length} 个子号` : '';
+    const ok =
+      typeof confirm === 'function'
+        ? confirm(`确定将以下 ${selectedChildren.length} 个子号踢出家庭组（或取消待处理邀请）吗？\n\n${preview}${more}\n\n移除后成员将失去家庭共享权益。`)
+        : true;
+    if (!ok) return;
+    try {
+      const r = await api('/api/batch', { method: 'POST', body: { action: 'familyremove', ids: selectedChildren.map((c) => c.id) } });
+      appendLog({ ts: Date.now(), level: 'info', msg: `批量踢出家庭所选 ${selectedChildren.length} 个子号（入队 ${r.queued} 个母号任务）` });
+      toast(`已提交「踢出家庭」：${selectedChildren.length} 个子号`, 'ok');
+      scheduleRefresh(200);
+    } catch (e) {
+      appendLog({ ts: Date.now(), level: 'error', msg: `批量踢出家庭失败: ${e.message}` });
+      toast(`踢出家庭失败：${e.message}`, 'error');
+    }
+    return;
+  }
   /* 作用域铁律：勾选用勾选；空选=当前可见行。绝不发空 ids 让服务端自作主张
      扩大到全部账号——钻取模型下那会穿过层级打到看不见的号（安全红线）。 */
   let ids = [...state.selected];
@@ -1913,13 +2015,6 @@ async function runBatch(action) {
 /* ------------------------------- 母子号：挂载 / 解除 ------------------------------- */
 function findGroup(masterId) {
   return state.model.tree.find((g) => g.master.id === masterId) || null;
-}
-
-function adoptCandidates() {
-  const pool = state.model.standalone.length
-    ? state.model.standalone
-    : (state.accounts || []).filter((a) => roleOf(a) === 'standalone');
-  return pool.slice();
 }
 
 /* ==================== 指定 Roxy 浏览器窗口绑定子号容器 ==================== */
@@ -2086,68 +2181,6 @@ async function unbindRoxyContainer(masterId) {
     if (drawerState.id === masterId) await refreshDrawer();
   } catch (e) {
     toast(`解绑失败：${e.message}`, 'error');
-  }
-}
-
-function openAdopt(masterId) {
-  const g = findGroup(masterId);
-  state.adoptMasterId = masterId;
-  const masterEmail = g?.master?.email || masterId;
-  const list = $('#adopt-list');
-  const items = adoptCandidates();
-  $('#adopt-hint').textContent = `把未分组账号挂到 ${masterEmail} 下（当前 ${g?.children?.length ?? 0} 个子号）。`;
-  list.innerHTML = items.length
-    ? items
-        .map(
-          (a) => `<label class="tree-adopt-item">
-            <input type="checkbox" value="${esc(a.id)}" />
-            <span class="tree-email">${esc(a.email)}</span>
-            ${statusChip(a)}
-            <span class="dim" style="font-size:11px">${esc(a.proxy ? a.proxyMasked || a.proxy : '直连')}</span>
-          </label>`
-        )
-        .join('')
-    : '<div class="imp-empty">没有可挂载的未分组账号</div>';
-  $('#modal-adopt').hidden = false;
-}
-
-async function submitAdopt() {
-  const id = state.adoptMasterId;
-  const childIds = $$('#adopt-list input[type="checkbox"]').filter((i) => i.checked).map((i) => i.value);
-  if (!childIds.length) {
-    toast('先勾选要挂载的账号', 'warn');
-    return;
-  }
-  try {
-    const r = await api(`/api/accounts/${id}/adopt`, { method: 'POST', body: { childIds } });
-    const n = pickNum(r.adopted, childIds.length);
-    appendLog({ ts: Date.now(), level: 'ok', msg: `挂载子号 ${n} 个 → ${id}` });
-    toast(`已挂载 ${n} 个子号`, 'ok');
-    $('#modal-adopt').hidden = true;
-    await loadAccounts();
-  } catch (e) {
-    appendLog({ ts: Date.now(), level: 'error', msg: `挂载失败: ${e.message}` });
-    toast(`挂载失败：${e.message}`, 'error');
-  }
-}
-
-async function releaseAll(masterId) {
-  const g = findGroup(masterId);
-  const childIds = (g?.children || []).map((c) => c.id);
-  if (!childIds.length) {
-    toast('该母号没有子号', 'warn');
-    return;
-  }
-  if (!window.confirm(`确定解除 ${g.master.email} 下全部 ${childIds.length} 个子号？`)) return;
-  try {
-    const r = await api(`/api/accounts/${masterId}/release`, { method: 'POST', body: { childIds } });
-    const n = pickNum(r.released, childIds.length);
-    appendLog({ ts: Date.now(), level: 'warn', msg: `解除子号 ${n} 个 ← ${masterId}` });
-    toast(`已解除 ${n} 个子号`, 'ok');
-    await loadAccounts();
-  } catch (e) {
-    appendLog({ ts: Date.now(), level: 'error', msg: `解除失败: ${e.message}` });
-    toast(`解除失败：${e.message}`, 'error');
   }
 }
 
@@ -2801,18 +2834,10 @@ function bind() {
     $('#btn-toggle-dock').onclick = () => applyDock(!dockCollapsed);
   }
 
-  /* 母号信息卡交互：动作/详情/挂载/解除全部走 sharedActionClick 契约，
-     导入子号预设并锁定归属母号，面包屑返回外层 */
+  /* 母号信息卡交互：母号启动/登录/Roxy绑定走 sharedActionClick 契约，面包屑返回外层 */
   $('#master-card').addEventListener('click', (e) => {
     if (e.target.closest('[data-back-masters]')) {
       exitMaster();
-      return;
-    }
-    const inv = e.target.closest('button[data-invite-selected]');
-    if (inv) {
-      const g = findGroup(inv.dataset.inviteSelected);
-      const picked = (g?.children || []).filter((c) => state.selected.has(c.id));
-      inviteSelectedChildren(inv.dataset.inviteSelected, picked);
       return;
     }
     const detail = e.target.closest('button[data-detail]');
@@ -2881,6 +2906,20 @@ function bind() {
       const pickedIds = new Set(drawerState.picker.ids());
       const picked = (drawerState.acc?.containerChildren || []).filter((k) => pickedIds.has(k.id));
       inviteSelectedChildren(drawerState.id, picked);
+      return;
+    }
+    const kickSel = e.target.closest('button[data-container-kick]');
+    if (kickSel && drawerState.id && drawerState.picker.parentId === drawerState.id) {
+      const pickedIds = new Set(drawerState.picker.ids());
+      const picked = (drawerState.acc?.containerChildren || []).filter((k) => pickedIds.has(k.id));
+      kickSelectedChildren(drawerState.id, picked);
+      return;
+    }
+    const rmSel = e.target.closest('button[data-container-remove]');
+    if (rmSel && drawerState.id && drawerState.picker.parentId === drawerState.id) {
+      const pickedIds = new Set(drawerState.picker.ids());
+      const picked = (drawerState.acc?.containerChildren || []).filter((k) => pickedIds.has(k.id));
+      removeSelectedChildren(picked);
       return;
     }
     const cp = e.target.closest('button[data-copy-key]');
@@ -2994,7 +3033,6 @@ function bind() {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => doPreview({ silent: true }), 200);
   });
-  $('#btn-adopt-submit').onclick = submitAdopt;
 
   if ($('#roxy-bind-q')) {
     $('#roxy-bind-q').addEventListener('input', () => {

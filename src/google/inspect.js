@@ -14,7 +14,8 @@
 import { config } from '../config.js';
 import { goto, pageText, hasText } from './common.js';
 import { logger } from '../util/log.js';
-import { probeFamilyProto, probePaymentsProto, probeSubscriptionProto } from './probe-proto.js';
+import { sameGoogleAccount } from '../util/gmail.js';
+import { probeFamilyProto, probePaymentsProto, probeSubscriptionProto, withHlEn } from './probe-proto.js';
 
 const FAMILY_CREATE_HINTS = ['创建家庭', '开始使用家庭', '建立家庭', 'Create family', 'Get started', '创建家庭群组'];
 const FAMILY_INVITE_HINTS = ['邀请家庭成员', '邀请成员', '添加家庭成员', 'Invite family member', 'Invite member', 'Add family member'];
@@ -24,8 +25,8 @@ const PAYMENTS_CLOSE_HINTS = ['关闭支付资料', '关闭付款资料', 'Close
  *  选择器经真实母号页面校准（2026-12-02，英文界面）：
  *  - 满员家庭没有邀请按钮（Google 藏了），不能用按钮当主信号
  *  - 主信号 = 角色行文本：「Family manager / 家庭管理员」；成员行 = 独立一行「Member / 成员」 */
-export async function probeFamily(page) {
-  const url = config.family?.detailsUrl;
+export async function probeFamily(page, { accountEmail = '' } = {}) {
+  const url = withHlEn(config.family?.detailsUrl || 'https://myaccount.google.com/family/details');
   const out = { state: 'unknown', memberCount: null, capacity: 6, full: false, members: [], detail: '', url: '', checkedAt: Date.now() };
   try {
     await goto(page, url, { timeout: 40000, tries: 1 });
@@ -53,6 +54,27 @@ export async function probeFamily(page) {
         .map((i) => lines[i - 1])
         .filter((n) => n && !/^(Member|成员)$/i.test(n))
         .slice(0, 10);
+      // 必须在离开 family/details 页之前先读 Google One 家庭共享态！
+      // （旧实现把这段放在成员详情页 goto 循环后面，导致凡有成员的家庭都在 /family/member/g/<id> 页误判为 off）
+      try {
+        const shared = await page.evaluate(() => {
+          if (document.querySelector('a[href*="stopgoogleonesharing"]')) return true;
+          return [...document.querySelectorAll('a')].some((a) => /^stop sharing$|^停止共享$/i.test((a.innerText || '').trim()));
+        });
+        out.sharing =
+          shared ||
+          (await hasText(page, [
+            'This plan is being shared',
+            'being shared with your family',
+            '正在与家人共享',
+            '正在与家庭成员共享',
+            '套餐正在与家人共享'
+          ]))
+            ? 'on'
+            : 'off';
+      } catch {
+        out.sharing = 'unknown';
+      }
       // 成员链接：family/member/g/<id> 锚点（实证结构 2026-12-02），文本格式「名字 | Member」。
       // 踢人自动化的精准瞄准靠 href——同名成员靠名字分辨不了
       try {
@@ -71,29 +93,45 @@ export async function probeFamily(page) {
       } catch {
         out.memberRefs = [];
       }
-      // 邮箱富化：成员详情页能拿到邮箱（踢出/补充资料的关联键）。顺序逐个抓，
-      // 全容错——侦察是后台链路，慢可以，不能炸。成本 ≈ 4s/成员，仅 manager 态触发
+      // 邮箱富化：优先同源并发 fetch 抓 SSR HTML 中的邮箱（免逐页跳转），缺失项再回退单页导航
       if (Array.isArray(out.memberRefs) && out.memberRefs.length) {
-        for (const ref of out.memberRefs.slice(0, 6)) {
+        const targets = out.memberRefs.slice(0, 6);
+        try {
+          const fetchedEmails = await page.evaluate(async (hrefs) => {
+            const decode = (h) => h.replace(/&#64;/g, '@').replace(/\\u0040/gi, '@').replace(/&#46;/g, '.');
+            return Promise.all(
+              hrefs.map(async (h) => {
+                try {
+                  const u = h.includes('?') ? h : `${h}?hl=en`;
+                  const r = await fetch(u, { credentials: 'include' });
+                  const html = decode(await r.text());
+                  return [...new Set((html.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((e) => e.toLowerCase()))];
+                } catch {
+                  return [];
+                }
+              })
+            );
+          }, targets.map((r) => r.href));
+          fetchedEmails.forEach((list, idx) => {
+            const picked = (list || []).find((em) => !accountEmail || !sameGoogleAccount(em, accountEmail));
+            if (picked) targets[idx].email = picked;
+          });
+        } catch {
+          /* 同源并发提取异常则回退逐页访问 */
+        }
+        for (const ref of targets) {
+          if (ref.email) continue;
           try {
-            await goto(page, ref.href, { timeout: 25000, tries: 1 });
+            await goto(page, withHlEn(ref.href), { timeout: 25000, tries: 1 });
             await page.waitForTimeout(1600);
             const mtxt = await pageText(page, 4000);
-            const m = mtxt.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
-            if (m) ref.email = m[0].toLowerCase();
+            const all = (mtxt.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((e) => e.toLowerCase());
+            const picked = all.find((em) => !accountEmail || !sameGoogleAccount(em, accountEmail));
+            if (picked) ref.email = picked;
           } catch {
             /* 单成员失败不拖累整体 */
           }
         }
-      }
-      // Google One 家庭共享态（2026-12-02 实证）：
-      //   开 = 「being shared」文案 + a[href*="stopgoogleonesharing"] 链接
-      //   关 = 有 Google One 套餐但未共享（无上述标记）
-      try {
-        const shared = await page.evaluate(() => !!document.querySelector('a[href*="stopgoogleonesharing"], a[href*="googleonesharing"]'));
-        out.sharing = shared || (await hasText(page, ['being shared with your family', 'This plan is being shared', '正在与家人共享', '与家人共享'])) ? 'on' : 'off';
-      } catch {
-        out.sharing = 'unknown';
       }
       out.detail = `家庭管理员，成员 ${out.memberCount ?? '?'}/5${out.full ? '（已满员）' : ''}${out.sharing === 'on' ? '，共享已开' : ''}`;
     } else if (await hasText(page, FAMILY_CREATE_HINTS)) {
@@ -221,14 +259,39 @@ export async function probeSubscription(page) {
   return out;
 }
 
+/** 权威开关复核：读取 one.google.com/settings?hl=en 的「Share Google One with family」switch 状态。
+ *  仅当账号已是家庭管理员、存在 Google One/AI 套餐且 details 页未检测到共享时兜底调用。
+ *  返回 true / false / null。 */
+export async function probeOneSharingSwitch(page) {
+  try {
+    await page.goto('https://one.google.com/settings?hl=en', { waitUntil: 'domcontentloaded', timeout: 25000 });
+    await page.waitForSelector('[role="switch"]', { timeout: 5000 }).catch(() => {});
+    return await page.evaluate(() => {
+      const els = [...document.querySelectorAll('[role="switch"]')];
+      const el = els.find((e) =>
+        /share google one|与家人共享|与家庭成员共享/i.test(`${e.innerText || ''} ${e.getAttribute('aria-label') || ''}`)
+      );
+      if (!el) return null;
+      return el.getAttribute('aria-checked') === 'true';
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** 快速刷新家庭状态（协议优先，回落 DOM 版） */
+export async function probeFamilyFast(page, { accountEmail = '' } = {}) {
+  const protoF = await probeFamilyProto(page, config.family?.detailsUrl, { accountEmail }).catch(() => null);
+  return protoF || (await probeFamily(page, { accountEmail }));
+}
+
 /** 母号登录成功后的完整侦察入口。所有失败都吞掉降级为 unknown，绝不影响登录主链路。
  *  协议优先（2026-12-03）：fetch+离线解析免渲染等待、成员邮箱并行富化；
  *  proto 返回 null（SSR 空壳/特征不足/跨源失败）自动回落 DOM 探测——最坏=原行为。 */
 export async function inspectMaster(account, page) {
   const result = { checkedAt: Date.now() };
   try {
-    const protoF = await probeFamilyProto(page, config.family?.detailsUrl).catch(() => null);
-    result.family = protoF || await probeFamily(page);
+    result.family = await probeFamilyFast(page, { accountEmail: account?.email || '' });
     logger.dim(`[${account.email}] 家庭组侦察: ${result.family.state} ${result.family.detail}${result.family.proto ? '（协议）' : ''}`);
   } catch (e) {
     result.family = { state: 'error', detail: String(e.message || e).slice(0, 100), checkedAt: Date.now() };
@@ -246,6 +309,27 @@ export async function inspectMaster(account, page) {
     logger.dim(`[${account.email}] 订阅侦察: ${result.subscription.state} ${result.subscription.detail}${result.subscription.proto ? '（协议）' : ''}`);
   } catch (e) {
     result.subscription = { state: 'error', detail: String(e.message || e).slice(0, 100), checkedAt: Date.now() };
+  }
+  // 二次权威校验：若有 Google One / AI Ultra / AI Pro 套餐，但 details 页未检出共享已开，
+  // 顺路（当前已在 one.google.com 源）查 one.google.com/settings 真实开关，彻底杜绝漏判“待开共享”
+  try {
+    const hasOneSub = (result.subscription?.items || []).some(
+      (it) => it?.source === 'one' || /google one|ai ultra|ai pro/i.test(String(it?.name || ''))
+    );
+    if (result.family?.state === 'manager' && result.family.sharing !== 'on' && hasOneSub) {
+      const sw = await probeOneSharingSwitch(page);
+      if (sw === true) {
+        result.family.sharing = 'on';
+        if (!/共享已开/.test(result.family.detail || '')) {
+          result.family.detail = `${result.family.detail || ''}，共享已开`.replace(/^，/, '');
+        }
+        logger.dim(`[${account.email}] Google One 设置页权威复核: 家庭共享已开启`);
+      } else if (sw === false) {
+        result.family.sharing = 'off';
+      }
+    }
+  } catch {
+    /* 兜底复核失败不影响主侦察结果 */
   }
   return result;
 }

@@ -40,6 +40,7 @@ export async function inviteViaRpc(page, email, { authuser = 0, log = () => {} }
 export async function listFamilyEntries(page, { authuser = 0 } = {}) {
   return page.evaluate(async ({ authuser }) => {
     const html = await (await fetch(`https://myaccount.google.com/u/${authuser}/family/details?hl=en`, { credentials: 'include' })).text();
+    const hasAuth = /"SNlM0e":"[^"]+"/.test(html);
     const out = [];
     const pat = /href="family\/member\/([gi])\/(-?\d+)"[^>]*>[\s\S]*?class="IlKlLe">([^<]{1,80})<\/div><div class="ImPZoc">([^<]{1,80})<\/div>/g;
     const seen = new Set();
@@ -51,8 +52,40 @@ export async function listFamilyEntries(page, { authuser = 0 } = {}) {
       const name = m[3].trim();
       out.push({ kind: m[1] === 'g' ? 'member' : 'invitation', id: m[2], name, email: name.includes('@') ? name : '', role: m[4].trim() });
     }
-    return { entries: out, htmlLen: html.length };
-  }, { authuser }).catch((e) => ({ entries: [], error: String(e.message || e).slice(0, 100) }));
+    // 兜底：若 Google 混淆类名变动，仍按锚点结构提取成员与待处理邀请
+    const fallbackPat = /href="family\/member\/([gi])\/(-?\d+)"[^>]*>([\s\S]{1,600}?)<\/a>/g;
+    while ((m = fallbackPat.exec(html))) {
+      const key = m[1] + m[2];
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const parts = m[3].replace(/<[^>]+>/g, '\n').split('\n').map((s) => s.trim()).filter(Boolean);
+      const name = parts[0] || '';
+      const emailFound = parts.find((p) => p.includes('@')) || (name.includes('@') ? name : '');
+      out.push({ kind: m[1] === 'g' ? 'member' : 'invitation', id: m[2], name, email: emailFound, role: parts[1] || '' });
+    }
+    return { entries: out, hasAuth, htmlLen: html.length };
+  }, { authuser }).catch((e) => ({ entries: [], hasAuth: false, error: String(e.message || e).slice(0, 100) }));
+}
+
+/** 协议提取指定成员详情页中的邮箱集合（同源 fetch SSR HTML，不切换浏览器当前页、不触发 TrustedTypes）。
+ * 返回 { [memberId]: string[] } */
+export async function probeMemberEmailsRpc(page, memberIds = [], { authuser = 0 } = {}) {
+  if (!Array.isArray(memberIds) || !memberIds.length) return {};
+  return page.evaluate(async ({ memberIds, authuser }) => {
+    const out = {};
+    const decode = (h) => h.replace(/&#64;/g, '@').replace(/\\u0040/gi, '@').replace(/&#46;/g, '.');
+    for (const id of memberIds) {
+      try {
+        const r = await fetch(`https://myaccount.google.com/u/${authuser}/family/member/g/${id}?hl=en`, { credentials: 'include' });
+        const html = decode(await r.text());
+        const emails = [...new Set((html.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((e) => e.toLowerCase()))];
+        out[String(id)] = emails;
+      } catch {
+        out[String(id)] = [];
+      }
+    }
+    return out;
+  }, { memberIds: memberIds.map(String), authuser }).catch(() => ({}));
 }
 
 /** 取消待处理邀请。rpcids=fijTGe，免 rapt（同邀请协议族）。 */

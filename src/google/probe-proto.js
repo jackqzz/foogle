@@ -16,6 +16,18 @@
  */
 
 import { logger } from '../util/log.js';
+import { sameGoogleAccount } from '../util/gmail.js';
+
+/** 附加 hl=en 保证 SSR 文案确定性（代理出口在日/德/台等地时避免本地化文案漏判） */
+export function withHlEn(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (!u.searchParams.has('hl')) u.searchParams.set('hl', 'en');
+    return u.href;
+  } catch {
+    return rawUrl;
+  }
+}
 
 /** 确保 page 落在 url 所在 origin（不同源则廉价导航一次，domcontentloaded 即可） */
 async function ensureOrigin(page, url) {
@@ -52,14 +64,20 @@ export async function fetchParsed(page, url) {
 }
 
 /** Node 侧锚点提取：正则扫 raw html，免 DOMParser（Node 可测，语义等价）。
- *  返回 [{href, text}]——text 为锚内纯文本（去标签）。 */
+ *  返回 [{href, text, lines}]——text 为锚内纯文本，lines 保留块级换行便于分离名字与角色行。 */
 export function extractAnchors(html) {
   const out = [];
   const re = /<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = re.exec(html || ''))) {
+    const lines = m[2]
+      .replace(/<(br|\/div|\/p|\/li|\/span)[^>]*>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .split('\n')
+      .map((s) => s.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
     const text = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-    out.push({ href: m[1], text });
+    out.push({ href: m[1], text, lines });
   }
   return out;
 }
@@ -80,8 +98,9 @@ export async function fetchMany(page, urls, { concurrency = 4 } = {}) {
  * 协议版 probeFamily。数据充分返回与 DOM 版同形的结果；特征不足返回 null（回落）。
  * 行语义与 DOM 版完全一致：Member/成员 行上一行=名字；manager=Family manager 行。
  */
-export async function probeFamilyProto(page, detailsUrl) {
-  const r = await fetchParsed(page, detailsUrl);
+export async function probeFamilyProto(page, detailsUrl, { accountEmail = '' } = {}) {
+  const targetUrl = withHlEn(detailsUrl || 'https://myaccount.google.com/family/details');
+  const r = await fetchParsed(page, targetUrl);
   if (!r || r.error || !Array.isArray(r.lines)) return null;
   if (/accounts\.google\.com/.test(r.finalUrl || '')) {
     return { state: 'not_logged_in', detail: '被重定向到登录页', members: [], memberRefs: [], checkedAt: Date.now(), proto: true };
@@ -94,34 +113,70 @@ export async function probeFamilyProto(page, detailsUrl) {
 
   if (!isManager && !hasCreate && !memberIdx.length) return null; // 特征全无 = SSR 空壳，回落 DOM
 
+  // myaccount.google.com 的 SSR HTML 带 <base href="https://myaccount.google.com/">（或 /u/0/），
+  // 锚点写的是相对根的 "family/member/g/<id>"；若直接对 /family/details 做 new URL 会拼出 /family/family/！
+  const rawBase = r.finalUrl || targetUrl;
+  const baseTag = /<base\b[^>]*href="([^"]+)"/i.exec(r.html || '')?.[1] || '';
+  const baseUrl = baseTag ? new URL(baseTag, rawBase).href : new URL('/', rawBase).href;
+  const anchors = extractAnchors(r.html);
   const out = { state: 'unknown', memberCount: null, capacity: 6, full: false, members: [], detail: '', url: r.finalUrl, checkedAt: Date.now(), proto: true };
   if (isManager) {
     out.state = 'manager';
     out.memberCount = memberIdx.length || null;
     out.full = (out.memberCount || 0) + 1 >= 6;
     out.members = memberIdx.map((i) => lines[i - 1]).filter((n) => n && !/^(Member|成员)$/i.test(n)).slice(0, 10);
-    // memberRefs：锚点 href + 文本行内角色定位（与 DOM 版同语义）
-    out.memberRefs = extractAnchors(r.html)
-      .filter((a) => /family\/member\//.test(a.href))
+    // memberRefs：真实 SSR 中 href 为相对路径 "family/member/g/<id>"，且首条常为管理员本人（Family manager），
+    // 必须剔除管理员并将相对 href 解析为完整 URL，否则后续 fetchMany -> new URL(href) 会抛 Invalid URL！
+    const seenHref = new Set();
+    out.memberRefs = anchors
+      .filter((a) => /family\/member\/g\//.test(a.href) || /family\/member\//.test(a.href))
       .map((a) => {
-        const t = (a.text || '').split(/[\n|]/).map((x) => x.trim()).filter(Boolean);
-        return { name: t.find((x) => !/^(Member|成员)$/i.test(x)) || '', href: a.href.split('?')[0] };
+        if (/family manager|家庭管理员|家庭组管理员/i.test(a.text || '')) return null;
+        if (/\/family\/member\/i\//.test(a.href)) return null; // 待接受邀请不计入正式成员
+        let absHref = '';
+        try {
+          absHref = new URL(a.href, baseUrl).href.split('?')[0];
+        } catch {
+          return null;
+        }
+        if (!absHref || seenHref.has(absHref)) return null;
+        const aLines = Array.isArray(a.lines) ? a.lines : [];
+        const roleIdx = aLines.findIndex((x) => /^(Member|成员)$/i.test(x));
+        let name = '';
+        if (roleIdx >= 0) {
+          name = aLines[roleIdx - 1] || aLines[0] || '';
+        } else {
+          const stripped = String(a.text || '').replace(/\s+(Member|成员)$/i, '').trim();
+          if (!/\b(Member|成员)\b/i.test(a.text || '') && aLines.length > 1) return null;
+          name = stripped;
+        }
+        seenHref.add(absHref);
+        return { name, href: absHref };
       })
-      .filter((x) => x.href)
+      .filter(Boolean)
       .slice(0, 10);
+
     // 邮箱富化并行化（协议层最大单笔收益：N×4s 顺序导航 → 一轮并发 fetch）
     if (out.memberRefs.length) {
-      const detailPages = await fetchMany(page, out.memberRefs.slice(0, 6).map((x) => x.href));
+      const detailPages = await fetchMany(page, out.memberRefs.slice(0, 6).map((x) => withHlEn(x.href)));
       detailPages.forEach((d, i) => {
         if (!d || !Array.isArray(d.lines)) return;
         const joined = d.lines.join('\n');
-        const m = joined.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
-        if (m) out.memberRefs[i].email = m[0].toLowerCase();
+        const allEmails = (joined.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((e) => e.toLowerCase());
+        const picked = allEmails.find((em) => !accountEmail || !sameGoogleAccount(em, accountEmail));
+        if (picked) out.memberRefs[i].email = picked;
       });
     }
-    // Google One 共享态：锚点 href 含 stopgoogleonesharing 即开
-    const shared = extractAnchors(r.html).some((a) => /stopgoogleonesharing|googleonesharing/.test(a.href))
-      || lines.some((l) => /being shared with your family|正在与家人共享/i.test(l));
+    // Google One / AI 套餐家庭共享态（真实母号 SSR 校准）：
+    //   开 = 锚点 href 含 stopgoogleonesharing（"family/stopgoogleonesharing" / "Stop sharing"）
+    //        或正文含 "This plan is being shared" / "being shared with your family" / "正在与家人共享"
+    //   注意不能用泛化的 /googleonesharing/（以免误伤 startgoogleonesharing），也不能单看 YouTube 的 "Shared with your family"
+    const hasStopHref = anchors.some((a) => /stopgoogleonesharing/i.test(a.href));
+    const hasStopText = anchors.some((a) => /^stop sharing$|^停止共享$/i.test(a.text || ''));
+    const hasSharedCopy = lines.some((l) =>
+      /this plan is being shared|being shared with your family|正在与家人共享|正在与家庭成员共享|套餐正在与家人共享/i.test(l)
+    );
+    const shared = hasStopHref || hasSharedCopy || hasStopText;
     out.sharing = shared ? 'on' : 'off';
     out.detail = `家庭管理员，成员 ${out.memberCount ?? '?'}/5${out.full ? '（已满员）' : ''}${shared ? '，共享已开' : ''}`;
   } else if (hasCreate) {
@@ -171,7 +226,7 @@ const SUB_RENEW_LINE = /^(renews?|expires?|cancels?|ends?)\b|^续订|^到期|^�
 export async function probeSubscriptionProto(page) {
   const out = { state: 'unknown', items: [], evidence: [], detail: '', url: '', checkedAt: Date.now(), proto: true };
   // 源1：myaccount subscriptions
-  const r1 = await fetchParsed(page, 'https://myaccount.google.com/subscriptions');
+  const r1 = await fetchParsed(page, 'https://myaccount.google.com/subscriptions?hl=en');
   if (!r1 || r1.error) return null;
   out.url = r1.finalUrl;
   if (/accounts\.google\.com/.test(r1.finalUrl || '')) {
@@ -190,7 +245,7 @@ export async function probeSubscriptionProto(page) {
   out.evidence = lines.filter((l) => SUB_RENEW_LINE.test(l)).slice(0, 6);
 
   // 源2：one.google.com（跨 origin——ensureOrigin 自动廉价导航）
-  const r2 = await fetchParsed(page, 'https://one.google.com/home');
+  const r2 = await fetchParsed(page, 'https://one.google.com/home?hl=en');
   if (r2 && !r2.error && !/accounts\.google\.com/.test(r2.finalUrl || '')) {
     const oneLines = r2.lines || [];
     const cpIdx = oneLines.findIndex((l) => /^current plan$|^当前套餐|^当前方案/i.test(l));

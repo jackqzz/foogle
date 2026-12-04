@@ -32,6 +32,7 @@ import { runner, ACTIONS } from './runner.js';
 import { fingerprintFor, fingerprintSummary, chromeMajor } from './fingerprint.js';
 import { parseProxy, checkProxy, checkProxyGeo, maskProxy } from './proxy.js';
 import { describe as describeTotp, secretFromUri } from './totp.js';
+import { sameGoogleAccount } from './util/gmail.js';
 import {
   liveSessions,
   getSession,
@@ -268,6 +269,7 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     capacity: capOf(acc),
     inviteState: acc.inviteState || 'none',
     familyKicks: Array.isArray(acc.familyKicks) ? acc.familyKicks.slice(0, 50) : [],
+    removedChildren: Array.isArray(acc.removedChildren) ? acc.removedChildren.slice(0, 200) : [],
     inspect: acc.inspect || null, // 母号侦察：{family, payments, checkedAt}（login 成功自动跑，见 google/inspect.js）
     agy: acc.agy
       ? {
@@ -497,6 +499,19 @@ const server = http.createServer(async (req, res) => {
         for (const pid of parentIds) {
           const master = getAccount(pid);
           if (!master) continue;
+          // 显式重新导入的子号：从母号 removedChildren 防回流名单中移出
+          if (Array.isArray(master.removedChildren) && master.removedChildren.length) {
+            const importedForMaster = (result.items || [])
+              .filter((i) => i.role === 'child' && idForEmail(i.parentEmail) === pid && ['added', 'updated'].includes(i.action))
+              .map((i) => i.email)
+              .filter(Boolean);
+            const nextRemoved = master.removedChildren.filter(
+              (em) => !importedForMaster.some((imp) => sameGoogleAccount(em, imp))
+            );
+            if (nextRemoved.length !== master.removedChildren.length) {
+              await patchAccount(master.id, { removedChildren: nextRemoved });
+            }
+          }
           try {
             const r = await ensureChildrenEnv(master);
             (childrenEnv ||= []).push({ master: master.email, ...r });
@@ -540,6 +555,12 @@ const server = http.createServer(async (req, res) => {
       await patchAccount(childId, { inviteState: 'joined' });
       if (body.memberName) {
         await patchAccount(childId, { label: `${body.memberName}`.slice(0, 60) });
+      }
+      if (Array.isArray(master.removedChildren) && master.removedChildren.length) {
+        const nextRemoved = master.removedChildren.filter((em) => !sameGoogleAccount(em, email));
+        if (nextRemoved.length !== master.removedChildren.length) {
+          await patchAccount(master.id, { removedChildren: nextRemoved });
+        }
       }
       const created = result.added > 0;
       // 先容器后子号：纳管前确保母号容器环境存在（幂等，已有直接返回）
@@ -697,6 +718,67 @@ const server = http.createServer(async (req, res) => {
       const ids = Array.isArray(body.ids) ? body.ids : [body.id].filter(Boolean);
       const n = await removeAccounts(ids);
       return sendJson(res, 200, { ok: true, removed: n });
+    }
+
+    /* ---------------- 移除子号（从子号列表及系统删除，并写入母号防容器回流名单） ---------------- */
+    if (method === 'POST' && p === '/api/accounts/remove-children') {
+      const body = await readBody(req).catch(() => ({}));
+      const rawIds = Array.isArray(body.ids) ? body.ids : [body.id].filter(Boolean);
+      const ids = [...new Set(rawIds.map((x) => String(x || '').trim()).filter(Boolean))];
+      if (!ids.length) {
+        return sendJson(res, 400, { ok: false, error: '请先勾选要移除的子号（不会默认移除全部子号）' });
+      }
+      const targetChildren = [];
+      for (const id of ids) {
+        const acc = getAccount(id);
+        if (!acc) continue;
+        if (acc.role === 'master') {
+          return sendJson(res, 400, { ok: false, error: `不能通过「移除子号」删除母号（${acc.email}）` });
+        }
+        targetChildren.push(acc);
+      }
+      if (!targetChildren.length) {
+        return sendJson(res, 404, { ok: false, error: '未找到要移除的子号' });
+      }
+
+      const byMaster = new Map();
+      for (const child of targetChildren) {
+        runner.cancel(child.id);
+        if (child.parentId) {
+          if (!byMaster.has(child.parentId)) byMaster.set(child.parentId, []);
+          byMaster.get(child.parentId).push(String(child.email || '').trim().toLowerCase());
+        }
+      }
+
+      for (const [masterId, emails] of byMaster.entries()) {
+        const master = getAccount(masterId);
+        if (!master) continue;
+        const prevRemoved = Array.isArray(master.removedChildren) ? master.removedChildren : [];
+        const mergedRemoved = [...prevRemoved];
+        for (const em of emails) {
+          if (em && !mergedRemoved.some((x) => sameGoogleAccount(x, em))) {
+            mergedRemoved.unshift(em);
+          }
+        }
+        const nextJar = Array.isArray(master.containerJar)
+          ? master.containerJar.filter((em) => !emails.some((rm) => sameGoogleAccount(em, rm)))
+          : [];
+        await patchAccount(master.id, {
+          removedChildren: mergedRemoved.slice(0, 200),
+          containerJar: nextJar
+        });
+        await addHistory(master.id, {
+          action: 'remove-children',
+          ok: true,
+          detail: `移除子号 ${emails.length} 个: ${emails.join(', ')}`.slice(0, 260)
+        });
+      }
+
+      const removedIds = targetChildren.map((c) => c.id);
+      const removed = await removeAccounts(removedIds);
+      runner.emit('accounts', listAccounts());
+      logger.info(`移除子号：已移除 ${removed} 个子号（${targetChildren.map((c) => c.email).join(', ')}）`);
+      return sendJson(res, 200, { ok: true, removed, ids: removedIds });
     }
 
     /* ---------------- 手动指定 / 解除账号死号 ---------------- */
@@ -1423,6 +1505,48 @@ const server = http.createServer(async (req, res) => {
           }
         }
       }
+      if (action === 'familyremove') {
+        const toMemberSpec = (master, child) => {
+          const refs = master?.inspect?.family?.memberRefs || [];
+          const hit = refs.find(
+            (r) => (r.email && sameGoogleAccount(r.email, child.email)) || (child.label && r.name === child.label)
+          );
+          return {
+            childId: child.id,
+            email: String(child.email || '').trim().toLowerCase(),
+            name: hit?.name || child.label || child.email || '',
+            href: hit?.href || ''
+          };
+        };
+        if (acc.role === 'child' && acc.parentId) {
+          const master = getAccount(acc.parentId);
+          if (!master || master.role !== 'master') {
+            return sendJson(res, 400, { ok: false, error: '找不到该子号所属的母号，无法踢出家庭组' });
+          }
+          targetAccountId = master.id;
+          params = { ...params, childIds: [acc.id], members: [toMemberSpec(master, acc)] };
+        } else if (acc.role === 'master') {
+          const rawChildIds = Array.isArray(params.childIds) ? params.childIds : Array.isArray(body.childIds) ? body.childIds : null;
+          if (rawChildIds) {
+            const members = [];
+            const seenChildIds = new Set();
+            for (const cid of rawChildIds) {
+              const child = getAccount(String(cid || ''));
+              if (!child || child.role !== 'child' || child.parentId !== id) {
+                return sendJson(res, 400, { ok: false, error: '所选账号包含不属于当前母号的子号，已取消踢出' });
+              }
+              if (!seenChildIds.has(child.id)) {
+                seenChildIds.add(child.id);
+                members.push(toMemberSpec(acc, child));
+              }
+            }
+            if (!members.length) return sendJson(res, 400, { ok: false, error: '请先勾选要踢出家庭的子号' });
+            params = { ...params, childIds: rawChildIds, members };
+          }
+        } else {
+          return sendJson(res, 400, { ok: false, error: '踢出家庭仅支持母号或已归属的子号' });
+        }
+      }
       // 同账号同动作已有 queued/running 任务时，runner.submit 抛 DUPLICATE_JOB。
       // 这里必须转成 409 + existingJobId，而不是当 500 崩掉：调用方（客户端 / CLI / 脚本）
       // 要能区分「请求错了」和「已经在跑了」，界面据此提示、不再排第二条。
@@ -1508,6 +1632,7 @@ const server = http.createServer(async (req, res) => {
          勾选子号 → 按母号分组，仅把选中的子号邮箱传入对应母号的 invitees；
          未勾子号且未传明确 invitees → 拒绝提交，避免误邀全容器。 */
       const familyInviteesByMaster = new Map();
+      const familyRemoveByMaster = new Map();
       if (action === 'family') {
         const explicitManual = Array.isArray(body.invitees)
           ? [...new Set(body.invitees.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean))]
@@ -1545,6 +1670,40 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { ok: false, error: '请先勾选要邀请的子号（不会默认邀请容器内全部子号）' });
         }
       }
+      if (action === 'familyremove') {
+        const hasIds = Array.isArray(body.ids) && body.ids.length > 0;
+        if (!hasIds) {
+          return sendJson(res, 400, { ok: false, error: '请先勾选要踢出家庭的子号（为防误伤不会默认踢出全部子号）' });
+        }
+        const masters = [];
+        const seenMasters = new Set();
+        const seenChildren = new Set();
+        for (const acc of targets) {
+          if (acc.role !== 'child' || !acc.parentId || seenChildren.has(acc.id)) continue;
+          const master = getAccount(acc.parentId);
+          if (!master || master.role !== 'master') continue;
+          seenChildren.add(acc.id);
+          if (!seenMasters.has(master.id)) {
+            seenMasters.add(master.id);
+            masters.push(master);
+          }
+          const refs = master.inspect?.family?.memberRefs || [];
+          const hit = refs.find(
+            (r) => (r.email && sameGoogleAccount(r.email, acc.email)) || (acc.label && r.name === acc.label)
+          );
+          if (!familyRemoveByMaster.has(master.id)) familyRemoveByMaster.set(master.id, []);
+          familyRemoveByMaster.get(master.id).push({
+            childId: acc.id,
+            email: String(acc.email || '').trim().toLowerCase(),
+            name: hit?.name || acc.label || acc.email || '',
+            href: hit?.href || ''
+          });
+        }
+        targets = masters.filter((m) => (familyRemoveByMaster.get(m.id)?.length || 0) > 0);
+        if (!targets.length) {
+          return sendJson(res, 400, { ok: false, error: '请先勾选要踢出家庭的子号' });
+        }
+      }
       if (body.limit) targets = targets.slice(0, Number(body.limit));
       // 逐个入队：某个账号已经有同动作在跑就跳过它，不能因为一条重复把整批打回。
       // 全部都被判重复时回 409（带 existingJobId），调用方据此提示「已经在跑了」。
@@ -1555,7 +1714,9 @@ const server = http.createServer(async (req, res) => {
           const taskParams =
             action === 'family'
               ? { ...(body.params || {}), invitees: [...(familyInviteesByMaster.get(acc.id) || [])], explicitInvitees: true }
-              : { invitees: body.invitees || [], ...(body.params || {}) };
+              : action === 'familyremove'
+                ? { ...(body.params || {}), members: familyRemoveByMaster.get(acc.id) || [] }
+                : { invitees: body.invitees || [], ...(body.params || {}) };
           jobs.push(runner.submit({ accountId: acc.id, action, params: taskParams }));
         } catch (e) {
           if (e && e.code === 'DUPLICATE_JOB') {
