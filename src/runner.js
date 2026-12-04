@@ -1371,6 +1371,25 @@ export class Runner {
           }
         }
 
+        /* 实况否决（zeolrgqdxuaq 僵尸档案实证 2026-12-05）：memberRefs 里的 href 可能是
+           成员早已不在家庭的僵尸档案——details 实况扫描才是权威。entries 里没有这个成员，
+           移除目标幂等成立，不能拿死 ID 去撞 RPC errCode 再撞回退页死按钮。 */
+        if (memberId && !dryRun && hasFamilyAuth) {
+          const stillMember = entries.some((e) => e.kind === 'member' && (
+            String(e.id) === String(memberId) ||
+            (targetEmail && e.email && sameGoogleAccount(e.email, targetEmail)) ||
+            (t.name && e.name === t.name)
+          ));
+          if (!stillMember) {
+            if (childAcc && childAcc.inviteState && childAcc.inviteState !== 'none') {
+              await patchAccount(childAcc.id, { inviteState: 'none', lastCheckAt: Date.now() });
+            }
+            logger.info(`[${account.email}] ${label} 已不在家庭组（实况扫描无此成员，状态已同步）`);
+            results.push({ target: label, ok: true, state: 'not_in_family', detail: `${label} 已不在家庭组（状态已同步）`, method: 'noop' });
+            continue;
+          }
+        }
+
         // 若不是正式成员，检查是否处于待接受邀请（invitation）状态，是则直接协议取消邀请
         if (!memberId && !dryRun) {
           const invHit = entries.find((e) =>
@@ -1415,7 +1434,7 @@ export class Runner {
             r = { ok: true, detail: `协议移除成员 ${label}`, state: 'removed', method: 'protocol' };
             logger.ok(`[${account.email}] 协议移除成员 ${label}: 已移除`);
           } else {
-            logger.warn(`[${account.email}] 协议移除 ${label} 失败（回落 UI 流程）: ${rr.errCode || rr.error || rr.snippet || ''}`.slice(0, 110));
+            logger.warn(`[${account.email}] 协议移除 ${label} 失败（回落 UI 流程）: ${rr.errCode ? `RPC errCode=${rr.errCode}（成员不存在/会话失效）` : rr.error || rr.snippet || ''}`.slice(0, 130));
           }
         } else if (!dryRun) {
           logger.dim(`[${account.email}] 未解析到 ${label} 的 memberId，走 UI 移除流程`);
@@ -1446,6 +1465,14 @@ export class Runner {
           if (matchedChild) {
             await patchAccount(matchedChild.id, { inviteState: 'none', lastCheckAt: Date.now() });
           }
+        }
+        /* not_found 幂等转化：成员已不在家庭 = 移除目标本身就成立（死 member URL 回退页实证）。
+           按 not_in_family 记成功并顺手同步子号邀请态，绝不能当失败吓人。 */
+        if (r && !r.ok && r.state === 'not_found') {
+          if (childAcc && childAcc.inviteState && childAcc.inviteState !== 'none') {
+            await patchAccount(childAcc.id, { inviteState: 'none', lastCheckAt: Date.now() });
+          }
+          r = { ...r, ok: true, state: 'not_in_family', detail: `${label} 已不在家庭组（无需移除，状态已同步）` };
         }
         results.push({ target: label, ok: Boolean(r?.ok), state: r?.state || 'unknown', detail: r?.detail || '', method: r?.method || '' });
         if (i + 1 < targets.length) await sleep(1000);

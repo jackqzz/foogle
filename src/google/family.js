@@ -789,6 +789,25 @@ export async function removeFamilyMember(account, page, memberRef = {}, opts = {
   if (!clicked) {
     await shot(page, account, 'familyrm-no-remove-btn');
     await dumpDom(page, account, 'familyrm-no-remove-btn');
+    /* 死 member URL 的回退页实证（2026-12-05 zeolrgqdxuaq）：成员已不在家庭时，
+       family/member/g/<id> 不报错，而是回退渲染家庭总览——只有管理员自己的卡片
+       +「Delete Family Group」按钮。见到总览信号 = 成员早已缺席，按 not_found 收口
+       （runner 幂等转化为成功），不当 error 吓人。 */
+    const overviewFallback = await page.evaluate(() => {
+      const vis = (e) => {
+        try {
+          if (!e || !e.getClientRects().length) return false;
+          const s = getComputedStyle(e);
+          return s.display !== 'none' && s.visibility !== 'hidden';
+        } catch { return false; }
+      };
+      return [...document.querySelectorAll('button')].some(
+        (b) => vis(b) && /delete family group|删除家庭群组|刪除家庭群組/i.test(b.innerText || '')
+      );
+    }).catch(() => false);
+    if (overviewFallback) {
+      return { state: 'not_found', ok: false, detail: '成员已不在家庭组（成员页回退到家庭总览）' };
+    }
     return { state: 'error', ok: false, detail: '成员页找不到 Remove member 按钮' };
   }
   await sleep(3500);
