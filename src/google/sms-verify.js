@@ -181,6 +181,17 @@ const NEEDLE = {
      实证原文：This number has been used too many times for verification.
      Enter a different phone number where you can receive a text message.
      命中必须立刻弃号换下一个：留着干等只会白烧接码费。 */
+  /* 号码不被 Google 识别——号段/格式层面直接拒，换号立刻有用。
+     实机原文：Sorry, Google didn't recognize the number you have entered.
+     Please check the country and number.（填号页 #phoneNumberId 旁 aria-live 区） */
+  numberNotRecognized: [
+    "didn't recognize the number",
+    "did not recognize the number",
+    'recognize the number you have entered',
+    'check the country and number',
+    '无法识别该号码',
+    '请检查国家/地区代码和电话号码'
+  ],
   numberUsedTooMany: [
     'used too many times',
     'has been used too many times',
@@ -207,6 +218,7 @@ const NEEDLE = {
 export async function phoneRejection(page) {
   if (await hasText(page, NEEDLE.noNumbersThis)) return 'no_numbers';
   if (await hasText(page, NEEDLE.numberUsedTooMany)) return 'used_too_many';
+  if (await hasText(page, NEEDLE.numberNotRecognized)) return 'rejected_number';
   return '';
 }
 
@@ -343,6 +355,9 @@ export async function fillPhoneAndSubmit(page, phone, { dial = '', iso = '' } = 
     if (/something went wrong|出错了|出现意外错误|try again/i.test(txt)) {
       return { ok: false, reason: '提交手机号被服务端拒绝（Something went wrong，会话未在短信通道）' };
     }
+    if (/didn'?t recognize the number|did not recognize the number|check the country and number/i.test(txt)) {
+      return { ok: false, reason: "Google 不认识该号码（didn't recognize the number），立即换号" };
+    }
     if (await waitAny(page, SMS_SEL.codeInput, { timeout: 400 })) break; // 已进验证码页 = 提交被接受
   }
   return { ok: true, value };
@@ -473,6 +488,8 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
         filled = await fillPhoneAndSubmit(page, act.phone, opts.country || {});
         if (filled.ok) break;
         logger.warn(`  [${tag}] 填号失败(${i + 1}/${attemptsPerNumber}): ${filled.reason}`);
+        // 号码本身被拒（不被识别 / 会话未切通道）：重填同一个号毫无意义，直接换号
+        if (/不认识该号码|Something went wrong/i.test(filled.reason || '')) break;
         await sleep(800);
       }
       if (!filled.ok) {
@@ -487,6 +504,8 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
       if (rejectKind === 'no_numbers') throw new Error('Google 拒绝该号码');
       if (rejectKind === 'used_too_many')
         throw new Error('该号码已被 Google 用太多次（used too many times），直接换号');
+      if (rejectKind === 'rejected_number')
+        throw new Error("Google 不认识该号码（didn't recognize the number），直接换号");
 
       // 2) 告知平台短信开始发送
       await cli.ready_(act.id).catch((e) => logger.dim(`  ready 失败: ${e.message}`));
