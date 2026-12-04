@@ -38,11 +38,33 @@ export function containerMarkup(acc, picker, jobs, esc, submitting = false, opts
   picker.sync(acc.id, kids);
   const n = picker.selected.size, total = picker.eligible.length;
   const env = acc.childrenProfileId;
+  const envName = acc.childrenProfileName || '';
   const deadNote = hiddenDeadCount > 0 ? `（已隐藏 ${hiddenDeadCount} 个死号）` : '';
-  const heading = `<div class="drawer-sec-title">子号容器<button class="btn mini" data-act="childenv" data-id="${esc(acc.id)}">${env ? '启动容器' : '创建/启动容器'}</button></div>
-    <div class="state-line"><span class="chip chip-inspect ${env ? 'ok' : 'dim'}">${env ? '容器已建' : '容器未建'}</span><span class="desc">可用子号 ${kids.length}${deadNote} · 同一窗口逐个办理</span></div>`;
+  const canon = (raw) => {
+    const s = String(raw || '').trim().toLowerCase();
+    const at = s.lastIndexOf('@');
+    if (at < 0) return s;
+    let local = s.slice(0, at);
+    let dom = s.slice(at + 1);
+    if (dom === 'googlemail.com') dom = 'gmail.com';
+    if (dom === 'gmail.com') local = local.split('+')[0].replace(/\./g, '');
+    return `${local}@${dom}`;
+  };
+  const managedSet = new Set([canon(acc.email), ...allKids.map(k => canon(k.email))]);
+  const unmanagedJar = (Array.isArray(acc.containerJar) ? acc.containerJar : []).filter(em => em && !managedSet.has(canon(em)));
+
+  const headingBtns = [
+    `<button class="btn mini" data-open-bind-roxy="${esc(acc.id)}" title="从 Roxy 浏览器按窗口名称选择已有窗口作为本母号的子号容器">指定Roxy窗口</button>`,
+    `<button class="btn mini" data-act="childenv" data-id="${esc(acc.id)}" title="启动或复用容器窗口，并自动扫描关联窗内已登录账号">${env ? '启动/同步容器' : '新建容器'}</button>`,
+    env ? `<button class="btn mini" data-unbind-roxy="${esc(acc.id)}" title="仅解除系统绑定记录，不删除或关闭 Roxy 里的窗口">解绑</button>` : ''
+  ].filter(Boolean).join('');
+
+  const statusChipText = envName ? `Roxy: ${esc(envName)}` : env ? '容器已建' : '容器未建';
+  const heading = `<div class="drawer-sec-title">子号容器<span class="drawer-actions">${headingBtns}</span></div>
+    <div class="state-line"><span class="chip chip-inspect ${env ? 'ok' : 'dim'}" title="${esc(env || '')}">${statusChipText}</span><span class="desc">可用子号 ${kids.length}${deadNote} · 同一窗口逐个办理</span></div>
+    ${unmanagedJar.length ? `<div class="roxy-jar-hint"><span>容器窗内另检测到未入库会话：<code>${esc(unmanagedJar.join('、'))}</code></span><button class="btn mini" data-import-child="${esc(acc.id)}">导入子号</button></div>` : ''}`;
   if (!kids.length) {
-    return heading + `<div class="empty-hint">${hiddenDeadCount > 0 ? `该母号下的 ${hiddenDeadCount} 个子号均为死号/人机，已被过滤隐藏（可在顶栏切换查看）。` : '暂无绑定子号。导入子号并选择此母号后，可在这里分步操作。'}</div>`;
+    return heading + `<div class="empty-hint">${hiddenDeadCount > 0 ? `该母号下的 ${hiddenDeadCount} 个子号均为死号/人机，已被过滤隐藏（可在顶栏切换查看）。` : '暂无绑定子号。可先「指定Roxy窗口」关联已有登录会话，或导入子号后分步操作。'}</div>`;
   }
   const rows = kids.map(k => {
     const mine = jobs.filter(j => j.accountId === k.id && (j.params?.containerParent === acc.id || j.manual?.parentId === acc.id));
@@ -51,6 +73,7 @@ export function containerMarkup(acc, picker, jobs, esc, submitting = false, opts
     return `<div class="container-kid"><label class="container-pick"><input type="checkbox" data-container-kid="${esc(k.id)}" ${picker.selected.has(k.id) ? 'checked' : ''} ${k.dead ? 'disabled' : ''}>
       <span>${esc(k.email)}<small>${esc(meta)}</small></span></label>
       ${k.dead ? '<span class="chip chip-inspect bad">死号</span>' : job ? `<span class="chip chip-inspect ${job.state === 'failed' ? 'warn' : 'dim'}" title="${esc(job.result?.detail || job.error || '')}">${job.action === 'login' ? '登录' : 'Shell'} · ${job.manual ? '待人工' : esc(jobStates[job.state] || job.state)}</span>` : ''}
+      <button class="btn mini" ${k.dead ? `data-unmark-dead="${esc(k.id)}" title="解除死号标记"` : `data-mark-dead="${esc(k.id)}" title="手动标记该子号为死号"`}>${k.dead ? '恢复' : '标死'}</button>
       ${job ? manualPromptHtml(job, esc) : ''}</div>`;
   }).join('');
   const disabled = !n || submitting ? 'disabled' : '';

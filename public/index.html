@@ -43,6 +43,7 @@
                 <select id="status-filter" class="input">
                   <option value="">全部状态</option>
                 </select>
+                <button class="btn sm filter-toggle is-on" id="btn-hide-nosub" type="button" aria-pressed="true" title="默认启用：隐藏无订阅、封反重力或已标死的母号；点击切换显示全部母号">✓ 隐藏无订阅/封禁母号</button>
                 <button class="btn sm filter-toggle is-on" id="btn-hide-dead" type="button" aria-pressed="true" title="默认启用：隐藏死号与跳人机的子号；点击切换显示全部">✓ 隐藏死号/人机</button>
               </div>
               <div class="spacer"></div>
@@ -60,6 +61,8 @@
                 <button class="btn ghost sm" data-batch="shellunlock" title="批量 GCP 验证：打开 Cloud Shell 过验证门（子号按容器串行，母号/独立号自动接码）">GCP验证</button>
                 <button class="btn ghost sm" data-batch="agauth" title="勾选账号批量走反重力 OAuth 授权流拿 refresh token（容器子号自动带 authuser 靶向+串号拒存）">授权</button>
                 <button class="btn ghost sm" id="btn-export-cpa" title="勾选账号 → 每号一个 CPA（CLIProxyAPI）antigravity auth JSON 打成 zip 下载，解压进 CPA auth-dir 即用">导出CPA</button>
+                <span class="tb-sep"></span>
+                <button class="btn ghost sm" id="btn-batch-dead" title="将已勾选的账号手动标记为死号（若已勾选的全是死号则批量解除死号）">标死号</button>
               </div>
             </section>
 
@@ -404,6 +407,31 @@
           <div class="modal-foot">
             <span class="hint">只列出未分组（standalone）账号</span>
             <button class="btn primary" id="btn-adopt-submit">挂载</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 指定 Roxy 浏览器窗口作为子号容器 -->
+    <div class="modal" id="modal-roxy-bind" hidden>
+      <div class="modal-box wide">
+        <div class="modal-head">
+          <h2>指定 Roxy 容器窗口</h2>
+          <button class="x" data-close>×</button>
+        </div>
+        <div class="modal-body">
+          <p class="hint" id="roxy-bind-hint">按窗口名称选择 Roxy 浏览器中已创建的子号容器窗口，系统将自动读取并关联窗内已登录的账号。</p>
+          <div class="roxy-search-bar">
+            <input id="roxy-bind-q" class="input" placeholder="输入窗口名称搜索或直接匹配（如：子号、母号邮箱前缀、窗口序号）…" spellcheck="false" />
+            <button class="btn sm ghost" id="btn-roxy-refresh" type="button">刷新列表</button>
+          </div>
+          <div class="roxy-win-list" id="roxy-bind-list"></div>
+          <div class="modal-foot">
+            <span class="hint" id="roxy-bind-picked">未选择窗口（也可输入唯一窗口名直接绑定）</span>
+            <div class="foot-btns">
+              <button class="btn ghost" id="btn-roxy-bind-only" type="button">仅绑定窗口</button>
+              <button class="btn primary" id="btn-roxy-bind-sync" type="button">绑定并同步登录态</button>
+            </div>
           </div>
         </div>
       </div>

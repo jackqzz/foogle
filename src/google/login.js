@@ -79,20 +79,34 @@ const SEL = {
   // 最后一条是唯一允许的纯文案兜底，且只在离开 identifier 页时启用（见 stepNextCandidates）
   totpNext: ['#totpNext', 'button[jsname="Njthtb"]', 'button[name="action"][value="1"]', 'button:has-text("验证")'],
   // 2FA 方式选择页（challenge/selection）的「Google 身份验证器应用」选项：
-  // 活体实证（2026-12-04 hadja 选择页）：cid=2=身份验证器 / cid=3=备用码 / cid=6=Google prompt
-  // / cid=8=短信——challengeid 是该选项要启动的挑战 id，TOTP 恒为 2（不是 6！）。
-  // 行本身即 div[role="link"][tabindex=0] 可点（实测点击后推进 challenge/totp）。
+  // 活体实证（2026-12-04 maruyama10140960 选择页 DOM）：
+  //   data-challengetype="6" 恒为 Google Authenticator（TOTP）标准枚举值（跨账号、跨语言不变），
+  //   而 data-challengeid 是账号内序号（maruyama 上 cid=2 为验证器、cid=6 为短信），故优先匹配 challengetype="6"。
   authenticatorPick: [
-    '[data-challengeid="2"][role="link"]',
-    '[data-challengeid="2"]',
-    'button:has-text("Google Authenticator")',
-    '[role="button"]:has-text("Google Authenticator")',
+    '[data-challengetype="6"][role="link"]',
+    '[data-challengetype="6"]',
     '[role="link"]:has-text("Google Authenticator")',
+    '[role="button"]:has-text("Google Authenticator")',
+    'button:has-text("Google Authenticator")',
     'li:has-text("Google Authenticator")',
-    'button:has-text("身份验证器")',
-    '[role="button"]:has-text("身份验证器")',
     '[role="link"]:has-text("身份验证器")',
-    'li:has-text("身份验证器")'
+    '[role="button"]:has-text("身份验证器")',
+    'button:has-text("身份验证器")',
+    'li:has-text("身份验证器")',
+    '[role="link"]:has-text("Authenticator app")',
+    '[data-challengeid="2"][role="link"]'
+  ],
+  // 默认落入非 TOTP 验证页（如 challenge/dp 手机点按「是」、challenge/pk 通行密钥等）时切往 selection 页的入口
+  tryAnotherWay: [
+    'button:has-text("试试其他方式")',
+    'button:has-text("Try another way")',
+    'button:has-text("改用其他方式")',
+    'button:has-text("其他验证方式")',
+    '[role="button"]:has-text("试试其他方式")',
+    '[role="button"]:has-text("Try another way")',
+    '[role="link"]:has-text("试试其他方式")',
+    '[role="link"]:has-text("Try another way")',
+    '[data-action="selectchallenge"]'
   ]
 };
 
@@ -573,6 +587,17 @@ async function waitForHumanChallenge(page, account, cfg, label = '人工验证',
   let offChallenge = 0;
   while (Date.now() < deadline) {
     await sleep(1500);
+    // 若页面已进入 2FA 方式选择页或出现 TOTP 输入框，而本号持有 2FA 密钥，立即唤醒交回主循环自动完成！
+    if (account?.totp && ((await selectionVisible(page)) || (await waitAny(page, SEL.totpInput, { timeout: 150 })))) {
+      logger.info(`[${account.email}] ${label}：检测到 2FA 选择/验证码页，切回自动 2FA 流程`);
+      return {
+        ok: false,
+        state: 'totp_ready',
+        waitedMs: waitMs - (deadline - Date.now()),
+        resolved: true,
+        detail: `${label}: 已进入 2FA 页面，交回自动验证`
+      };
+    }
     const text = await pageText(page).catch(() => '');
     const s = await classifyPage(page, text);
     last = s?.state || 'unknown';
@@ -1231,22 +1256,29 @@ async function loginGoogleInner(account, page, context, opts = {}) {
       }
     }
 
-    // 2FA 方式选择页（challenge/selection）：自动点「Google 身份验证器应用」落到 totp 页。
-    // 必须在 captcha/needs_verification 分发之前——本页文本会被分类成 needs_verification
-    // 误进人工等待（300s 卡死的实病）。URL 判据可靠，不看页面文案。
+    // 2FA 方式选择页（challenge/selection）：自动点一次「Google 身份验证器应用」并等待切入 totp 页。
+    // 注意：点击后 Google 先发 batchexecute 再跳转（代理下约 3~6s），绝不能在跳转途中立即二次点击，
+    // 否则第二轮 locator 会在挂起导航上卡满默认超时（45s）。
     const onSelection = await selectionVisible(page);
-    if (onSelection) {
+    if (onSelection && account.totp) {
       if (!selTried) {
         selTried = true;
         logger.step(`[${account.email}] 2FA 方式选择页 → 自动选 Google 身份验证器`);
         const picked = await clickFirst(page, SEL.authenticatorPick, { timeout: 8000, label: '身份验证器选项' });
         if (picked) {
+          await Promise.race([
+            page.waitForURL((u) => !/\/challenge\/selection/.test(u.href), { timeout: 12000 }).catch(() => {}),
+            waitAny(page, SEL.totpInput, { timeout: 12000 })
+          ]);
           deadline = Date.now() + stepTimeout;
           continue;
         }
         logger.warn('  选择页未命中身份验证器选项，按常规轮询处理');
+      } else {
+        // 已点击过，正在异步切往 totp 页：轻量等一拍，不要落入下方 verifyPage 人工等待
+        await sleep(1200);
+        continue;
       }
-      // 已点过还没跳走：转常规轮询（等 totpField / 其他分支接住）
     }
 
     // speedbump 过渡页（/speedbump/passkeyenrollment 等）：登录成功后的推销页——
@@ -1337,7 +1369,31 @@ async function loginGoogleInner(account, page, context, opts = {}) {
         outcome = { state: 'otp_required', ok: false, detail: r.reason };
         break;
       }
+      deadline = Date.now() + stepTimeout;
       continue;
+    }
+
+    // 账号配有 2FA 密钥，但密码后默认落在了手机提示/通行密钥/短信等非 TOTP 挑战页（如 challenge/dp）：
+    // 自动点「试试其他方式 / Try another way」切入 challenge/selection，再由上方选 Google 身份验证器！
+    const curUrl = page.url() || '';
+    const nonTotpChallengeMatch = !onSelection && !totpField && account.totp
+      ? curUrl.match(/\/challenge\/([a-z0-9_-]+)/i)
+      : null;
+    if (nonTotpChallengeMatch && !/^(totp|otp|pwd|selection|iap)$/i.test(nonTotpChallengeMatch[1])) {
+      const chKey = `try_another:${nonTotpChallengeMatch[1].toLowerCase()}`;
+      const chTries = bumpTried.get(chKey) || 0;
+      if (chTries < 2) {
+        bumpTried.set(chKey, chTries + 1);
+        logger.step(`[${account.email}] 当前为非 TOTP 验证页（challenge/${nonTotpChallengeMatch[1]}），已配 2FA → 自动点「试试其他方式」`);
+        const switched = await clickFirst(page, SEL.tryAnotherWay, { timeout: 4500, label: '试试其他方式' });
+        if (switched) {
+          await page
+            .waitForURL((u) => /\/challenge\/(selection|totp|otp)/.test(u.href), { timeout: 6000 })
+            .catch(() => sleep(1500));
+          deadline = Date.now() + stepTimeout;
+          continue;
+        }
+      }
     }
 
     if (verifyPage && !totpField && !onSelection) {
@@ -1380,6 +1436,12 @@ async function loginGoogleInner(account, page, context, opts = {}) {
             resolved: true,
             detail: '人工接管后登录成功'
           }, fopts);
+        }
+        if (human.resolved) {
+          logger.dim(`  验证页已推进（${human.state}），恢复自动登录轮询`);
+          outcome = null;
+          deadline = Date.now() + stepTimeout;
+          continue;
         }
       }
       if (!outcome || outcome.state !== 'needs_verification') {

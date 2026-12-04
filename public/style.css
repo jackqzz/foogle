@@ -699,3 +699,81 @@ tr.px-checked td { background: var(--acc-bg); }
 .um-id { display: flex; flex-direction: column; gap: 2px; }
 .um-email { font-family: var(--mono); font-size: 12px; }
 .um-ops { display: flex; gap: 6px; }
+
+/* ---- 指定 Roxy 容器窗口弹窗 ---- */
+.roxy-search-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.roxy-search-bar .input { flex: 1; }
+.roxy-win-list {
+  max-height: 340px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.roxy-win-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  font-size: 12px;
+  transition: background 0.12s;
+}
+.roxy-win-item:last-child { border-bottom: none; }
+.roxy-win-item:hover { background: var(--bg-hover); }
+.roxy-win-item.is-picked {
+  background: var(--accent-soft, rgba(59, 130, 246, 0.12));
+}
+.roxy-win-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.roxy-win-sort {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+  flex-shrink: 0;
+}
+.roxy-win-name {
+  font-weight: 500;
+  color: var(--txt);
+  word-break: break-all;
+}
+.roxy-win-tags {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.foot-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.roxy-jar-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px dashed var(--line);
+  font-size: 11px;
+  color: var(--dim);
+}
+.roxy-jar-hint code {
+  font-family: var(--mono);
+  color: var(--txt);
+}

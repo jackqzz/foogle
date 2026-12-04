@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { config } from './config.js';
 import { logger } from './util/log.js';
 import { sleep } from './util/fsx.js';
-import { getAccount, setStatus, patchAccount, addHistory, bumpStat, listAccounts, sessionKeyOf } from './store.js';
+import { getAccount, setStatus, patchAccount, addHistory, bumpStat, listAccounts, sessionKeyOf, importAccounts, idForEmail } from './store.js';
 import { openProfile, getSession, closeSession, closeAllSessions, isSessionAlive, focusSession, liveSessions, ensureChildrenEnv } from './browser.js';
 import { proxyPolicyFor, describePolicy, PROXY_REQUIRED_ACTIONS } from './proxy-policy.js';
 import { probeLogin, saveStorageState, readSignedInEmails } from './google/session.js';
@@ -566,16 +566,14 @@ export class Runner {
         account.parentId !== parent || getAccount(parent)?.role !== 'master')) {
       return { ok: false, detail: '子号归属或操作已改变，未打开窗口' };
     }
-    // 死号门禁（仅容器子号）：screen.state==='dead' 禁止一切凭据/登录依赖动作。
-    // 模型是「导入自证 + 运行中撞人机判死」——未检测不拦，撞过才拦。
-    // precheck 不在门禁里（允许复检翻案）；只读动作照常。standalone 子号不适用。
-    if (DEAD_GATE.has(action) && account.parentId && this.resolveSessionTarget(account).container) {
-      if (account.screen?.state === 'dead') {
-        const detail = `死号：人机检测判死（${account.screen.reason || '?'}），禁止执行 ${action}`;
-        logger.warn(`[${account.email}] ${detail}`);
-        await addHistory(account.id, { action, ok: false, detail });
-        return { ok: false, detail, dead: true };
-      }
+    // 死号门禁：screen.state==='dead' 或手动标记 status==='dead' 均禁止执行凭据/登录依赖动作。
+    // precheck 不在门禁里（允许复检翻案），也可通过「解除死号」恢复；只读动作照常。
+    if (DEAD_GATE.has(action) && (account.screen?.state === 'dead' || account.status === 'dead')) {
+      const reason = account.screen?.reason || 'manual';
+      const detail = `死号：已标记死号（${reason}），禁止执行 ${action}`;
+      logger.warn(`[${account.email}] ${detail}`);
+      await addHistory(account.id, { action, ok: false, detail });
+      return { ok: false, detail, dead: true };
     }
     if (usesContainerWorkbench(action, account, job)) return this.doContainerWorkbench(account, job);
     switch (action) {
@@ -1536,25 +1534,121 @@ export class Runner {
     } else {
       await focusSession(sessionKey).catch(() => {});
     }
-    // 容器 jar = 窗内已登录的 Google 会话名单；绑定子号 = 系统里挂本母号的子号
+    // 容器 jar = 窗内已登录的 Google 会话名单；自动关联本母号下子号（及未分组同邮箱账号）的登录态
     const jar = await readSignedInEmails(session.page).catch(() => []);
-    const children = listAccounts()
-      .filter((a) => a.parentId === account.id)
-      .map((a) => {
-        const mine = jar.find((e) => sameGoogleAccount(e.email, a.email));
-        return {
-          email: a.email,
-          inviteState: a.inviteState || 'none',
-          screen: a.screen?.state || 'unknown',
-          inContainer: Boolean(mine),
-          authuser: mine?.authuser ?? null
-        };
+    const jarEmails = jar.map((e) => e.email).filter(Boolean);
+    await patchAccount(account.id, { containerJar: jarEmails });
+    if (jar.length) {
+      await saveStorageState(account, session.context, { name: `${account.email}.children` }).catch(() => {});
+    }
+
+    let linkedCount = 0;
+    let adoptedStandalone = 0;
+    let createdFromJar = 0;
+    const freshMaster = getAccount(account.id) || account;
+    const familyRefs = freshMaster.inspect?.family?.memberRefs || [];
+
+    for (const entry of jar) {
+      if (!entry?.email || sameGoogleAccount(entry.email, account.email)) continue;
+      const existing = listAccounts().find((a) => sameGoogleAccount(a.email, entry.email));
+      const famHit = familyRefs.find((r) => r?.email && sameGoogleAccount(r.email, entry.email));
+
+      // 1) 容器窗内已有登录会话，但系统尚未录入：自动建档为本母号的子号并关联家庭状态
+      if (!existing) {
+        const cleanEmail = String(entry.email).trim().toLowerCase();
+        await importAccounts(cleanEmail, { role: 'child', parentEmail: account.email });
+        const createdId = idForEmail(cleanEmail);
+        if (getAccount(createdId)) {
+          await patchAccount(createdId, {
+            status: 'logged_in',
+            statusDetail: `已从 Roxy 容器自动导入并关联登录态 (authuser=${entry.authuser})`,
+            lastLoginAt: Date.now(),
+            lastCheckAt: Date.now(),
+            ...(famHit ? { inviteState: 'joined' } : {}),
+            ...(famHit?.name && famHit.name !== 'Member' ? { label: famHit.name } : {}),
+            screen: {
+              state: 'ok',
+              reason: 'container_linked',
+              detail: `Roxy 容器窗内已有登录会话 (authuser=${entry.authuser})`,
+              checkedAt: Date.now()
+            }
+          });
+          createdFromJar++;
+          linkedCount++;
+        }
+        continue;
+      }
+
+      // 2) 系统内存在未分组（standalone）账号恰好已登录在该容器窗内：自动挂载到本母号下（绝不抢别的母号或降级母号）
+      if (existing.role === 'standalone' && !existing.parentId) {
+        await patchAccount(existing.id, {
+          role: 'child',
+          parentId: account.id,
+          parentEmail: account.email,
+          status: 'logged_in',
+          statusDetail: `已从 Roxy 容器自动关联并挂载 (authuser=${entry.authuser})`,
+          lastLoginAt: existing.lastLoginAt || Date.now(),
+          lastCheckAt: Date.now(),
+          ...(famHit ? { inviteState: 'joined' } : {}),
+          screen: {
+            ...(existing.screen || {}),
+            state: 'ok',
+            reason: 'container_linked',
+            detail: `Roxy 容器窗内已有登录会话 (authuser=${entry.authuser})`,
+            checkedAt: Date.now()
+          }
+        });
+        adoptedStandalone++;
+        linkedCount++;
+      }
+    }
+
+    const children = [];
+    for (const a of listAccounts().filter((x) => x.parentId === account.id)) {
+      const mine = jar.find((e) => sameGoogleAccount(e.email, a.email));
+      const famHit = familyRefs.find((r) => r?.email && sameGoogleAccount(r.email, a.email));
+      if (mine) {
+        await patchAccount(a.id, {
+          status: 'logged_in',
+          statusDetail: `已关联容器登录态 (authuser=${mine.authuser})`,
+          lastLoginAt: a.lastLoginAt || Date.now(),
+          lastCheckAt: Date.now(),
+          ...(famHit && a.inviteState !== 'joined' ? { inviteState: 'joined' } : {}),
+          ...(a.screen?.state !== 'ok'
+            ? {
+                screen: {
+                  ...(a.screen || {}),
+                  state: 'ok',
+                  reason: 'container_linked',
+                  detail: `Roxy 容器窗内已有登录会话 (authuser=${mine.authuser})`,
+                  checkedAt: Date.now()
+                }
+              }
+            : {})
+        });
+        linkedCount++;
+      }
+      const updated = getAccount(a.id) || a;
+      children.push({
+        email: updated.email,
+        inviteState: updated.inviteState || 'none',
+        screen: mine ? 'ok' : updated.screen?.state || 'unknown',
+        inContainer: Boolean(mine),
+        authuser: mine?.authuser ?? null
       });
+    }
     const inJar = children.filter((c) => c.inContainer).length;
-    const detail = `容器${env.created ? '新建' : '已存在'} ${env.profileId || ''}${opened ? '，窗口已启动' : '，窗口复用'}：jar 内 ${jar.length} 会话，绑定子号 ${children.length}（在容器 ${inJar}）`;
+    const winLabel = freshMaster.childrenProfileName ? `「${freshMaster.childrenProfileName}」` : env.profileId || '';
+    const extraNotes = [
+      createdFromJar ? `自动入库 ${createdFromJar} 个` : '',
+      adoptedStandalone ? `纳管未分组 ${adoptedStandalone} 个` : ''
+    ].filter(Boolean);
+    const adoptNote = extraNotes.length ? `（${extraNotes.join('，')}）` : '';
+    const detail = `容器${env.created ? '新建' : '已就绪'} ${winLabel}${opened ? '，窗口已启动' : '，窗口复用'}：检测到 ${jar.length} 个登录会话，已关联子号 ${inJar}/${children.length}${adoptNote}`;
     await addHistory(account.id, { action: 'childenv', ok: true, detail });
+    this.emit('accounts', listAccounts());
     logger.ok(`[${account.email}] ${detail}`);
-    return { ok: true, detail, env, jar: jar.map((e) => e.email), children, keepOpen: true };
+    return { ok: true, detail, env, jar: jarEmails, linkedCount, createdFromJar, adoptedStandalone, children, keepOpen: true };
   }
 
   /**

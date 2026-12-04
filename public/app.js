@@ -20,6 +20,7 @@ const state = {
   filter: '',
   q: '',
   hideDead: true,
+  hideNoSub: true,
   config: null,
   meta: null,
   logLines: 0,
@@ -201,9 +202,87 @@ function isDeadOrCaptchaChild(acc) {
   return DEAD_OR_CAPTCHA_STATUS.has(String(acc.status || '').toLowerCase());
 }
 
+/** 母号过滤判定：已确认无订阅（state==='none'）、反重力封禁（agy.state==='banned'）或手动标死；未侦察的新母号保留可见 */
+function isNoSubMaster(acc) {
+  if (!acc || roleOf(acc) !== 'master') return false;
+  if (acc.agy?.state === 'banned') return true;
+  if (acc.status === 'dead' || acc.screen?.state === 'dead') return true;
+  const sub = acc.inspect?.subscription;
+  if (!sub) return false;
+  if (sub.state === 'none') return true;
+  if (sub.state === 'active' && Array.isArray(sub.items) && sub.items.length === 0) return true;
+  return false;
+}
+
+/** 提炼订阅简明摘要（用于母号/子号/独立号徽章统一展示） */
+function summarizeSubscription(sub) {
+  if (!sub) {
+    return { state: 'unchecked', cls: 'dim', short: '订阅未检', tip: '尚未侦察订阅（母号登录后自动侦察）' };
+  }
+  if (sub.state === 'none' || (sub.state === 'active' && Array.isArray(sub.items) && sub.items.length === 0)) {
+    return { state: 'none', cls: 'bad', short: '无订阅', tip: sub.detail || '两个来源均未发现有效订阅' };
+  }
+  if (sub.state === 'active') {
+    const items = Array.isArray(sub.items) ? sub.items : [];
+    const names = items.map((i) => String(i?.name || '').trim()).filter(Boolean);
+    let short = '已订阅';
+    if (names.some((n) => /ai\s*ultra/i.test(n))) short = 'AI Ultra';
+    else if (names.some((n) => /ai\s*(pro|premium)/i.test(n))) short = 'AI Pro';
+    else if (names[0]) short = truncate(names[0], 16);
+    const tipParts = items.map((i) => [i.name, i.renew || i.note || ''].filter(Boolean).join(' · ')).filter(Boolean);
+    return { state: 'active', cls: 'ok', short, tip: tipParts.join(' | ') || sub.detail || short };
+  }
+  return { state: 'unknown', cls: 'dim', short: '订阅未知', tip: sub.detail || sub.state || '订阅状态未知' };
+}
+
+function subscriptionBadge(acc, kind, group) {
+  const r = roleOf(acc);
+  if (r === 'master') {
+    const s = summarizeSubscription(acc.inspect?.subscription);
+    return `<span class="chip chip-inspect ${s.cls}" title="订阅: ${esc(s.tip)}">${esc(s.short)}</span>`;
+  }
+  if (r === 'child') {
+    if (acc.inspect?.subscription) {
+      const s = summarizeSubscription(acc.inspect.subscription);
+      return `<span class="chip chip-inspect ${s.cls}" title="订阅: ${esc(s.tip)}">${esc(s.short)}</span>`;
+    }
+    const parent =
+      group?.master ||
+      (acc.parentId ? findGroup(acc.parentId)?.master || (state.accounts || []).find((a) => a.id === acc.parentId) : null);
+    if (!parent) {
+      return '<span class="chip chip-inspect dim" title="未绑定母号，订阅未知">订阅未检</span>';
+    }
+    const ms = summarizeSubscription(parent.inspect?.subscription);
+    const joined = String(acc.inviteState || '').toLowerCase() === 'joined';
+    const sharingOff = parent.inspect?.family?.sharing === 'off';
+    if (ms.state === 'active') {
+      if (joined && !sharingOff) {
+        return `<span class="chip chip-inspect ok" title="已进家庭并共享母号订阅：${esc(ms.tip)}">共享·${esc(ms.short)}</span>`;
+      }
+      if (joined && sharingOff) {
+        return `<span class="chip chip-inspect warn" title="已进家庭，母号持有 ${esc(ms.short)} 但家庭共享未开启">待开共享(${esc(ms.short)})</span>`;
+      }
+      return `<span class="chip chip-inspect dim" title="母号持有 ${esc(ms.short)}，加入家庭组后可共享">待享·${esc(ms.short)}</span>`;
+    }
+    if (ms.state === 'none') {
+      return `<span class="chip chip-inspect bad" title="所属母号（${esc(parent.email)}）无有效订阅">无订阅</span>`;
+    }
+    return `<span class="chip chip-inspect dim" title="所属母号尚未侦察订阅">母号订阅未检</span>`;
+  }
+  // standalone
+  const s = summarizeSubscription(acc.inspect?.subscription);
+  return `<span class="chip chip-inspect ${s.cls}" title="订阅: ${esc(s.tip)}">${esc(s.short)}</span>`;
+}
+
 function isAccountVisible(acc) {
   if (!acc) return false;
-  if (state.hideDead && !DEAD_OR_CAPTCHA_STATUS.has(state.filter) && isDeadOrCaptchaChild(acc)) return false;
+  const bypassMasterFilter = state.filter === 'agy_banned' || state.filter === 'dead';
+  if (state.hideNoSub && !bypassMasterFilter && isNoSubMaster(acc)) return false;
+  if (state.hideNoSub && !bypassMasterFilter && !state.masterView && !state.q && roleOf(acc) === 'child' && acc.parentId) {
+    const p = (state.accounts || []).find((a) => a.id === acc.parentId);
+    if (p && isNoSubMaster(p)) return false;
+  }
+  if (state.hideDead && !DEAD_OR_CAPTCHA_STATUS.has(state.filter) && state.filter !== 'agy_banned' && isDeadOrCaptchaChild(acc)) return false;
   return true;
 }
 
@@ -451,6 +530,11 @@ function lastCell(acc) {
     shellunlock: 'GCP验证',
     agauth: '授权',
     familyaccept: '加入家庭',
+    'mark-dead': '手动标死',
+    'unmark-dead': '解除死号',
+    'bind-container': '绑定Roxy容器',
+    'unbind-container': '解绑Roxy容器',
+    childenv: '同步容器',
     warmup: '预热',
     close: '关闭'
   };
@@ -473,6 +557,7 @@ function accountCell(acc, kind, group) {
     .join('');
 
   const tags = [
+    subscriptionBadge(acc, kind, group),
     kind === 'child' ? inviteBadge(acc) : '',
     inspectBadges(acc),
     acc.hasTotp ? '<span class="badge">2FA</span>' : '',
@@ -500,9 +585,11 @@ function accountCell(acc, kind, group) {
           : acc.agy?.shell?.state === 'bound_phone'
             ? `<span class="badge badge-warn" title="${esc(acc.agy.shell.detail || '账号已绑定原手机号，GCP 验证已跳过')}">原号验证</span>`
             : '',
-    // 人机检测判死——行级可见，避免对死号白排任务（未检测不拦，撞过才拦）
-    acc.screen?.state === 'dead'
-      ? `<span class="badge badge-bad" title="人机检测判死: ${esc(acc.screen.reason || '')}">死号</span>`
+    // 死号（人机检测判死或人工手动标记）——行级可见
+    acc.screen?.state === 'dead' || acc.status === 'dead'
+      ? `<span class="badge badge-bad" title="${esc(
+          acc.screen?.reason === 'manual' ? acc.screen?.detail || '手动标记死号' : `人机检测判死: ${acc.screen?.reason || 'dead'}`
+        )}">死号</span>`
       : ''
   ]
     .filter(Boolean)
@@ -550,11 +637,18 @@ function actionButtons(acc, isMaster, group) {
   const drill = isMaster
     ? `<button class="btn mini drill" data-drill="${esc(acc.id)}" title="${esc(drillTip)}">子号 ${drillCount} ›</button>`
     : '';
+  const isDead = acc.screen?.state === 'dead' || acc.status === 'dead';
+  const deadBtn = !isMaster
+    ? isDead
+      ? `<button class="btn mini" data-unmark-dead="${esc(acc.id)}" title="解除死号标记，恢复可操作状态">恢复</button>`
+      : `<button class="btn mini" data-mark-dead="${esc(acc.id)}" title="手动将该账号标记为死号（开启过滤时自动隐藏）">标死</button>`
+    : '';
   return [
     drill,
     power,
     b('login', '登录'),
     `<button class="btn mini" data-act="shellunlock" data-id="${esc(acc.id)}" title="GCP 验证：打开 Cloud Shell 过验证门（验证方式页人工完成），与登录解耦单独触发">GCP验证</button>`,
+    deadBtn,
     `<button class="btn mini" data-detail="${esc(acc.id)}" title="详情抽屉：全部操作 + 家庭/付款/订阅侦察 + 密钥复制">详情</button>`
   ].join('');
 }
@@ -685,7 +779,7 @@ function renderMasterCard() {
     <div class="mc-crumb"><button class="link" data-back-masters>‹ 母号列表</button><span class="mc-crumb-sep">/</span><span class="mc-crumb-here">${esc(m.email)}</span></div>
     <div class="mc-main">
       <div class="mc-id">
-        <div class="mc-line1">${roleBadge(m, 'master')}${slotBadge(m, g.children || [])}${inspectBadges(m)}${statusChip(m)}</div>
+        <div class="mc-line1">${roleBadge(m, 'master')}${subscriptionBadge(m, 'master', g)}${slotBadge(m, g.children || [])}${inspectBadges(m)}${statusChip(m)}</div>
         ${mcSub ? `<div class="mc-line2 dim">${esc(mcSub)}</div>` : ''}
       </div>
       <div class="mc-actions">
@@ -695,6 +789,7 @@ function renderMasterCard() {
         <button class="btn mini" data-act="payments" data-id="${esc(m.id)}">关支付</button>
         <button class="btn mini" data-detail="${esc(m.id)}">详情</button>
         <span class="mc-sep"></span>
+        <button class="btn mini" data-open-bind-roxy="${esc(m.id)}" title="按窗口名称指定 Roxy 浏览器中已有的子号容器窗口，并自动关联已登录账号">${m.childrenProfileName ? `Roxy: ${esc(truncate(m.childrenProfileName, 18))}` : '指定Roxy窗口'}</button>
         <button class="btn mini" data-adopt="${esc(m.id)}" title="把未分组账号挂到本母号下">挂载子号</button>
         ${(g.children || []).length ? `<button class="btn mini" data-release="${esc(m.id)}" title="解除全部子号（变为未分组，不删除）">解除全部</button>` : ''}
       </div>
@@ -854,9 +949,38 @@ function syncHideDeadBtn() {
   btn.textContent = `${state.hideDead ? '✓ ' : ''}隐藏死号/人机${suffix}`;
 }
 
+function syncBatchDeadBtn() {
+  const btn = $('#btn-batch-dead');
+  if (!btn) return;
+  const picked = (state.accounts || []).filter((a) => state.selected.has(a.id));
+  const allDead = picked.length > 0 && picked.every((a) => a.screen?.state === 'dead' || a.status === 'dead');
+  btn.textContent = allDead ? '解除死号' : '标死号';
+}
+
+function syncHideNoSubBtn() {
+  const btn = $('#btn-hide-nosub');
+  if (!btn) return;
+  const allMasters = (state.model?.tree || []).map((g) => g.master).filter(Boolean);
+  const pool = allMasters.length ? allMasters : (state.accounts || []).filter((a) => roleOf(a) === 'master');
+  const noSubCount = pool.filter(isNoSubMaster).length;
+  const suffix = noSubCount > 0 ? ` (${noSubCount})` : '';
+  btn.classList.toggle('is-on', state.hideNoSub);
+  if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', state.hideNoSub ? 'true' : 'false');
+  btn.textContent = `${state.hideNoSub ? '✓ ' : ''}隐藏无订阅/封禁母号${suffix}`;
+}
+
 function renderAll() {
+  if (state.hideNoSub && state.masterView) {
+    const curG = findGroup(state.masterView);
+    if (curG && isNoSubMaster(curG.master)) {
+      state.masterView = null;
+      state.selected.clear();
+    }
+  }
   pruneSelection();
+  syncHideNoSubBtn();
   syncHideDeadBtn();
+  syncBatchDeadBtn();
   syncBatchCtx();
   renderRows();
   renderJobs();
@@ -1073,8 +1197,49 @@ async function copyTotpCode(btn) {
  * 侦察/密钥/代理/指纹/历史等信息全部收进这里。数据用 GET /api/accounts/:id
  * （带 secrets）现取，保证密码/2FA 复制用的是最新值。 */
 
-/** 行与抽屉共用的动作分发：挂载/解绑/2FA/数据动作统一走 data-* 契约 */
+async function setAccountsDead(ids, dead = true) {
+  const cleanIds = [...new Set((ids || []).filter(Boolean))];
+  if (!cleanIds.length) {
+    toast('请先勾选要操作的账号', 'warn');
+    return;
+  }
+  try {
+    const r = await api('/api/accounts/mark-dead', { method: 'POST', body: { ids: cleanIds, dead } });
+    if (dead) {
+      for (const id of cleanIds) state.selected.delete(id);
+    }
+    const verb = dead ? '已标记为死号' : '已解除死号标记';
+    appendLog({ ts: Date.now(), level: dead ? 'warn' : 'ok', msg: `${verb}（${r.updated || cleanIds.length} 个账号）` });
+    toast(`${verb}（${r.updated || cleanIds.length} 个）`, dead ? 'info' : 'ok');
+    await loadAccounts();
+    if (drawerState.id) await refreshDrawer();
+  } catch (e) {
+    toast(`${dead ? '标记死号' : '解除死号'}失败：${e.message}`, 'error');
+  }
+}
+
+/** 行与抽屉共用的动作分发：挂载/解绑/2FA/标死/数据动作统一走 data-* 契约 */
 function sharedActionClick(e) {
+  const bindRoxy = e.target.closest('button[data-open-bind-roxy]');
+  if (bindRoxy) {
+    openRoxyBindModal(bindRoxy.dataset.openBindRoxy);
+    return;
+  }
+  const unbindRoxy = e.target.closest('button[data-unbind-roxy]');
+  if (unbindRoxy) {
+    unbindRoxyContainer(unbindRoxy.dataset.unbindRoxy);
+    return;
+  }
+  const markDead = e.target.closest('button[data-mark-dead]');
+  if (markDead) {
+    setAccountsDead([markDead.dataset.markDead], true);
+    return;
+  }
+  const unmarkDead = e.target.closest('button[data-unmark-dead]');
+  if (unmarkDead) {
+    setAccountsDead([unmarkDead.dataset.unmarkDead], false);
+    return;
+  }
   const adopt = e.target.closest('button[data-adopt]');
   if (adopt) {
     openAdopt(adopt.dataset.adopt);
@@ -1324,6 +1489,12 @@ function drawerActions(acc) {
   if (acc.hasTotp) {
     auth.push(`<button class="btn mini" data-totp="${esc(acc.id)}" title="生成当前 2FA 验证码并复制到剪贴板">2FA</button>`);
   }
+  const isDead = acc.screen?.state === 'dead' || acc.status === 'dead';
+  auth.push(
+    isDead
+      ? `<button class="btn mini" data-unmark-dead="${esc(acc.id)}" title="解除死号标记，恢复正常可操作状态">解除死号</button>`
+      : `<button class="btn mini danger" data-mark-dead="${esc(acc.id)}" title="手动指定该账号为死号（禁用凭据动作，子号默认自动隐藏）">标为死号</button>`
+  );
 
   const family = [];
   if (isChild) {
@@ -1589,18 +1760,22 @@ function drawerHistory(acc) {
 function drawerScreen(acc) {
   if (roleOf(acc) !== 'child' || !acc.parentId) return '';
   const scr = acc.screen || {};
-  const stateMap = { ok: ['ok', '已复核'], dead: ['bad', '死号'], unknown: ['dim', '无结论'] };
-  const [cls, label] = stateMap[scr.state] || ['dim', '未检过'];
+  const isDead = scr.state === 'dead' || acc.status === 'dead';
+  const stateMap = { ok: ['ok', '已复核'], dead: ['bad', scr.reason === 'manual' ? '手动死号' : '死号'], unknown: ['dim', '无结论'] };
+  const [cls, label] = isDead ? ['bad', scr.reason === 'manual' ? '手动死号' : '死号'] : stateMap[scr.state] || ['dim', '未检过'];
   const meta = [
     scr.checkedAt ? `检于 ${fmtTime(scr.checkedAt)}` : '',
-    scr.reason ? `原因 ${scr.reason}` : ''
+    scr.reason ? `原因 ${scr.reason === 'manual' ? '人工标记' : scr.reason}` : ''
   ].filter(Boolean).join(' · ');
+  const toggleBtn = isDead
+    ? `<button class="btn mini" data-unmark-dead="${esc(acc.id)}" title="解除死号标记">解除死号</button>`
+    : `<button class="btn mini danger" data-mark-dead="${esc(acc.id)}" title="手动标记该子号为死号">标死号</button>`;
   const body =
     `<div class="state-line"><span class="chip chip-inspect ${cls}">${label}</span>` +
     `<span class="desc" style="color:var(--dim);font-size:11px">${esc(meta)}</span>` +
-    `<span class="drawer-actions"><button class="btn mini ${scr.state === 'dead' ? 'danger' : ''}" data-act="precheck" data-id="${esc(acc.id)}" title="容器窗真实登录流复核：撞人机判死，跑通则给死号翻案">复核</button></span></div>` +
+    `<span class="drawer-actions"><button class="btn mini ${isDead ? 'danger' : ''}" data-act="precheck" data-id="${esc(acc.id)}" title="容器窗真实登录流复核：撞人机判死，跑通则给死号翻案">复核</button>${toggleBtn}</span></div>` +
     (scr.detail ? `<div class="desc" style="color:var(--dim);font-size:11px">${esc(scr.detail)}</div>` : '') +
-    (scr.state === 'dead' ? '<div class="desc" style="color:var(--err);font-size:11px">死号凭据动作已全部禁用——跳人机 = 账号已封，无使用价值。误伤可点复核翻案。</div>' : '');
+    (isDead ? '<div class="desc" style="color:var(--err);font-size:11px">死号凭据动作已全部禁用。可点「解除死号」恢复，或点「复核」重走登录检测。</div>' : '');
   return `<div class="drawer-sec"><div class="drawer-sec-title">人机检测</div>${body}</div>`;
 }
 
@@ -1609,6 +1784,7 @@ function renderDrawer(acc) {
   const roleNames = { master: '母号', child: '子号', standalone: '独立号' };
   $('#drawer-badges').innerHTML = [
     `<span class="chip chip-inspect dim">${roleNames[roleOf(acc)] || '账号'}</span>`,
+    subscriptionBadge(acc),
     acc.live ? '<span class="badge live">运行中</span>' : '',
     statusChip(acc)
   ].filter(Boolean).join('');
@@ -1744,6 +1920,173 @@ function adoptCandidates() {
     ? state.model.standalone
     : (state.accounts || []).filter((a) => roleOf(a) === 'standalone');
   return pool.slice();
+}
+
+/* ==================== 指定 Roxy 浏览器窗口绑定子号容器 ==================== */
+const roxyBindState = {
+  masterId: '',
+  masterEmail: '',
+  windows: [],
+  pickedDirId: '',
+  pickedName: '',
+  loading: false
+};
+
+function scoreRoxyWindowForMaster(w, masterEmail) {
+  const name = String(w.windowName || '').toLowerCase();
+  const em = String(masterEmail || '').trim().toLowerCase();
+  const prefix = em.split('@')[0] || '';
+  if (em && name.includes(em) && (name.includes('child') || name.includes('子号'))) return 100;
+  if (prefix && prefix.length >= 4 && name.includes(prefix) && (name.includes('child') || name.includes('子号'))) return 90;
+  if (em && name === em) return 40;
+  if (prefix && prefix.length >= 4 && name.includes(prefix)) return 75;
+  if (name.includes('子号') || name.includes('[children]')) return 50;
+  return 0;
+}
+
+function renderRoxyBindList() {
+  const box = $('#roxy-bind-list');
+  const foot = $('#roxy-bind-picked');
+  if (!box) return;
+  if (roxyBindState.loading) {
+    box.innerHTML = '<div class="empty-hint" style="padding:20px">正在读取 Roxy 浏览器窗口列表…</div>';
+    return;
+  }
+  const q = String($('#roxy-bind-q')?.value || '').trim().toLowerCase();
+  const filtered = roxyBindState.windows
+    .filter((w) => {
+      if (!q) return true;
+      return (
+        String(w.windowName || '').toLowerCase().includes(q) ||
+        String(w.remark || '').toLowerCase().includes(q) ||
+        String(w.sortNum ?? '').includes(q) ||
+        String(w.dirId || '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const sa = scoreRoxyWindowForMaster(a, roxyBindState.masterEmail);
+      const sb = scoreRoxyWindowForMaster(b, roxyBindState.masterEmail);
+      if (sb !== sa) return sb - sa;
+      return (Number(b.sortNum) || 0) - (Number(a.sortNum) || 0);
+    });
+
+  if (!filtered.length) {
+    box.innerHTML = `<div class="empty-hint" style="padding:20px">${
+      roxyBindState.windows.length ? '没有匹配该名称的 Roxy 窗口' : '未读取到任何 Roxy 窗口（请确认 Roxy 客户端已启动）'
+    }</div>`;
+  } else {
+    box.innerHTML = filtered
+      .map((w) => {
+        const picked = roxyBindState.pickedDirId === w.dirId;
+        const bound = w.boundTo;
+        const boundTag = bound
+          ? bound.id === roxyBindState.masterId && bound.kind === 'container'
+            ? '<span class="chip chip-inspect ok">当前绑定</span>'
+            : `<span class="chip chip-inspect dim" title="已关联 ${esc(bound.email)}">${bound.kind === 'container' ? '已绑容器' : '母号窗'}</span>`
+          : '';
+        const liveTag = w.openStatus ? '<span class="badge live">运行中</span>' : '';
+        const proxyTag = w.hasProxy ? '<span class="chip chip-inspect dim">含代理</span>' : '';
+        return `<div class="roxy-win-item ${picked ? 'is-picked' : ''}" data-roxy-dir="${esc(w.dirId)}" data-roxy-name="${esc(w.windowName)}">
+          <div class="roxy-win-main">
+            <input type="radio" name="roxy-win-pick" ${picked ? 'checked' : ''} />
+            ${w.sortNum != null ? `<span class="roxy-win-sort">#${esc(w.sortNum)}</span>` : ''}
+            <span class="roxy-win-name">${esc(w.windowName || '(未命名窗口)')}</span>
+            ${w.remark ? `<span class="dim" style="font-size:11px">(${esc(truncate(w.remark, 24))})</span>` : ''}
+          </div>
+          <div class="roxy-win-tags">${liveTag}${proxyTag}${boundTag}</div>
+        </div>`;
+      })
+      .join('');
+  }
+
+  if (foot) {
+    if (roxyBindState.pickedDirId) {
+      foot.textContent = `已选窗口：${roxyBindState.pickedName || roxyBindState.pickedDirId}`;
+    } else if (q) {
+      foot.textContent = `未点选行，点击绑定将按输入名称「${truncate(q, 24)}」自动匹配`;
+    } else {
+      foot.textContent = `共 ${roxyBindState.windows.length} 个 Roxy 窗口，请点选或输入窗口名称`;
+    }
+  }
+}
+
+async function fetchRoxyWindowsForModal() {
+  roxyBindState.loading = true;
+  renderRoxyBindList();
+  try {
+    const r = await api('/api/roxy/windows');
+    roxyBindState.windows = Array.isArray(r.windows) ? r.windows : [];
+    const master = (state.accounts || []).find((a) => a.id === roxyBindState.masterId);
+    if (master?.childrenProfileId && !roxyBindState.pickedDirId) {
+      const cur = roxyBindState.windows.find((w) => w.dirId === master.childrenProfileId);
+      if (cur) {
+        roxyBindState.pickedDirId = cur.dirId;
+        roxyBindState.pickedName = cur.windowName;
+      }
+    }
+  } catch (e) {
+    roxyBindState.windows = [];
+    toast(`读取 Roxy 窗口列表失败：${e.message}`, 'error');
+  } finally {
+    roxyBindState.loading = false;
+    renderRoxyBindList();
+  }
+}
+
+async function openRoxyBindModal(masterId) {
+  const master = (state.accounts || []).find((a) => a.id === masterId) || (drawerState.id === masterId ? drawerState.acc : null);
+  if (!master) return;
+  roxyBindState.masterId = masterId;
+  roxyBindState.masterEmail = master.email || '';
+  roxyBindState.pickedDirId = master.childrenProfileId || '';
+  roxyBindState.pickedName = master.childrenProfileName || '';
+  if ($('#roxy-bind-hint')) {
+    $('#roxy-bind-hint').textContent = `为母号 ${master.email} 指定 Roxy 子号容器窗口（已自动将名称含该母号/子号的窗口置顶）：`;
+  }
+  if ($('#roxy-bind-q')) $('#roxy-bind-q').value = '';
+  const modal = $('#modal-roxy-bind');
+  if (modal) modal.hidden = false;
+  await fetchRoxyWindowsForModal();
+  $('#roxy-bind-q')?.focus();
+}
+
+async function submitRoxyBind(syncNow = true) {
+  const masterId = roxyBindState.masterId;
+  if (!masterId) return;
+  const q = String($('#roxy-bind-q')?.value || '').trim();
+  const body = roxyBindState.pickedDirId
+    ? { dirId: roxyBindState.pickedDirId, windowName: roxyBindState.pickedName, syncNow }
+    : { windowName: q, syncNow };
+  if (!body.dirId && !body.windowName) {
+    toast('请点选一个 Roxy 窗口，或输入窗口名称', 'warn');
+    return;
+  }
+  try {
+    const r = await api(`/api/accounts/${masterId}/bind-container`, { method: 'POST', body });
+    const modal = $('#modal-roxy-bind');
+    if (modal) modal.hidden = true;
+    const msg = syncNow
+      ? `已绑定窗口「${r.windowName || r.dirId}」，正在启动同步容器内已登录账号…`
+      : `已绑定 Roxy 窗口「${r.windowName || r.dirId}」`;
+    appendLog({ ts: Date.now(), level: 'ok', msg });
+    toast(msg, 'ok', 4000);
+    await loadAccounts();
+    if (drawerState.id === masterId) await refreshDrawer();
+  } catch (e) {
+    toast(`绑定失败：${e.message}`, 'error');
+  }
+}
+
+async function unbindRoxyContainer(masterId) {
+  if (!masterId) return;
+  try {
+    await api(`/api/accounts/${masterId}/bind-container`, { method: 'POST', body: { clear: true } });
+    toast('已解除 Roxy 容器窗口绑定（Roxy 原窗口未关闭/未删除）', 'info');
+    await loadAccounts();
+    if (drawerState.id === masterId) await refreshDrawer();
+  } catch (e) {
+    toast(`解绑失败：${e.message}`, 'error');
+  }
 }
 
 function openAdopt(masterId) {
@@ -2394,6 +2737,17 @@ function bind() {
     loadAccounts();
   };
 
+  /* 隐藏无订阅母号切换（默认开启） */
+  state.hideNoSub = safeStore.get('foogle-hide-nosub', '1') !== '0';
+  if ($('#btn-hide-nosub')) {
+    $('#btn-hide-nosub').onclick = () => {
+      state.hideNoSub = !state.hideNoSub;
+      safeStore.set('foogle-hide-nosub', state.hideNoSub ? '1' : '0');
+      pruneSelection();
+      renderAll();
+    };
+  }
+
   /* 隐藏死号 / 跳人机子号切换（默认开启） */
   state.hideDead = safeStore.get('foogle-hide-dead', '1') !== '0';
   if ($('#btn-hide-dead')) {
@@ -2576,6 +2930,19 @@ function bind() {
 
   $$('[data-batch]').forEach((b) => (b.onclick = () => runBatch(b.dataset.batch)));
 
+  if ($('#btn-batch-dead')) {
+    $('#btn-batch-dead').onclick = async () => {
+      const ids = [...state.selected];
+      if (!ids.length) {
+        toast('请先勾选要标记死号的账号（为防误伤不作用于空选）', 'warn');
+        return;
+      }
+      const picked = (state.accounts || []).filter((a) => state.selected.has(a.id));
+      const allDead = picked.length > 0 && picked.every((a) => a.screen?.state === 'dead' || a.status === 'dead');
+      await setAccountsDead(ids, !allDead);
+    };
+  }
+
   /* CPA 凭证导出：勾选账号 → zip 下载（base64 → blob） */
   $('#btn-export-cpa').onclick = async () => {
     const ids = [...state.selected];
@@ -2628,6 +2995,29 @@ function bind() {
     previewTimer = setTimeout(() => doPreview({ silent: true }), 200);
   });
   $('#btn-adopt-submit').onclick = submitAdopt;
+
+  if ($('#roxy-bind-q')) {
+    $('#roxy-bind-q').addEventListener('input', () => {
+      const q = String($('#roxy-bind-q').value || '').trim().toLowerCase();
+      if (q && roxyBindState.pickedName && !roxyBindState.pickedName.toLowerCase().includes(q)) {
+        roxyBindState.pickedDirId = '';
+        roxyBindState.pickedName = '';
+      }
+      renderRoxyBindList();
+    });
+  }
+  if ($('#btn-roxy-refresh')) $('#btn-roxy-refresh').onclick = () => fetchRoxyWindowsForModal();
+  if ($('#roxy-bind-list')) {
+    $('#roxy-bind-list').addEventListener('click', (e) => {
+      const item = e.target.closest('.roxy-win-item');
+      if (!item) return;
+      roxyBindState.pickedDirId = item.dataset.roxyDir || '';
+      roxyBindState.pickedName = item.dataset.roxyName || '';
+      renderRoxyBindList();
+    });
+  }
+  if ($('#btn-roxy-bind-only')) $('#btn-roxy-bind-only').onclick = () => submitRoxyBind(false);
+  if ($('#btn-roxy-bind-sync')) $('#btn-roxy-bind-sync').onclick = () => submitRoxyBind(true);
 
   $('#btn-save-config').onclick = async () => {
     const patch = {

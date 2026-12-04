@@ -218,3 +218,155 @@ test('hideDead filter toggle is enabled by default, hides dead and captcha child
   assert.equal(state.hideDead, true);
   assert.deepEqual(Array.from(state.selected), ['c1']);
 });
+
+test('POST /api/accounts/mark-dead manually marks and restores dead state, cancels queued jobs, and enforces DEAD_GATE', async () => {
+  runner.queue.length = 0; runner.jobs.clear();
+  // 空 ids 拒绝提交，绝不误标
+  assert.equal((await request('POST', '/api/accounts/mark-dead', { ids: [] })).status, 400);
+
+  // 先给 a 排一条 login 任务，再手动标记死号 → 排队任务被清理、状态与 screen 同步置为 dead(manual)
+  runner.submit({ accountId: 'a', action: 'login' });
+  assert.equal(runner.queue.length, 1);
+
+  const m1 = await request('POST', '/api/accounts/mark-dead', { ids: ['a'], dead: true, reason: '人工核验废号' });
+  assert.equal(m1.status, 200);
+  assert.equal(m1.dead, true);
+  assert.equal(m1.updated, 1);
+  assert.equal(runner.queue.length, 0, '标死后应自动清退该账号的排队任务');
+
+  const detailDead = (await request('GET', '/api/accounts/a')).account;
+  assert.equal(detailDead.status, 'dead');
+  assert.equal(detailDead.screen?.state, 'dead');
+  assert.equal(detailDead.screen?.reason, 'manual');
+
+  // 死号门禁生效：凭据动作直接被拦截
+  const gated = await runner.handle('agauth', detailDead, { id: 'j-dead', action: 'agauth', params: {} });
+  assert.equal(gated.ok, false);
+  assert.equal(gated.dead, true);
+
+  // 解除死号标记：恢复为可操作状态，不再被死号门禁拦截
+  const u1 = await request('POST', '/api/accounts/mark-dead', { ids: ['a'], dead: false });
+  assert.equal(u1.status, 200);
+  assert.equal(u1.dead, false);
+  const detailAlive = (await request('GET', '/api/accounts/a')).account;
+  assert.notEqual(detailAlive.status, 'dead');
+  assert.equal(detailAlive.screen?.state, 'unknown');
+});
+
+test('POST /api/accounts/:id/bind-container binds and unbinds existing Roxy container window by name/dirId and queues childenv sync', async () => {
+  runner.queue.length = 0; runner.jobs.clear();
+  // 子号不允许绑容器
+  assert.equal((await request('POST', '/api/accounts/a/bind-container', { dirId: 'dir-1', windowName: '测试子号窗' })).status, 400);
+  // 空参数拒绝
+  assert.equal((await request('POST', '/api/accounts/f/bind-container', {})).status, 400);
+
+  // 母号绑定指定 Roxy 窗口并触发 childenv 自动同步
+  const b1 = await request('POST', '/api/accounts/f/bind-container', {
+    dirId: '1510ce36e8852206d95b1af35f207e10',
+    windowName: '鞠神母号子号-noi31082560@gmail.com',
+    syncNow: true
+  });
+  assert.equal(b1.status, 200);
+  assert.equal(b1.dirId, '1510ce36e8852206d95b1af35f207e10');
+  assert.equal(b1.windowName, '鞠神母号子号-noi31082560@gmail.com');
+  assert.equal(b1.syncQueued, true);
+  assert.equal(runner.queue.length, 1);
+  assert.equal(runner.queue[0].action, 'childenv');
+
+  const mf = (await request('GET', '/api/accounts/f')).account;
+  assert.equal(mf.childrenProfileId, '1510ce36e8852206d95b1af35f207e10');
+  assert.equal(mf.childrenProfileName, '鞠神母号子号-noi31082560@gmail.com');
+  assert.equal(mf.childrenProfileCustom, true);
+
+  // 容器面板渲染绑定窗口名与未入库会话提示
+  const { containerMarkup, ContainerSelection } = await import('../public/container-workbench.js');
+  const html = containerMarkup(
+    { ...mf, containerJar: ['a@example.test', 'extra.logged.in@gmail.com'] },
+    new ContainerSelection(),
+    [],
+    (s) => String(s ?? '')
+  );
+  assert.match(html, /Roxy: 鞠神母号子号-noi31082560@gmail\.com/);
+  assert.match(html, /extra\.logged\.in@gmail\.com/);
+
+  // 解绑容器窗口记录
+  runner.queue.length = 0; runner.jobs.clear();
+  const c1 = await request('POST', '/api/accounts/f/bind-container', { clear: true });
+  assert.equal(c1.status, 200);
+  assert.equal(c1.cleared, true);
+  const mfAfter = (await request('GET', '/api/accounts/f')).account;
+  assert.equal(mfAfter.childrenProfileId, '');
+  assert.equal(mfAfter.childrenProfileName, '');
+  assert.equal(mfAfter.childrenProfileCustom, false);
+});
+
+test('subscription badges render clearly for all accounts and hideNoSub hides confirmed unsubscribed masters by default', async () => {
+  const vm = await import('node:vm');
+  const helpers = await import('../public/container-workbench.js');
+  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const element = () => ({
+    listeners: {}, innerHTML: '', textContent: '', value: '', checked: false, hidden: false, disabled: false, dataset: {},
+    classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, toggle(c, v) { v === undefined ? (this._s.has(c) ? this._s.delete(c) : this._s.add(c)) : (v ? this._s.add(c) : this._s.delete(c)); } },
+    setAttribute() {}, addEventListener(n, fn) { (this.listeners[n] ||= []).push(fn); },
+    querySelector() { return null; }, querySelectorAll() { return []; }, closest() { return null; }
+  });
+  const nodes = new Map([...html.matchAll(/\bid="([\w-]+)"/g)].map((m) => ['#' + m[1], element()]));
+  const document = { ...element(), querySelector: (s) => nodes.get(s) || null, querySelectorAll: () => [], createElement: element };
+  const scope = { ...helpers, document, fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }), setTimeout: () => 0, clearTimeout() {}, console, URLSearchParams, URL };
+  vm.runInNewContext(src.replace(/^import [^;]+;\n/, '').replace(/\nboot\(\);\s*$/, '\nglobalThis.ui = { state, bind, rebuildModel, renderAll, buildRows };'), scope);
+  const { state, bind, rebuildModel, renderAll, buildRows } = scope.ui;
+  bind();
+  assert.equal(state.hideNoSub, true, '默认启用隐藏无订阅母号');
+
+  const ultraMaster = {
+    id: 'mu', role: 'master', email: 'ultra@example.test', status: 'logged_in',
+    inspect: { family: { state: 'manager', sharing: 'on' }, subscription: { state: 'active', items: [{ name: 'Google AI Ultra' }] } }
+  };
+  const noSubMaster = {
+    id: 'mn', role: 'master', email: 'maruyama@example.test', status: 'logged_in',
+    inspect: { family: { state: 'manager' }, subscription: { state: 'none', items: [] } }
+  };
+  const bannedMaster = {
+    id: 'mb', role: 'master', email: 'mahammadrian@example.test', status: 'logged_in',
+    agy: { state: 'banned', refreshToken: true },
+    inspect: { family: { state: 'manager' }, subscription: { state: 'active', items: [{ name: 'Google AI Ultra' }] } }
+  };
+  const freshMaster = {
+    id: 'mf', role: 'master', email: 'fresh@example.test', status: 'pending', inspect: null
+  };
+  const joinedKid = {
+    id: 'ku', role: 'child', parentId: 'mu', email: 'kid@example.test', status: 'logged_in', inviteState: 'joined'
+  };
+
+  state.roleAware = true;
+  state.serverTree = true;
+  state.treeData = [
+    { master: ultraMaster, children: [joinedKid] },
+    { master: noSubMaster, children: [] },
+    { master: bannedMaster, children: [] },
+    { master: freshMaster, children: [] }
+  ];
+  state.accounts = [ultraMaster, noSubMaster, bannedMaster, freshMaster, joinedKid];
+  rebuildModel();
+  renderAll();
+
+  // 默认过滤下：有订阅未封母号与新导入未检母号可见，无订阅(maruyama)与反重力封禁(mahammadrian)均默认隐藏
+  assert.deepEqual(Array.from(buildRows(), (r) => r.acc.id), ['mu', 'mf']);
+  assert.equal(nodes.get('#btn-hide-nosub').textContent, '✓ 隐藏无订阅/封禁母号 (2)');
+  assert.match(nodes.get('#rows').innerHTML, /AI Ultra/);
+  assert.match(nodes.get('#rows').innerHTML, /订阅未检/);
+
+  // 钻入 ultraMaster 子页：子号明确显示「共享·AI Ultra」
+  state.masterView = 'mu';
+  renderAll();
+  assert.match(nodes.get('#rows').innerHTML, /共享·AI Ultra/);
+
+  // 退出子页并点击关闭隐藏开关：4 个母号全部可见
+  state.masterView = null;
+  nodes.get('#btn-hide-nosub').onclick();
+  assert.equal(state.hideNoSub, false);
+  assert.deepEqual(Array.from(buildRows(), (r) => r.acc.id), ['mu', 'mn', 'mb', 'mf']);
+  assert.match(nodes.get('#rows').innerHTML, /无订阅/);
+  assert.match(nodes.get('#rows').innerHTML, /反重力封/);
+});

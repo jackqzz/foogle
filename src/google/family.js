@@ -690,12 +690,13 @@ async function passReauthGate(account, page, { rounds = 8 } = {}) {
       await sleep(1500);
       continue;
     }
-    // 2FA 方式选择页：自动点「Google 身份验证器应用」落到 totp 挑战（与 login.js 同款处理）
+    // 2FA 方式选择页：自动点「Google 身份验证器应用」落到 totp 挑战（challengetype="6" 为 TOTP 恒定枚举）
     if (/challenge\/selection/.test(url)) {
       const picked = await clickFirst(
         page,
         [
-          '[data-challengeid="6"]',
+          '[data-challengetype="6"][role="link"]',
+          '[data-challengetype="6"]',
           'button:has-text("Google Authenticator")',
           '[role="button"]:has-text("Authenticator")',
           '[role="link"]:has-text("Authenticator")',
@@ -712,6 +713,27 @@ async function passReauthGate(account, page, { rounds = 8 } = {}) {
         await sleep(1000);
       }
       continue;
+    }
+    // 非 TOTP 重验证页（如 challenge/dp 手机提示）：若有 totp 则自动点「试试其他方式」切往 selection
+    if (account?.totp && /challenge\/(dp|pk|sk|az|ipp|bc)/.test(url)) {
+      const sw = await clickFirst(
+        page,
+        [
+          'button:has-text("试试其他方式")',
+          'button:has-text("Try another way")',
+          '[role="button"]:has-text("试试其他方式")',
+          '[role="button"]:has-text("Try another way")',
+          '[role="link"]:has-text("试试其他方式")',
+          '[role="link"]:has-text("Try another way")',
+          '[data-action="selectchallenge"]'
+        ],
+        { timeout: 4500, label: '试试其他方式' }
+      );
+      if (sw) {
+        await page.waitForURL((u) => /challenge\/(selection|totp|otp)/.test(u.href), { timeout: 8000 }).catch(() => {});
+        await sleep(1000);
+        continue;
+      }
     }
     // 其他 challenge 类型（设备确认/手机通知等）自动化过不了
     if (/challenge\//.test(url)) {

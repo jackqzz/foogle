@@ -92,6 +92,49 @@ export async function adsCreateProfile({ name, proxy, remark = '' }) {
   return { profile_id: dirId };
 }
 
+/**
+ * 拉取 Roxy 工作空间下的全部浏览器窗口（分页拉全，最多 1000 条），支持按窗口名称/备注/序号/dirId 过滤。
+ * 返回标准项：[{ dirId, windowName, sortNum, remark, openStatus, hasProxy }]
+ */
+export async function adsListProfiles({ q = '' } = {}) {
+  const ws = await workspaceId();
+  const pageSize = 100;
+  const all = [];
+  for (let page = 1; page <= 10; page++) {
+    const data = await roxyRequest(
+      `/browser/list?workspaceId=${encodeURIComponent(ws)}&page_index=${page}&page_size=${pageSize}`
+    );
+    const rows = Array.isArray(data) ? data : data?.rows || [];
+    for (const r of rows) {
+      if (!r?.dirId) continue;
+      const pInfo = r.proxyInfo || {};
+      const hasProxy = Boolean(
+        (pInfo.host && pInfo.port) ||
+        (pInfo.proxyCategory && String(pInfo.proxyCategory).toLowerCase() !== 'noproxy')
+      );
+      all.push({
+        dirId: String(r.dirId),
+        windowName: String(r.windowName || ''),
+        sortNum: r.windowSortNum ?? null,
+        remark: String(r.windowRemark || ''),
+        openStatus: Number(r.openStatus || 0),
+        hasProxy
+      });
+    }
+    const total = Number(data?.total || 0);
+    if (!rows.length || (total && all.length >= total) || rows.length < pageSize) break;
+  }
+  const needle = String(q || '').trim().toLowerCase();
+  if (!needle) return all;
+  return all.filter(
+    (w) =>
+      w.windowName.toLowerCase().includes(needle) ||
+      w.remark.toLowerCase().includes(needle) ||
+      String(w.sortNum ?? '').includes(needle) ||
+      w.dirId.toLowerCase().includes(needle)
+  );
+}
+
 export async function adsUpdateProxy(profileId, proxy) {
   const ws = await workspaceId();
   return roxyRequest('/browser/mdf', {

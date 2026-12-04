@@ -15,6 +15,7 @@ import {
   importAccounts,
   idForEmail,
   patchAccount,
+  addHistory,
   removeAccounts,
   stats as storeStats,
   STATUS,
@@ -261,6 +262,9 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     parentId: acc.parentId || '',
     parentEmail,
     childrenProfileId: acc.childrenProfileId || '', // 母号专属：子号容器环境 id（无=未建）
+    childrenProfileName: acc.childrenProfileName || '', // 手动指定的 Roxy 窗口名称
+    childrenProfileCustom: Boolean(acc.childrenProfileCustom),
+    containerJar: Array.isArray(acc.containerJar) ? acc.containerJar : [],
     capacity: capOf(acc),
     inviteState: acc.inviteState || 'none',
     familyKicks: Array.isArray(acc.familyKicks) ? acc.familyKicks.slice(0, 50) : [],
@@ -695,6 +699,57 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, removed: n });
     }
 
+    /* ---------------- 手动指定 / 解除账号死号 ---------------- */
+    if (method === 'POST' && p === '/api/accounts/mark-dead') {
+      const body = await readBody(req).catch(() => ({}));
+      const rawIds = Array.isArray(body.ids) ? body.ids : [body.id].filter(Boolean);
+      const ids = [...new Set(rawIds.map((x) => String(x || '').trim()).filter(Boolean))];
+      if (!ids.length) return sendJson(res, 400, { ok: false, error: '请先选择要标记的账号' });
+      const dead = body.dead !== false;
+      const customReason = String(body.reason || '').trim().slice(0, 120);
+      const updatedIds = [];
+      for (const id of ids) {
+        const acc = getAccount(id);
+        if (!acc) continue;
+        if (dead) {
+          runner.cancel(acc.id);
+          const detail = customReason ? `手动标记死号：${customReason}` : '手动标记死号';
+          await patchAccount(acc.id, {
+            status: 'dead',
+            statusDetail: detail,
+            lastCheckAt: Date.now(),
+            screen: {
+              ...(acc.screen || {}),
+              state: 'dead',
+              reason: 'manual',
+              detail,
+              checkedAt: Date.now()
+            }
+          });
+          await addHistory(acc.id, { action: 'mark-dead', ok: true, detail });
+        } else {
+          const nextStatus = acc.lastLoginAt ? 'logged_in' : 'pending';
+          const detail = '手动解除死号标记';
+          const nextScreen =
+            acc.screen?.state === 'dead'
+              ? { ...acc.screen, state: 'unknown', reason: '', detail, checkedAt: Date.now() }
+              : acc.screen || null;
+          await patchAccount(acc.id, {
+            status: nextStatus,
+            statusDetail: detail,
+            lastCheckAt: Date.now(),
+            screen: nextScreen
+          });
+          await addHistory(acc.id, { action: 'unmark-dead', ok: true, detail });
+        }
+        updatedIds.push(acc.id);
+      }
+      if (!updatedIds.length) return sendJson(res, 404, { ok: false, error: '未找到目标账号' });
+      runner.emit('accounts', listAccounts());
+      logger.info(`${dead ? '手动标记死号' : '手动解除死号'}：${updatedIds.length} 个账号`);
+      return sendJson(res, 200, { ok: true, dead, updated: updatedIds.length, ids: updatedIds });
+    }
+
     /* ---------------- 批量编辑：角色 / 分组 / 标签 ---------------- */
     // 单条失败不影响其它，失败原因进 errors；dryRun 只算不写。
     if (method === 'POST' && p === '/api/accounts/batch-edit') {
@@ -825,7 +880,7 @@ const server = http.createServer(async (req, res) => {
         account.containerChildren = childrenOf(snapshot, acc.id).filter(c => c.role === 'child')
           .sort((a,b) => (a.createdAt || 0) - (b.createdAt || 0) || a.email.localeCompare(b.email))
           .map(c => ({ id: c.id, parentId: c.parentId, email: c.email, inviteState: c.inviteState,
-            dead: c.screen?.state === 'dead', lastLoginAt: c.lastLoginAt || 0, shellState: c.agy?.shell?.state || '' }));
+            dead: c.screen?.state === 'dead' || c.status === 'dead', lastLoginAt: c.lastLoginAt || 0, shellState: c.agy?.shell?.state || '' }));
       }
       return sendJson(res, 200, { ok: true, account, profileBytes: profileSize(acc) });
     }
@@ -1099,6 +1154,134 @@ const server = http.createServer(async (req, res) => {
       const slots = slotsFor(after.find((a) => a.id === master.id) || master, after);
       logger.info(`挂载子号: ${master.email} +${adopted}（${slots.used}/${slots.capacity}）`);
       return sendJson(res, 200, { ok: true, adopted, slots });
+    }
+
+    /* ---------------- Roxy 现有窗口列表 & 母号容器按窗口名指定绑定 ---------------- */
+    if (method === 'GET' && p === '/api/roxy/windows') {
+      const q = String(url.searchParams.get('q') || '').trim();
+      const useRoxy = Boolean(config.roxy?.baseUrl && config.roxy?.apiKey);
+      const fbMod = await import(useRoxy ? './roxy.js' : './adspower.js');
+      if (!fbMod.adsConfigured()) {
+        return sendJson(res, 400, { ok: false, error: '未配置 Roxy / 指纹浏览器 API 地址与 Key，请先前往「设置」填写' });
+      }
+      const windows = await fbMod.adsListProfiles({ q });
+      const allAccs = listAccounts();
+      const byDir = new Map();
+      for (const a of allAccs) {
+        if (a.childrenProfileId) byDir.set(String(a.childrenProfileId), { id: a.id, email: a.email, kind: 'container' });
+        else if (a.adsProfileId) byDir.set(String(a.adsProfileId), { id: a.id, email: a.email, kind: 'personal' });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        provider: useRoxy ? 'roxy' : 'adspower',
+        windows: windows.map((w) => ({
+          ...w,
+          boundTo: byDir.get(w.dirId) || null
+        }))
+      });
+    }
+
+    const mBindContainer = p.match(/^\/api\/accounts\/([0-9a-f]+)\/bind-container$/);
+    if (mBindContainer && method === 'POST') {
+      const master = getAccount(mBindContainer[1]);
+      if (!master) return sendJson(res, 404, { ok: false, error: '账号不存在' });
+      if (master.parentId || master.role === 'child') {
+        return sendJson(res, 400, { ok: false, error: '只有母号可以绑定子号容器窗口' });
+      }
+      const body = await readBody(req).catch(() => ({}));
+      const sessionKey = `container:${master.id}`;
+
+      const detachOldContainer = async (nextDirId = '') => {
+        const cur = liveSessions.get(sessionKey);
+        if (cur && (!nextDirId || cur.adsRuntime?.profileId !== nextDirId)) {
+          // 仅断开本机 CDP 句柄，绝不关闭用户在 Roxy 里开着的浏览器窗口
+          try { await cur.context?.browser?.()?.close?.(); } catch { /* ignore */ }
+          liveSessions.delete(sessionKey);
+        }
+      };
+
+      if (body.clear === true) {
+        await detachOldContainer('');
+        await patchAccount(master.id, {
+          childrenProfileId: '',
+          childrenProfileName: '',
+          childrenProfileCustom: false,
+          containerJar: []
+        });
+        await addHistory(master.id, { action: 'unbind-container', ok: true, detail: '已解除 Roxy 子号容器窗口绑定' });
+        runner.emit('accounts', listAccounts());
+        return sendJson(res, 200, { ok: true, cleared: true });
+      }
+
+      const wantDirId = String(body.dirId || '').trim();
+      const wantName = String(body.windowName || '').trim();
+      if (!wantDirId && !wantName) {
+        return sendJson(res, 400, { ok: false, error: '请选择或输入要绑定的 Roxy 浏览器窗口名称' });
+      }
+
+      const useRoxy = Boolean(config.roxy?.baseUrl && config.roxy?.apiKey);
+      const fbMod = await import(useRoxy ? './roxy.js' : './adspower.js');
+      let windows = [];
+      if (fbMod.adsConfigured()) {
+        windows = await fbMod.adsListProfiles().catch(() => []);
+      }
+
+      let hit = null;
+      if (wantDirId) {
+        hit = windows.find((w) => w.dirId === wantDirId) || { dirId: wantDirId, windowName: wantName || wantDirId };
+      } else {
+        const lower = wantName.toLowerCase();
+        const exact = windows.filter((w) => w.windowName.trim().toLowerCase() === lower);
+        if (exact.length === 1) {
+          hit = exact[0];
+        } else if (exact.length > 1) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: `Roxy 中存在 ${exact.length} 个同名窗口「${wantName}」，请在列表里点击具体那一条`,
+            matches: exact.slice(0, 15)
+          });
+        } else {
+          const fuzzy = windows.filter((w) => w.windowName.toLowerCase().includes(lower));
+          if (fuzzy.length === 1) {
+            hit = fuzzy[0];
+          } else if (fuzzy.length > 1) {
+            return sendJson(res, 400, {
+              ok: false,
+              error: `名称「${wantName}」匹配到 ${fuzzy.length} 个窗口，请在下方列表点选具体窗口`,
+              matches: fuzzy.slice(0, 15)
+            });
+          } else {
+            return sendJson(res, 404, { ok: false, error: `Roxy 中找不到名称匹配「${wantName}」的浏览器窗口` });
+          }
+        }
+      }
+
+      await detachOldContainer(hit.dirId);
+      await patchAccount(master.id, {
+        childrenProfileId: hit.dirId,
+        childrenProfileName: hit.windowName || '',
+        childrenProfileCustom: true
+      });
+      const bindDetail = `绑定 Roxy 容器窗口：${hit.windowName || hit.dirId} (${hit.dirId})`;
+      await addHistory(master.id, { action: 'bind-container', ok: true, detail: bindDetail });
+      logger.info(`[${master.email}] ${bindDetail}`);
+
+      let job = null;
+      if (body.syncNow !== false) {
+        try {
+          job = runner.submit({ accountId: master.id, action: 'childenv' });
+        } catch (e) {
+          if (e && e.code === 'DUPLICATE_JOB') job = { id: e.existingJobId, duplicate: true };
+        }
+      }
+      runner.emit('accounts', listAccounts());
+      return sendJson(res, 200, {
+        ok: true,
+        dirId: hit.dirId,
+        windowName: hit.windowName || '',
+        syncQueued: Boolean(job),
+        job
+      });
     }
 
     const mRelease = p.match(/^\/api\/accounts\/([0-9a-f]+)\/release$/);

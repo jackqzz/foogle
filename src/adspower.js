@@ -196,3 +196,24 @@ export async function adsWaitCdp(cdpEndpoint, { timeoutMs = 20000 } = {}) {
   }
   throw new Error(`CDP ${cdpEndpoint} ${Math.round(timeoutMs / 1000)}s 内未就绪（最后: ${lastErr}）`);
 }
+
+export async function adsListProfiles({ q = '' } = {}) {
+  if (!adsConfigured()) return [];
+  const data = await adsRequest('/api/v1/user/list?page=1&page_size=100').catch(() => ({ list: [] }));
+  const list = Array.isArray(data?.list) ? data.list : [];
+  const mapped = list
+    .filter((r) => r?.user_id)
+    .map((r) => ({
+      dirId: String(r.user_id),
+      windowName: String(r.name || ''),
+      sortNum: r.serial_number ?? null,
+      remark: String(r.remark || ''),
+      openStatus: 0,
+      hasProxy: Boolean(r.user_proxy_config && r.user_proxy_config.proxy_soft !== 'no_proxy')
+    }));
+  const needle = String(q || '').trim().toLowerCase();
+  if (!needle) return mapped;
+  return mapped.filter(
+    (w) => w.windowName.toLowerCase().includes(needle) || w.remark.toLowerCase().includes(needle) || w.dirId.toLowerCase().includes(needle)
+  );
+}

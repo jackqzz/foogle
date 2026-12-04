@@ -208,15 +208,29 @@ function inPageOAuthDriver({ email, password, totpCode }) {
   }
 
   if (/challenge\/selection/.test(href)) {
+    const typeHit = document.querySelector('[data-challengetype="6"][role="link"], [data-challengetype="6"]');
+    if (typeHit && isVis(typeHit) && clickOnce(typeHit, 6000)) {
+      return { step: 'pick_totp_method', url: href };
+    }
     const cands = [
-      document.querySelector('[data-challengeid="6"]'),
       ...document.querySelectorAll('li, [role="link"], [role="button"], button')
     ].filter(Boolean);
-    const hit = cands.find((el) => isVis(el) && /authenticator|身份验证器/i.test(el.innerText || el.textContent || ''));
-    if (hit && clickOnce(hit, 3500)) {
+    const hit = cands.find((el) => isVis(el) && /authenticator|身份验证器|認証システム/i.test(el.innerText || el.textContent || ''));
+    if (hit && clickOnce(hit, 6000)) {
       return { step: 'pick_totp_method', url: href };
     }
     return { step: 'wait_selection', url: href };
+  }
+
+  if (/challenge\/(dp|pk|sk|az|ipp|bc)/.test(href)) {
+    const tryCands = [
+      document.querySelector('[data-action="selectchallenge"]'),
+      ...document.querySelectorAll('button, [role="button"], [role="link"]')
+    ].filter(Boolean);
+    const sw = tryCands.find((el) => isVis(el) && /^(try another way|试试其他方式|改用其他方式|其他验证方式)$/i.test((el.innerText || el.textContent || '').trim()));
+    if (sw && clickOnce(sw, 6000)) {
+      return { step: 'try_another_way', url: href };
+    }
   }
 
   if (/challenge\//.test(href) && !/oauth|signin\/oauth|challenge\/(oauth|idv|selector|selection)/.test(href)) {

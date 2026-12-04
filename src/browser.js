@@ -363,8 +363,11 @@ export async function openProfile(account, opts = {}) {
       profileId = created.profile_id;
       await patchAccount(profileOwner.id, { [profileField]: profileId }).catch(() => {});
       logger.info(`[${account.email}] ${fbName} 环境已创建: ${profileId}${isContainer ? `（子号容器，挂到 ${profileOwner.email}）` : ''}`);
+    } else if (isContainer && profileOwner.childrenProfileCustom) {
+      // 手动指定的已有 Roxy 容器窗口：保留用户在 Roxy 客户端内为该窗口配好的原装代理与环境，不强行覆写防跳 IP 掉登录态
+      logger.dim(`[${account.email}] 手动绑定容器窗口（${profileOwner.childrenProfileName || profileId}），保留 Roxy 窗口原有代理配置`);
     } else {
-      // 代理同步：账号侧的 proxy 是唯一真相源，环境跟着它走
+      // 系统自建环境：账号侧的 proxy 是唯一真相源，环境跟着它走
       await fb.adsUpdateProxy(profileId, effectiveProxy).catch((e) => {
         logger.warn(`[${account.email}] ${fbName} 代理同步失败（继续用环境现有配置启动）: ${e.message}`);
       });
