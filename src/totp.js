@@ -67,6 +67,15 @@ export function parseSecret(input) {
   if (/^otpauth:\/\//i.test(s)) {
     const sec = secretFromOtpauth(s);
     if (sec) s = sec;
+  } else if (/^https?:\/\//i.test(s)) {
+    /* 2FA 平台分享链接：https://2fa.fb.tools/<secret>、https://2fa.live/totp/<secret> 这类。
+       路径最后一段才是密钥；整串喂下去会被当成 base32 文本解析成 'HTTPS://2FA.FB.TOOLS/…' 这种垃圾
+       （2026-12-04 实证：mohamed 的 2FA 就是这样丢的，导入后 totp 字段为空）。
+       带 # 的形态（https://example.com/#SECRET）也走这里——先剥 query/fragment 再取最后一段。 */
+    const tail = s.includes('#')
+      ? safeUnquote(s.slice(s.indexOf('#') + 1)).trim()
+      : s.replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+    if (tail) s = tail;
   } else if (s.includes('#')) {
     // https://example.com/#SECRET 形态
     s = safeUnquote(s.slice(s.indexOf('#') + 1)).trim();

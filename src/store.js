@@ -515,10 +515,31 @@ function hashSecret(tok) {
   return s.length >= 16 && s.length <= 64 ? s : '';
 }
 
+/**
+ * 2FA 平台分享链接 → 裸 base32。
+ *
+ * 实证（2026-12-04 mohamed）：用户导入格式常写成
+ *   email:password:https://2fa.fb.tools/2qqskqmllbrqmarsbdnvstdeikbom32v
+ * 这类链接既不是 base32、也不是 otpauth://，老逻辑 looksLikeTotp 判 false →
+ * 整条 URL 被丢到 password 或直接丢掉，导入后 totp 字段为空（2FA 静默丢失）。
+ * 只认「路径最后一段 / # 后是合法 base32」的链接，避免把普通网址误当 2FA。
+ */
+function totpFromShareUrl(s) {
+  if (!/^https?:\/\//i.test(s)) return '';
+  const tail = s.includes('#')
+    ? s.slice(s.indexOf('#') + 1).trim()
+    : s.replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+  const bare = tail.replace(/[\s-]/g, '').replace(/=+$/, '');
+  if (bare.length < 16 || bare.length > 64) return '';
+  if (!/^[A-Za-z2-7]+$/.test(bare)) return '';
+  return bare.toUpperCase();
+}
+
 function looksLikeTotp(tok) {
   const s = String(tok ?? '').trim();
   if (!s) return false;
   if (/^otpauth:\/\//i.test(s)) return true;
+  if (totpFromShareUrl(s)) return true;
   if (hashSecret(s)) return true;
   /*
    * '- 分组' 写法必须先过形状校验：组数 ≥4、每组等长、组长度 ∈ {4,8}。
@@ -549,6 +570,7 @@ function looksLikeTotp(tok) {
 /**
  * 存进 account.totp 的规范值：
  *  - otpauth:// 原样保留（totp.js 的 secretFromUri 负责取 secret）
+ *  - 2FA 平台分享链接（https://2fa.fb.tools/<secret>）取路径末段/裸密钥
  *  - URL#SECRET 取 # 后的密钥
  *  - 分组写法去掉 - / 空格，还原成完整串（长度不变）
  */
@@ -556,6 +578,8 @@ export function normalizeTotpValue(tok) {
   const s = String(tok ?? '').trim();
   if (!s) return '';
   if (/^otpauth:\/\//i.test(s)) return s;
+  const fromUrl = totpFromShareUrl(s);
+  if (fromUrl) return fromUrl;
   const h = hashSecret(s);
   if (h) return h;
   let out = s.replace(/[\s-]/g, '');
@@ -1674,18 +1698,159 @@ export async function bumpStat(id, key, delta = 1) {
 }
 
 /** 删除账号；删母号时其子号降级为 standalone 并写一条 history */
-export async function removeAccounts(ids) {
-  let n = 0;
+/**
+ * 子号转移：把 ids 里的账号挂到目标母号下（跨母号搬家）。
+ *
+ * 校验顺序很重要——先算清楚「能不能转」，再动库：
+ *   1. 目标必须存在；standalone 会就地升级成 master（它要开始带孩子了）
+ *   2. 不能把账号转给自己
+ *   3. 防环：沿目标的 parentId 向上走，撞到待转账号就说明目标本身是它的子孙
+ *   4. 容量：目标已挂子号 + 本次待转 > capacity 时整体拒绝（force=true 才越权）
+ * 已是目标子号的按「跳过」处理，不算错误——批量转移天然会重复点。
+ *
+ * @returns {Promise<{ok:boolean, transferred:number, skipped:Array, errors:Array, target:object|null, capacity:object|null}>}
+ */
+export async function transferChildren(ids, toParentId, { force = false } = {}) {
+  const result = { ok: true, transferred: 0, skipped: [], errors: [], target: null, capacity: null };
+  const list = [...new Set((Array.isArray(ids) ? ids : [ids]).filter(Boolean).map(String))];
+  if (!list.length) {
+    result.ok = false;
+    result.errors.push({ error: '缺少待转移的账号' });
+    return result;
+  }
   await lock(async () => {
     const d = db();
     const now = Date.now();
-    for (const id of ids) {
+    const target = d.accounts[String(toParentId || '')];
+    if (!target) {
+      result.ok = false;
+      result.errors.push({ error: `目标母号不存在: ${toParentId || '(空)'}` });
+      return;
+    }
+    /* standby / child 被指定成目标 → 就地升成母号；capacity 沿用默认席位上限 */
+    if (target.role !== 'master') {
+      target.role = 'master';
+      target.capacity = Number(target.capacity) > 0 ? Number(target.capacity) : defaultCapacity();
+      target.parentId = '';
+      target.parentEmail = '';
+      target.updatedAt = now;
+      result.targetUpgraded = true;
+    }
+    const cap = Number(target.capacity) > 0 ? Number(target.capacity) : defaultCapacity();
+    const kids = Object.values(d.accounts).filter((a) => a.parentId === target.id);
+    const already = kids.map((a) => a.id);
+    const moving = [];
+    for (const id of list) {
+      const acc = d.accounts[id];
+      if (!acc) { result.errors.push({ id, error: '账号不存在' }); continue; }
+      if (id === target.id) { result.errors.push({ id, email: acc.email, error: '不能把账号转移到自己名下' }); continue; }
+      if (acc.parentId === target.id) {
+        result.skipped.push({ id, email: acc.email, reason: '已是该母号的子号' });
+        continue;
+      }
+      /* 防环：目标是待转账号的后代时，转过去就成环（A→B→A） */
+      let cur = target;
+      let guard = 0;
+      let cyclic = false;
+      while (cur && guard++ < 64) {
+        if (cur.id === acc.id) { cyclic = true; break; }
+        cur = cur.parentId ? d.accounts[cur.parentId] : null;
+      }
+      if (cyclic) {
+        result.errors.push({ id, email: acc.email, error: '构成母子环：目标是该账号的下级' });
+        continue;
+      }
+      moving.push(acc);
+    }
+    result.capacity = { used: already.length, incoming: moving.length, limit: cap };
+    if (!force && already.length + moving.length > cap) {
+      result.ok = false;
+      result.errors.push({
+        id: target.id,
+        email: target.email,
+        error: `目标母号席位不足：已挂 ${already.length} + 待转 ${moving.length} > 上限 ${cap}`
+      });
+      return;
+    }
+    for (const acc of moving) {
+      const from = acc.parentEmail || (acc.parentId ? d.accounts[acc.parentId]?.email : '') || '';
+      acc.parentId = target.id;
+      acc.parentEmail = target.email;
+      acc.role = 'child';
+      acc.capacity = 0;
+      acc.updatedAt = now;
+      acc.history = [].concat(acc.history || [], [
+        {
+          ts: now,
+          type: 'parent_transferred',
+          msg: from ? `从 ${from} 转移到 ${target.email}` : `挂载到 ${target.email}`
+        }
+      ]).slice(-60);
+      result.transferred++;
+    }
+    d.seq = (Number(d.seq) || 0) + 1;
+    persist(d);
+    result.target = { id: target.id, email: target.email };
+  });
+  bus.emit('accounts', listAccounts());
+  return result;
+}
+
+/**
+ * 删除账号（带子号处置策略）。
+ *
+ * mode 决定母号被删时它的子号怎么活：
+ *   detach（默认，历史行为）：子号降级 standalone，记录 parent_removed
+ *   cascade：连子号一起删（递归收集所有后代，子号也走自己的代理回池）
+ *   transfer：先把子号整体搬到 transferTo 指定的母号，转移失败则整体中止
+ *             —— 宁可删不掉，也不要留下一批 parentId 悬空的孤儿
+ * force：transfer 模式下允许超出目标母号席位上限
+ *
+ * @returns {Promise<{removed:number, cascaded:string[], detached:number, transferred:number, skipped:Array, errors:Array}>}
+ */
+export async function removeAccountsEx(ids, opts = {}) {
+  const mode = ['detach', 'cascade', 'transfer'].includes(opts.mode) ? opts.mode : 'detach';
+  const result = { removed: 0, cascaded: [], detached: 0, transferred: 0, skipped: [], errors: [] };
+  const roots = [...new Set((Array.isArray(ids) ? ids : [ids]).filter(Boolean).map(String))];
+
+  if (mode === 'transfer') {
+    const all = listAccounts();
+    const killSet = new Set(roots);
+    const childIds = all.filter((a) => a.parentId && killSet.has(a.parentId)).map((a) => a.id);
+    if (childIds.length) {
+      const t = await transferChildren(childIds, opts.transferTo, { force: opts.force === true });
+      result.transferred = t.transferred;
+      result.skipped.push(...(t.skipped || []));
+      if (t.errors?.length) result.errors.push(...t.errors);
+      if (!t.ok) return result;
+    }
+  }
+
+  await lock(async () => {
+    const d = db();
+    const now = Date.now();
+    const queue = [...roots];
+    if (mode === 'cascade') {
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const acc of Object.values(d.accounts)) {
+          if (!acc.parentId || !queue.includes(acc.parentId) || queue.includes(acc.id)) continue;
+          queue.push(acc.id);
+          result.cascaded.push(acc.email || acc.id);
+          changed = true;
+        }
+      }
+    }
+    for (const id of queue) {
       const acc = d.accounts[id];
       if (!acc) continue;
       const wasMaster = acc.role === 'master' || Object.values(d.accounts).some((a) => a.parentId === id);
       if (wasMaster) {
         for (const child of Object.values(d.accounts)) {
           if (child.parentId !== id) continue;
+          /* cascade 下这个子号本来就在待删队列里，不必先降级再删（否则 detached 计数虚高） */
+          if (mode === 'cascade' && queue.includes(child.id)) continue;
           child.parentId = '';
           child.parentEmail = '';
           child.role = 'standalone';
@@ -1697,15 +1862,16 @@ export async function removeAccounts(ids) {
               msg: `母号 ${acc.email} 已删除，自动降级为独立账号`
             }
           ]).slice(-60);
+          result.detached++;
         }
       }
       delete d.accounts[id];
-      n++;
+      result.removed++;
       /* 账号删除 → 占用代理自动回池（分配关系随账号消亡，代理本身保留） */
       for (const px of Object.values(d.proxies || {})) {
-        const ids = normalizeAssigned(px.assignedTo);
-        if (ids.includes(id)) {
-          px.assignedTo = ids.filter((x) => x !== id);
+        const assigned = normalizeAssigned(px.assignedTo);
+        if (assigned.includes(id)) {
+          px.assignedTo = assigned.filter((x) => x !== id);
           if (!px.assignedTo.length) px.assignedAt = 0;
         }
       }
@@ -1714,7 +1880,13 @@ export async function removeAccounts(ids) {
     persist(d);
   });
   bus.emit('accounts', listAccounts());
-  return n;
+  return result;
+}
+
+/** 兼容旧调用：只要删除条数（detach 语义，与历史一致） */
+export async function removeAccounts(ids) {
+  const r = await removeAccountsEx(ids, {});
+  return r.removed;
 }
 
 /* ------------------------------------------------------------------ *
