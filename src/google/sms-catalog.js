@@ -65,7 +65,10 @@ export function parseCountryJson(raw) {
       if (!Number.isFinite(id)) continue;
       if (typeof v === 'string') out.push({ id, name: v });
       else if (v && typeof v === 'object') {
-        const name = v.name || v.title || v.country_name || '';
+        /* smsbower 的 getCountries 用 {id,rus,eng,chn} 三语字段，不是 name/title/country_name。
+           老实现只认后三者，于是 203 个国家全变成「国家 #16」这种占位名（2026-12-03 实测）。
+           优先中文名，其次英文，最后俄文。 */
+        const name = v.chn || v.eng || v.name || v.title || v.country_name || v.rus || '';
         if (name) out.push({ id, name: String(name) });
         else out.push({ id, name: `国家 #${id}`, price: pickPrice(v) });
       }
@@ -162,9 +165,24 @@ export async function loadCountries({ client, force = false, ttlMs = DEFAULT_TTL
     }
     if (!items.length) items = parseCountryText(text);
     if (items.length) {
+      /* 补价格：getCountries 只给名字，价格得另取。
+         面板「换号设置」靠这个价格档决定选哪个国家（$0.06 低质档 vs $0.6 优质档），
+         合并失败不影响国家列表可用，只是没有单价。 */
+      try {
+        /* 注意不能走 cli.prices()：它的 country 默认取 this.country，只会返回当前那一国。
+           这里要全量价格表（按 service 过滤），所以直接调 getPrices 且不带 country。 */
+        const raw = JSON.parse(await cli.call('getPrices', { service: cli.service }));
+        const priceMap = new Map(parsePricesJson(raw, cli.service).map((p) => [p.id, p]));
+        items = items.map((it) => {
+          const p = priceMap.get(it.id);
+          return p ? { ...it, price: p.price, count: p.count, service: p.service } : it;
+        });
+      } catch (e) {
+        log(`价格合并跳过: ${e.code || e.message}`);
+      }
       const payload = { items, fetchedAt: Date.now(), source: 'getCountries' };
       writeCache(payload, cacheFile);
-      log(`国家列表：getCountries 拿到 ${items.length} 条`);
+      log(`国家列表：getCountries 拿到 ${items.length} 条（含价格）`);
       return { ...payload, fromCache: false, ttlMs };
     }
   } catch (e) {

@@ -23,6 +23,7 @@
     "test": "node scripts/test-parser.js",
     "test:parser": "node scripts/test-parser.js",
     "test:totp": "node scripts/test-totp.js",
+    "test:sms:reject": "node scripts/test-sms-rejection.js",
     "test:chain": "node scripts/test-chain-plan.js",
     "test:proxy": "node scripts/test-proxy-plan.js && node scripts/test-proxy-policy.js",
     "test:session": "node scripts/test-session-upgrade.js",
@@ -38,3 +39,4 @@
     "node": ">=20"
   }
 }
+
