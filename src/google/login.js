@@ -96,7 +96,38 @@ const SEL = {
     '[role="link"]:has-text("Authenticator app")',
     '[data-challengeid="2"][role="link"]'
   ],
-  // 默认落入非 TOTP 验证页（如 challenge/dp 手机点按「是」、challenge/pk 通行密钥等）时切往 selection 页的入口
+  // 2FA / 登录验证方式选择页（challenge/selection）的「确认您的辅助邮箱」选项：
+  // data-challengetype="12" 为 Google KPE（Knowledge Proof Email：输入完整辅助邮箱，无需收邮件验证码）。
+  recoveryEmailPick: [
+    '[data-challengetype="12"][role="link"]',
+    '[data-challengetype="12"]',
+    '[role="link"]:has-text("Confirm your recovery email")',
+    '[role="button"]:has-text("Confirm your recovery email")',
+    'li:has-text("Confirm your recovery email")',
+    '[role="link"]:has-text("确认您的辅助邮箱")',
+    '[role="button"]:has-text("确认您的辅助邮箱")',
+    'li:has-text("确认您的辅助邮箱")',
+    '[role="link"]:has-text("确认您的恢复邮箱")',
+    'li:has-text("确认您的恢复邮箱")',
+    '[role="link"]:has-text("確認您的備援電子郵件")',
+    'li:has-text("確認您的備援電子郵件")'
+  ],
+  // 辅助邮箱确认页（/challenge/kpe）输入框与提交按钮
+  recoveryEmailInput: [
+    'input#knowledge-preregistered-email-response',
+    'input[name="knowledgePreregisteredEmailResponse"]',
+    'input[aria-label*="辅助邮箱"]',
+    'input[aria-label*="恢复邮箱"]',
+    'input[aria-label*="recovery email" i]',
+    'input[type="email"]'
+  ],
+  recoveryEmailNext: [
+    'button[jsname="Njthtb"]',
+    'button[name="action"][value="1"]',
+    'button[type="submit"]',
+    'button:has-text("下一步")'
+  ],
+  // 默认落入非 TOTP / 非辅助邮箱验证页（如 challenge/dp 手机点按「是」、challenge/pk 通行密钥等）时切往 selection 页的入口
   tryAnotherWay: [
     'button:has-text("试试其他方式")',
     'button:has-text("Try another way")',
@@ -247,6 +278,11 @@ function classify(rawUrl, text, domHint) {
     // 不排除会被下面的 NEEDLE 命中（密码页正文含「验证您的身份」一类文案），
     // 从而被误判成 captcha，白等 challengeWaitMs 之后报「找不到密码输入框」。
     if (/\/challenge\/pwd/.test(path)) return null;
+    // 辅助邮箱确认页（/challenge/kpe）：必须在 Verify-it's-you 复合判据前独立识别，
+    // 否则该页含「Verify it's you / 确认是您本人」且无密码框，会被误判为 captcha。
+    if (/\/challenge\/kpe(?:\/|$)/.test(path)) return { state: 'recovery_email' };
+    // 验证方式选择页（/challenge/selection）：同理先于 Verify-it's-you 拦截，交由主循环自动挑 TOTP / 辅助邮箱。
+    if (/\/challenge\/selection(?:\/|$)/.test(path)) return { state: 'needs_verification' };
     // 二维码挑战（/challenge/iap/qrcode 一类）单独标出来，交给 qr-downgrade 处理
     if (isQrChallengeUrl(rawUrl) || /qrcode/i.test(rawUrl || '')) return { state: 'qr_challenge' };
     if (/\/challenge\/(totp|ipp|iap|sk)/.test(path)) return { state: 'otp_required' };
@@ -658,7 +694,7 @@ async function waitForHumanChallenge(page, account, cfg, label = '人工验证',
     }
 
     // 挑战页消失（推进到密码步骤 / TOTP / 被拒页）：连续两次非挑战态才认，避免过渡页抖动误判
-    if (last !== 'captcha' && last !== 'needs_verification' && last !== 'otp_required') offChallenge++;
+    if (last !== 'captcha' && last !== 'needs_verification' && last !== 'otp_required' && last !== 'recovery_email') offChallenge++;
     else offChallenge = 0;
     if (offChallenge >= 2) {
       return { ok: false, state: last, waitedMs: waitMs - (deadline - Date.now()), resolved: true, detail: `${label}: 挑战页已离开（${last}），流程继续` };
@@ -690,12 +726,26 @@ function isAccountChooser(raw) {
 }
 export async function matchesContainerCredentialPage(page, email, step) {
   return page.evaluate(({ email, step }) => {
-    if (location.origin !== 'https://accounts.google.com' || !['pwd','totp'].includes(step) || !location.pathname.endsWith('/challenge/' + step)) return false;
+    if (location.origin !== 'https://accounts.google.com' || !['pwd', 'totp', 'kpe'].includes(step) || !location.pathname.endsWith('/challenge/' + step)) return false;
     const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
     if (step === 'totp' && ![...document.querySelectorAll('input[name="totpPin"],input#totpPin')].some(visible)) return false;
+    if (step === 'kpe' && ![...document.querySelectorAll('input#knowledge-preregistered-email-response,input[name="knowledgePreregisteredEmailResponse"],input[type="email"]')].some(visible)) return false;
+    const canon = (raw) => {
+      const s = String(raw || '').trim().toLowerCase();
+      const at = s.indexOf('@');
+      if (at <= 0) return s;
+      const local = s.slice(0, at);
+      const dom = s.slice(at + 1);
+      if (dom === 'gmail.com' || dom === 'googlemail.com') {
+        const base = local.split('+')[0].replace(/\./g, '');
+        return `${base}@gmail.com`;
+      }
+      return s;
+    };
+    const want = canon(email);
     const ids = new Set([...document.querySelectorAll('#profileIdentifier,[data-profile-identifier]')].filter(visible)
-      .map(el => (el.getAttribute('data-profile-identifier') || el.textContent || '').trim().toLowerCase()).filter(Boolean));
-    return ids.size === 1 && ids.has(email);
+      .map(el => canon(el.getAttribute('data-profile-identifier') || el.textContent || '')).filter(Boolean));
+    return ids.size === 1 && ids.has(want);
   }, { email: String(email).trim().toLowerCase(), step }).catch(() => false);
 }
 
@@ -1021,6 +1071,57 @@ async function autoTotp(page, account, boundIdentity = false) {
   return { ok: true, code, mode: info.mode, tried, verdict };
 }
 
+/** 校验并规范化账号的辅助邮箱字段（空或非邮箱格式返回空串） */
+export function normalizeRecoveryEmail(raw) {
+  const s = String(raw || '').trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : '';
+}
+
+const RECOVERY_REJECT_RE = /wrong email|doesn['’]t match|did not match|couldn['’]t verify|try again|enter a valid email|邮箱地址不正确|电子邮件地址不正确|不匹配|请重试|请输入有效的电子邮件|无法验证/i;
+
+/**
+ * 在辅助邮箱确认页（/challenge/kpe）自动填写 account.recovery 并提交。
+ * 返回 { ok:true } 或 { ok:false, reason } / { state:'session_unconfirmed', ... }。
+ */
+export async function autoRecoveryEmail(page, account, boundIdentity = false) {
+  const recovery = normalizeRecoveryEmail(account?.recovery);
+  if (!recovery) return { ok: false, reason: '账号未配置有效的辅助邮箱（recovery）' };
+
+  if (boundIdentity && !(await matchesContainerCredentialPage(page, account.email, 'kpe'))) {
+    return unconfirmedSession('verification');
+  }
+  const field = await fillFirst(page, SEL.recoveryEmailInput, recovery, { timeout: 12000, label: '辅助邮箱' });
+  if (!field) return { ok: false, reason: '找不到辅助邮箱输入框' };
+  if (boundIdentity && !(await matchesContainerCredentialPage(page, account.email, 'kpe'))) {
+    return unconfirmedSession('verification');
+  }
+
+  const clicked = await clickFirst(page, stepNextCandidates(SEL.recoveryEmailNext, page.url()), {
+    timeout: 8000,
+    label: '提交辅助邮箱'
+  });
+  if (!clicked) {
+    // 兜底：若不同语言/DOM 变体未命中按钮，对已填输入框按回车提交
+    const pressed = await page.locator(field).first().press('Enter').then(() => true).catch(() => false);
+    if (!pressed) return { ok: false, reason: '找不到辅助邮箱提交按钮' };
+  }
+  logger.step(`  已提交辅助邮箱（${recovery.replace(/(^[^@]{2})[^@]*(@)/, '$1***$2')}）`);
+
+  const deadline = Date.now() + 4500;
+  while (Date.now() < deadline) {
+    await sleep(450);
+    const curUrl = page.url() || '';
+    if (!/\/challenge\/kpe(?:\/|$|\?)/.test(curUrl)) {
+      return { ok: true, verdict: 'advanced' };
+    }
+    const txt = await pageText(page).catch(() => '');
+    if (RECOVERY_REJECT_RE.test(txt)) {
+      return { ok: false, rejected: true, reason: '辅助邮箱被页面拒绝（不匹配或填写有误）' };
+    }
+  }
+  return { ok: true, verdict: 'pending' };
+}
+
 /**
  * Google 账号登录。
  * @returns {Promise<{state:string, ok:boolean, detail:string, email?:string}>}
@@ -1263,7 +1364,11 @@ async function loginGoogleInner(account, page, context, opts = {}) {
   let deadline = Date.now() + stepTimeout;
   let outcome = null;
   let otpTried = false;
+  let recoveryTried = false;
   let selTried = false;
+  let selFailed = false;
+  let selWaitTicks = 0;
+  const recoveryEmail = normalizeRecoveryEmail(account.recovery);
   const bumpTried = new Map(); // speedbump 路径 → 已点次数（连出多张，每张一次）
 
   while (Date.now() < deadline) {
@@ -1290,7 +1395,13 @@ async function loginGoogleInner(account, page, context, opts = {}) {
     {
       const curU = page.url() || '';
       const curHost = parseUrl(curU)?.hostname || '';
-      const onCredPage = (await page.locator('input[type="password"]:visible, input[name="totpPin"]:visible').count().catch(() => 0)) > 0;
+      const onCredPage =
+        (await page
+          .locator(
+            'input[type="password"]:visible, input[name="totpPin"]:visible, input#knowledge-preregistered-email-response:visible, input[name="knowledgePreregisteredEmailResponse"]:visible'
+          )
+          .count()
+          .catch(() => 0)) > 0;
       const isSigninOrChallenge =
         curHost === 'accounts.google.com' &&
         /\/(?:signin\/(?:v\d+\/)?identifier|challenge\/|ServiceLogin)/i.test(curU) &&
@@ -1306,28 +1417,42 @@ async function loginGoogleInner(account, page, context, opts = {}) {
       }
     }
 
-    // 2FA 方式选择页（challenge/selection）：自动点一次「Google 身份验证器应用」并等待切入 totp 页。
+    // 验证方式选择页（challenge/selection）：优先自动选 Google 身份验证器（有 totp），其次自动选确认辅助邮箱（有 recovery）。
     // 注意：点击后 Google 先发 batchexecute 再跳转（代理下约 3~6s），绝不能在跳转途中立即二次点击，
     // 否则第二轮 locator 会在挂起导航上卡满默认超时（45s）。
     const onSelection = await selectionVisible(page);
-    if (onSelection && account.totp) {
+    const canAutoSelect = Boolean(account.totp || (recoveryEmail && !recoveryTried));
+    if (onSelection && canAutoSelect && !selFailed) {
       if (!selTried) {
         selTried = true;
-        logger.step(`[${account.email}] 2FA 方式选择页 → 自动选 Google 身份验证器`);
-        const picked = await clickFirst(page, SEL.authenticatorPick, { timeout: 8000, label: '身份验证器选项' });
+        let picked = null;
+        let pickKind = '';
+        if (account.totp) {
+          logger.step(`[${account.email}] 2FA 方式选择页 → 自动选 Google 身份验证器`);
+          picked = await clickFirst(page, SEL.authenticatorPick, { timeout: 8000, label: '身份验证器选项' });
+          if (picked) pickKind = 'totp';
+        }
+        if (!picked && recoveryEmail && !recoveryTried) {
+          logger.step(`[${account.email}] 验证方式选择页 → 自动选确认辅助邮箱`);
+          picked = await clickFirst(page, SEL.recoveryEmailPick, { timeout: 8000, label: '辅助邮箱选项' });
+          if (picked) pickKind = 'recovery';
+        }
         if (picked) {
           await Promise.race([
             page.waitForURL((u) => !/\/challenge\/selection/.test(u.href), { timeout: 12000 }).catch(() => {}),
-            waitAny(page, SEL.totpInput, { timeout: 12000 })
+            waitAny(page, pickKind === 'recovery' ? SEL.recoveryEmailInput : SEL.totpInput, { timeout: 12000 })
           ]);
           deadline = Date.now() + stepTimeout;
           continue;
         }
-        logger.warn('  选择页未命中身份验证器选项，按常规轮询处理');
-      } else {
-        // 已点击过，正在异步切往 totp 页：轻量等一拍，不要落入下方 verifyPage 人工等待
+        selFailed = true;
+        logger.warn('  选择页未命中可用的自动验证选项（身份验证器/辅助邮箱），按常规轮询处理');
+      } else if (++selWaitTicks <= 4) {
+        // 已点击过，正在异步切往目标验证页：轻量等几拍，不要落入下方 verifyPage 人工等待
         await sleep(1200);
         continue;
+      } else {
+        selFailed = true;
       }
     }
 
@@ -1421,7 +1546,13 @@ async function loginGoogleInner(account, page, context, opts = {}) {
     }
 
     const totpField = await waitAny(page, SEL.totpInput, { timeout: 400 });
-    const verifyPage = state?.state === 'needs_verification' || (await hasText(page, NEEDLE.verify));
+    const kpePage =
+      state?.state === 'recovery_email' ||
+      Boolean(await waitAny(page, SEL.recoveryEmailInput.slice(0, 2), { timeout: 300 }));
+    const verifyPage =
+      state?.state === 'needs_verification' ||
+      (kpePage && (!recoveryEmail || recoveryTried)) ||
+      (await hasText(page, NEEDLE.verify));
 
     if (totpField && !otpTried) {
       if (rowContainerLogin && !(await matchesContainerCredentialPage(page, account.email, 'totp'))) return unconfirmedSession('verification');
@@ -1437,22 +1568,38 @@ async function loginGoogleInner(account, page, context, opts = {}) {
       continue;
     }
 
-    // 账号配有 2FA 密钥，但密码后默认落在了手机提示/通行密钥/短信等非 TOTP 挑战页（如 challenge/dp）：
-    // 自动点「试试其他方式 / Try another way」切入 challenge/selection，再由上方选 Google 身份验证器！
+    if (kpePage && recoveryEmail && !recoveryTried) {
+      if (rowContainerLogin && !(await matchesContainerCredentialPage(page, account.email, 'kpe'))) return unconfirmedSession('verification');
+      recoveryTried = true;
+      logger.step(`[${account.email}] 需要确认辅助邮箱，尝试自动填写 recovery`);
+      const r = await autoRecoveryEmail(page, account, rowContainerLogin);
+      if (r.state === 'session_unconfirmed') return r;
+      if (!r.ok) {
+        outcome = { state: 'needs_verification', ok: false, detail: r.reason };
+        break;
+      }
+      deadline = Date.now() + stepTimeout;
+      continue;
+    }
+
+    // 账号配有 2FA 密钥或辅助邮箱，但密码后默认落在了手机提示/通行密钥/短信等其他挑战页（如 challenge/dp）：
+    // 自动点「试试其他方式 / Try another way」切入 challenge/selection，再由上方自动选择 TOTP 或辅助邮箱！
+    const canSwitchChallenge = Boolean(account.totp || (recoveryEmail && !recoveryTried));
     const curUrl = page.url() || '';
-    const nonTotpChallengeMatch = !onSelection && !totpField && account.totp
+    const nonTotpChallengeMatch = !onSelection && !totpField && !kpePage && canSwitchChallenge
       ? curUrl.match(/\/challenge\/([a-z0-9_-]+)/i)
       : null;
-    if (nonTotpChallengeMatch && !/^(totp|otp|pwd|selection|iap)$/i.test(nonTotpChallengeMatch[1])) {
+    if (nonTotpChallengeMatch && !/^(totp|otp|pwd|kpe|selection|iap|recaptcha)$/i.test(nonTotpChallengeMatch[1])) {
       const chKey = `try_another:${nonTotpChallengeMatch[1].toLowerCase()}`;
       const chTries = bumpTried.get(chKey) || 0;
       if (chTries < 2) {
         bumpTried.set(chKey, chTries + 1);
-        logger.step(`[${account.email}] 当前为非 TOTP 验证页（challenge/${nonTotpChallengeMatch[1]}），已配 2FA → 自动点「试试其他方式」`);
+        const targetKind = account.totp ? '2FA' : '辅助邮箱';
+        logger.step(`[${account.email}] 当前为非 ${targetKind} 验证页（challenge/${nonTotpChallengeMatch[1]}），已配 ${targetKind} → 自动点「试试其他方式」`);
         const switched = await clickFirst(page, SEL.tryAnotherWay, { timeout: 4500, label: '试试其他方式' });
         if (switched) {
           await page
-            .waitForURL((u) => /\/challenge\/(selection|totp|otp)/.test(u.href), { timeout: 6000 })
+            .waitForURL((u) => /\/challenge\/(selection|totp|otp|kpe)/.test(u.href), { timeout: 6000 })
             .catch(() => sleep(1500));
           deadline = Date.now() + stepTimeout;
           continue;
@@ -1460,7 +1607,8 @@ async function loginGoogleInner(account, page, context, opts = {}) {
       }
     }
 
-    if (verifyPage && !totpField && !onSelection) {
+    const selectionActive = onSelection && canAutoSelect && !selFailed;
+    if (verifyPage && !totpField && !selectionActive && !(kpePage && recoveryEmail && !recoveryTried)) {
       if (rowContainerLogin) {
         // 容器子号退出前必做一次协议级 ListAccounts 复核：若其实已通过认证、仅卡在某张未知过渡页，绝不误判失败/判死！
         const rescue = await listBrowserAccountsProto(context, { allowNewTab: true }).catch(() => null);

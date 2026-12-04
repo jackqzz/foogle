@@ -21,7 +21,7 @@ export const PROXY_REQUIRED_ACTIONS = ['login', 'chain', 'family', 'familyremove
 
 /** 只读 / 本地动作：不碰凭据提交，不强制代理。
  *  watchlogin 监听人工登录、自身不导航也不提交凭据（ensureSession 用的是 'probe' 档） */
-export const PROXY_OPTIONAL_ACTIONS = ['launch', 'close', 'verify', 'probe', 'warmup', 'watchlogin', 'childenv'];
+export const PROXY_OPTIONAL_ACTIONS = ['launch', 'close', 'verify', 'probe', 'warmup', 'watchlogin', 'childenv', 'containerscan'];
 
 const REQUIRED = new Set(PROXY_REQUIRED_ACTIONS);
 const OPTIONAL = new Set(PROXY_OPTIONAL_ACTIONS);

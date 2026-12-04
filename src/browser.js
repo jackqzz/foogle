@@ -217,6 +217,17 @@ export function profileTarget(account, opts = {}) {
   return { profileOwner, profileField, sessionKey, isContainer };
 }
 
+/**
+ * 判定远端指纹浏览器（Roxy/Ads）本次开窗是否附加 --disable-extensions：
+ * - forceEnableExtensions=true（如 shellunlock）一律启用扩展
+ * - 子号容器（isContainer=true，即使由母号 childenv / containerscan 拉起）不触发母号禁扩展规则
+ * - 仅母号个人窗（!isContainer && account.role==='master'）或显式 disableExtensions=true 时禁用
+ */
+export function shouldDisableExtensions(account, opts = {}, isContainer = false) {
+  if (opts?.forceEnableExtensions) return false;
+  return Boolean(opts?.disableExtensions || (!isContainer && account?.role === 'master'));
+}
+
 export async function openProfile(account, opts = {}) {
   const { chromium } = await loadPlaywright();
   const { profileOwner, profileField, sessionKey, isContainer } = profileTarget(account, opts);
@@ -374,7 +385,7 @@ export async function openProfile(account, opts = {}) {
     }
     // AdsPower 需要固定端口 + portproxy 转发（Chrome 只绑回环）；Roxy 内核绑 0.0.0.0 不需要
     const debugPort = fbName === 'adspower' ? allocAdsDebugPort() : 0;
-    const noExt = opts.disableExtensions || account.role === 'master';
+    const noExt = shouldDisableExtensions(account, opts, isContainer);
     let attached = false;
     if (await fb.adsIsActive(profileId)) {
       const ep = typeof fb.adsActiveEndpoint === 'function' ? await fb.adsActiveEndpoint(profileId).catch(() => '') : '';
@@ -403,7 +414,7 @@ export async function openProfile(account, opts = {}) {
     }
     if (!attached) {
       logger.info(`[${account.email}] 启动 ${fbName} 环境: ${profileId}${effectiveProxy ? '（代理内嵌）' : '（直连）'}${debugPort ? ` 端口槽=${debugPort}` : ''}`);
-      if (noExt) logger.dim(`[${account.email}] 本次启动禁用全部扩展（${account.role === 'master' ? '母号全程' : '登录期间'}）`);
+      if (noExt) logger.dim(`[${account.email}] 本次启动禁用全部扩展（${!isContainer && account.role === 'master' ? '母号全程' : '登录期间'}）`);
       const started = await fb.adsStartBrowser(profileId, {
         headless,
         debugPort,

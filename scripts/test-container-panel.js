@@ -595,3 +595,100 @@ test('parseListAccountsPayload, pumpSkipButtons, and reconcileContainerSessions 
   assert.equal(await pumpSkipButtons(makeSkipPage('Skip'), { rounds: 1, allowCancel: false }), 1);
   assert.deepEqual(clickedLabels, ['Cancel', 'Skip']);
 });
+
+test('containerscan action reconciles active/expired/unmanaged accounts and exposes UI trigger button', async () => {
+  const { liveSessions } = await import(pathToFileURL(path.join(tmp, 'src/browser.js')));
+  const { patchAccount, getAccount } = await import(pathToFileURL(path.join(tmp, 'src/store.js')));
+  const { containerMarkup, ContainerSelection } = await import('../public/container-workbench.js');
+
+  // 1) 前端抽屉「子号容器」区应渲染主动扫描入口按钮 data-act="containerscan"
+  const html = containerMarkup(
+    { id: 'f', email: 'f@example.test', childrenProfileId: 'dir_scan_01', containerChildren: [] },
+    new ContainerSelection(),
+    [],
+    (s) => String(s)
+  );
+  assert.match(html, /data-act="containerscan"/);
+  assert.match(html, /扫描登录态/);
+
+  // 2) API POST /api/accounts/f/containerscan 正常入队
+  const origPump = runner.pump;
+  runner.pump = () => {};
+  try {
+    const queued = await request('POST', '/api/accounts/f/containerscan', { params: {} });
+    assert.equal(queued.ok, true);
+    assert.equal(queued.job.action, 'containerscan');
+    assert.equal(queued.job.accountId, 'f');
+    runner.queue.length = 0;
+  } finally {
+    runner.pump = origPump;
+  }
+
+  // 3) doContainerScan 复用活容器窗，走 ListAccounts 协议对账并区分在线 / 掉登 / 未入库在线
+  await patchAccount('a', { status: 'logged_out' });
+  await patchAccount('b', { status: 'logged_in' });
+  const rawPayload =
+    ")]}'\n" +
+    JSON.stringify([
+      'gaia.l.a.r',
+      [
+        ['gaia.l.a', 1, 'Child A', 'a@example.test', '', 1, 1, 0, null, 1, '101'],
+        ['gaia.l.a', 1, 'Child B', 'b@example.test', '', 0, 0, 1, null, 0, '102'],
+        ['gaia.l.a', 1, 'Extra', 'extra@example.test', '', 0, 0, 2, null, 1, '103']
+      ]
+    ]);
+  const fakePage = {
+    url: () => 'https://accounts.google.com/',
+    isClosed: () => false,
+    evaluate: async () => rawPayload
+  };
+  const fakeSess = {
+    kind: 'roxy',
+    sessionKey: 'container:f',
+    profileOwner: { id: 'f' },
+    page: fakePage,
+    context: {
+      pages: () => [fakePage],
+      cookies: async () => [{ name: 'SID', domain: '.google.com' }, { name: 'HSID', domain: '.google.com' }],
+      storageState: async () => ({ cookies: [], origins: [] })
+    }
+  };
+  liveSessions.set('container:f', fakeSess);
+  try {
+    const res = await runner.doContainerScan(getAccount('f'));
+    assert.equal(res.ok, true);
+    assert.equal(res.validCount, 1);
+    assert.equal(res.expiredCount, 1);
+    assert.equal(res.rescuedCount, 1);
+    assert.deepEqual(res.onlineEmails, ['a@example.test', 'extra@example.test']);
+    assert.deepEqual(res.unmanagedEmails, ['extra@example.test']);
+    assert.equal(getAccount('a').status, 'logged_in');
+    assert.equal(getAccount('b').status, 'logged_out');
+    assert.deepEqual(getAccount('f').containerJar, ['a@example.test', 'extra@example.test']);
+    assert.equal(
+      (await request('GET', '/api/accounts?q=extra@example.test')).accounts.length,
+      0,
+      '主动扫描只对账不自动建档未入库邮箱'
+    );
+  } finally {
+    liveSessions.delete('container:f');
+  }
+});
+
+test('shouldDisableExtensions keeps extensions enabled for children containers and shellunlock', async () => {
+  const { shouldDisableExtensions } = await import(pathToFileURL(path.join(tmp, 'src/browser.js')));
+  const master = { id: 'f', role: 'master' };
+  const child = { id: 'a', role: 'child', parentId: 'f' };
+  const standalone = { id: 's', role: 'standalone' };
+
+  // 母号拉起子号容器（childenv / containerscan）：绝不禁用扩展
+  assert.equal(shouldDisableExtensions(master, {}, true), false);
+  // 子号走容器：绝不禁用扩展
+  assert.equal(shouldDisableExtensions(child, { disableExtensions: false }, true), false);
+  // shellunlock 显式强制启用扩展（即使对象是母号或独立号）
+  assert.equal(shouldDisableExtensions(master, { forceEnableExtensions: true }, false), false);
+  assert.equal(shouldDisableExtensions(standalone, { disableExtensions: true, forceEnableExtensions: true }, false), false);
+  // 母号个人窗口仍保持禁扩展；独立号登录期间仍禁扩展
+  assert.equal(shouldDisableExtensions(master, { disableExtensions: false }, false), true);
+  assert.equal(shouldDisableExtensions(standalone, { disableExtensions: true }, false), true);
+});

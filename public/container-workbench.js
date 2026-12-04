@@ -59,6 +59,7 @@ export function containerMarkup(acc, picker, jobs, esc, submitting = false, opts
 
   const headingBtns = [
     `<button class="btn mini" data-open-bind-roxy="${esc(acc.id)}" title="从 Roxy 浏览器按窗口名称选择已有窗口作为本母号的子号容器">指定Roxy窗口</button>`,
+    `<button class="btn mini" data-act="containerscan" data-id="${esc(acc.id)}" title="通过协议主动扫描当前容器窗内处于登录状态的账号，自动刷新各子号在线/掉登状态">扫描登录态</button>`,
     `<button class="btn mini" data-act="childenv" data-id="${esc(acc.id)}" title="启动或复用容器窗口，并自动扫描关联窗内已登录账号">${env ? '启动/同步容器' : '新建容器'}</button>`,
     env ? `<button class="btn mini" data-unbind-roxy="${esc(acc.id)}" title="仅解除系统绑定记录，不删除或关闭 Roxy 里的窗口">解绑</button>` : ''
   ].filter(Boolean).join('');

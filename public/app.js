@@ -534,6 +534,7 @@ function lastCell(acc) {
     'bind-container': '绑定Roxy容器',
     'unbind-container': '解绑Roxy容器',
     childenv: '同步容器',
+    containerscan: '扫描登录态',
     warmup: '预热',
     close: '关闭'
   };
@@ -784,6 +785,7 @@ function renderMasterCard() {
         ${power}
         <button class="btn mini" data-act="login" data-id="${esc(m.id)}">母号登录</button>
         <button class="btn mini" data-open-bind-roxy="${esc(m.id)}" title="按窗口名称指定 Roxy 浏览器中已有的子号容器窗口，并自动关联已登录账号">${m.childrenProfileName ? `Roxy: ${esc(truncate(m.childrenProfileName, 18))}` : '指定Roxy窗口'}</button>
+        <button class="btn mini" data-act="containerscan" data-id="${esc(m.id)}" title="通过协议主动扫描当前子号容器窗内处于登录状态的账号，自动刷新各子号在线/掉登状态">扫描登录态</button>
         <button class="btn mini" data-detail="${esc(m.id)}">母号详情</button>
       </div>
     </div>
@@ -909,7 +911,7 @@ function renderJobs() {
         (j) => `<div class="job ${esc(j.state)}">
         <span class="dot"></span>
         <div>${esc(byId.get(j.accountId) || j.accountId)} · ${esc(j.action)}
-          ${j.state === 'review' || j.error ? `<span class="dim">— ${esc(String(j.error || j.result?.detail || '待核对').slice(0, 60))}</span>` : ''}
+          ${j.state === 'review' || j.error || (j.state === 'done' && (j.action === 'containerscan' || j.action === 'childenv') && j.result?.detail) ? `<span class="dim">— ${esc(String(j.error || j.result?.detail || '待核对').slice(0, 80))}</span>` : ''}
           ${manualPromptHtml(j, esc)}
         </div>
         <span class="dim">${j.manual ? '待人工' : j.state === 'review' ? '待核对' : esc(j.state)}${j.endedAt && j.startedAt ? ` ${((j.endedAt - j.startedAt) / 1000).toFixed(1)}s` : ''}</span>

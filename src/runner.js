@@ -50,6 +50,7 @@ export const ACTIONS = [
   'cloudcheck',
   'shellunlock',
   'childenv',
+  'containerscan',
   'precheck',
   'familycancel',
 ];
@@ -173,8 +174,10 @@ export function shouldRebuildForProxy(action, existing, config = {}) {
 const STATUS_FROM_LOGIN = {
   logged_in: 'logged_in',
   post_login_prompt: 'logged_in', // 已通过认证进入 gds.google.com 资料补全页
+  session_unconfirmed: 'session_unconfirmed',
   otp_required: 'otp_required',
   totp_ready: 'otp_required',
+  recovery_email: 'needs_verification', // 辅助邮箱确认页未能自动通过时归入人工验证
   needs_verification: 'needs_verification',
   sms_required: 'sms_required', // 二维码已降级成短信，等收码
   captcha: 'captcha',
@@ -395,7 +398,7 @@ export class Runner {
     if (!this.queue.length || this.active >= max) return;
     // Resolve at dispatch, not submission: a child can be released/reparented while queued.
     const accounts = new Map(listAccounts().map(a => [a.id, a]));
-    const containerOf = (j) => j.action === 'childenv' ? `container:${j.accountId}`
+    const containerOf = (j) => (j.action === 'childenv' || j.action === 'containerscan') ? `container:${j.accountId}`
       : accounts.get(j.accountId)?.parentId ? sessionKeyOf(accounts.get(j.accountId)) : '';
     while (this.queue.length && this.active < max) {
       const idx = this.queue.findIndex((j) => !this.busy.has(j.accountId) && !this.busyContainers.has(containerOf(j)));
@@ -520,11 +523,17 @@ export class Runner {
         } else {
           logger.dim(`[${account.email}] 复用现有实例（kind=${existing.kind || '?'}${target.container ? ' 容器' : ''}）：${verdict.reason}`);
         }
-        // 浏览器与子号容器保持常开：运行中的实例直接复用，不再因动作切换自动关窗重建
+        // 若现有实例启动时加了 --disable-extensions，而当前动作是 shellunlock，
+        // 必须关闭后以启用扩展模式重建，确保环境扩展正常运行。
         if (action === 'shellunlock' && (existing.kind === 'roxy' || existing.kind === 'ads') && existing.noExt) {
-          logger.warn(`[${account.email}] 现有实例启动时禁用了扩展（继续复用不关窗；如需插件请手动关闭实例后重开）`);
+          logger.warn(`[${account.email}] 现有实例启动时禁用了扩展，shellunlock 需要启用扩展，关闭后按启用扩展重建`);
+          if (target.container) {
+            await saveStorageState(target.owner, existing.context, { name: `${target.owner.email}.children` }).catch(() => {});
+          }
+          await closeSession(target.key);
+        } else {
+          return { session: existing, opened: false };
         }
-        return { session: existing, opened: false };
       } else {
         logger.warn(`[${account.email}] 现有实例是直连建立的，${action} 要求代理，关闭后按代理重建（${verdict.reason}）`);
         await closeSession(target.key);
@@ -535,11 +544,12 @@ export class Runner {
     const policy = proxyPolicyFor(action, config);
     logger.dim(`[${account.email}] ${describePolicy(action, config)}`);
     if (publishLaunching && !target.container) await setStatus(account.id, 'launching', '正在启动实例');
-    // 非容器的 login 族动作新开窗时禁扩展；子号容器保持常开统一环境，不反复切换重建
+    // 非容器的 login 族动作新开窗时禁扩展；子号容器与 shellunlock 始终启用扩展
     const disableExtensions = !target.container && /login/i.test(action);
     const session = await openProfile(account, {
       requireProxy: policy.requireProxy,
       disableExtensions,
+      forceEnableExtensions: action === 'shellunlock',
       sessionKey: target.key,
       // 容器：dirId 存母号的 childrenProfileId，环境/代理/指纹全用母号的
       ...(target.container ? { profileOwner: target.owner, profileField: 'childrenProfileId' } : {})
@@ -634,6 +644,8 @@ export class Runner {
         return this.doShellUnlock(account);
       case 'childenv':
         return this.doChildEnv(account);
+      case 'containerscan':
+        return this.doContainerScan(account);
       case 'precheck':
         return this.doPrecheck(account, job);
       default:
@@ -710,7 +722,7 @@ export class Runner {
    *   2) 在列表中但 valid=false（掉登录/AT被撤） → 标记为 logged_out 提示重登
    *   3) 不在列表中但本地曾标为 logged_in → 修正为 logged_out
    */
-  async reconcileContainerSessions(masterId, { session = null, protoResult = null } = {}) {
+  async reconcileContainerSessions(masterId, { session = null, protoResult = null, forceFresh = false } = {}) {
     const master = getAccount(masterId);
     if (!master) return null;
     const sess = session || getSession(`container:${masterId}`);
@@ -719,7 +731,7 @@ export class Runner {
     let proto = protoResult;
     if (!proto) {
       const cached = sess._lastListAccounts;
-      if (cached && Date.now() - cached.at < 4000 && cached.proto?.ok) {
+      if (!forceFresh && cached && Date.now() - cached.at < 4000 && cached.proto?.ok) {
         proto = cached.proto;
       } else {
         proto = await listBrowserAccountsProto(sess.context, { allowNewTab: true }).catch(() => null);
@@ -1989,6 +2001,76 @@ export class Runner {
     this.emit('accounts', listAccounts());
     logger.ok(`[${account.email}] ${detail}`);
     return { ok: true, detail, env, jar: jarEmails, linkedCount, createdFromJar, adoptedStandalone, children, keepOpen: true };
+  }
+
+  /**
+   * 主动扫描容器当前处于登录状态的账号（母号专属，只读对账不自动建档）：
+   * 复用或拉起母号子号容器 → 强制拉取一次最新 ListAccounts 协议列表（失败回落 readSignedInEmails）
+   * → 走 reconcileContainerSessions 刷新各子号 logged_in / logged_out 状态与 master.containerJar。
+   */
+  async doContainerScan(account) {
+    if (account.parentId) {
+      return { ok: false, detail: '容器扫描仅支持母号（请对母号或在母号子页执行）' };
+    }
+    const sessionKey = `container:${account.id}`;
+    let session = getSession(sessionKey);
+    let opened = false;
+    if (!session || !isSessionAlive(session)) {
+      const env = await ensureChildrenEnv(account);
+      if (!env.ok) return { ok: false, detail: `容器环境不可用: ${env.detail}` };
+      session = await openProfile(account, { profileOwner: account, profileField: 'childrenProfileId', sessionKey });
+      opened = true;
+    }
+
+    let proto = await listBrowserAccountsProto(session.context, { allowNewTab: true }).catch(() => null);
+    let source = 'protocol';
+    if (proto?.ok) {
+      session._lastListAccounts = { at: Date.now(), proto };
+    } else {
+      const jar = await readSignedInEmails(session.page).catch(() => []);
+      proto = {
+        ok: true,
+        accounts: jar.map((e) => ({ email: e.email, authuser: e.authuser, signedIn: true, valid: true }))
+      };
+      source = 'dom_fallback';
+    }
+
+    const rec = await this.reconcileContainerSessions(account.id, { session, protoResult: proto, forceFresh: true });
+    if (!rec?.ok) {
+      const detail = '扫描容器登录态失败（未能读取 Google 会话列表）';
+      await addHistory(account.id, { action: 'containerscan', ok: false, detail });
+      return { ok: false, detail, keepOpen: true };
+    }
+
+    const children = listAccounts().filter((a) => a.role === 'child' && a.parentId === account.id);
+    const onlineAll = proto.accounts.filter((a) => a.valid).map((a) => a.email);
+    const expiredAll = proto.accounts.filter((a) => !a.valid).map((a) => a.email);
+    const unmanagedOnline = onlineAll.filter(
+      (em) => !sameGoogleAccount(em, account.email) && !children.some((c) => sameGoogleAccount(c.email, em))
+    );
+    const parts = [
+      `子号在线 ${rec.validCount}/${children.length}`,
+      rec.expiredCount ? `掉登/失效 ${rec.expiredCount}` : '',
+      rec.rescuedCount ? `修正已登 ${rec.rescuedCount}` : '',
+      unmanagedOnline.length ? `未入库在线 ${unmanagedOnline.length}` : ''
+    ].filter(Boolean);
+    const detail = `扫描完成：窗内在线 ${onlineAll.length} 个（${parts.join(' · ')}）`;
+    await addHistory(account.id, { action: 'containerscan', ok: true, detail });
+    logger.ok(`[${account.email}] ${detail}${source === 'dom_fallback' ? ' [DOM 兜底]' : ''}`);
+    return {
+      ok: true,
+      detail,
+      opened,
+      source,
+      validCount: rec.validCount,
+      expiredCount: rec.expiredCount,
+      rescuedCount: rec.rescuedCount,
+      onlineEmails: onlineAll,
+      expiredEmails: expiredAll,
+      unmanagedEmails: unmanagedOnline,
+      accounts: proto.accounts,
+      keepOpen: true
+    };
   }
 
   /**
