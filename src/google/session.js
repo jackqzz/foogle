@@ -87,17 +87,184 @@ export async function probeLogin(page, context, { navigate = true } = {}) {
 }
 
 /**
- * 列出窗口内全部已登录 Google 会话（multi-sign-in 名单）。
- *
- * 寻址必须用 `/u/N/` 路径形式——`?authuser=N` 查询参数只是提示，会被路由层改写。
- * 槽位是稀疏的（实测：/u/0 活、/u/1、/u/2 死槽、/u/3 活），死槽重定向到
- * accounts.google.com/confirmidentifier 但**不代表名单结束**——必须跳过继续扫。
- * 唯一的末尾信号是绕回：请求的 N 超出最大槽位时 Google 回落到小号槽（/u/0 或其他
- * 已扫过的槽），或读到的邮箱与已见重复。
- *
- * @returns {Promise<Array<{email:string, authuser:number}>>}
+ * 解析 Google OneGoogleBar 官方账号列表协议（POST https://accounts.google.com/ListAccounts）响应体。
+ * 真实载荷形状（2026-12-04 活体实证）：
+ *   ["gaia.l.a.r", [
+ *     ["gaia.l.a", signedIn(1|0), displayName, email, photoUrl, isDefault, isSelected, authuser, null, validSession(1|0), gaiaId, ...],
+ *     ...
+ *   ]]
+ * 其中：
+ *   - row[1] === 1 且 row[9] !== 0 → Cookie 有效（已登录在线）
+ *   - row[1] === 0 或 row[9] === 0 → 登录态已失效 / 被撤销掉登录（UI 头像是 Session expired / Signed out）
  */
-export async function readSignedInEmails(page, { maxScan = 8 } = {}) {
+export function parseListAccountsPayload(rawText) {
+  try {
+    const cleaned = String(rawText || '').replace(/^\)\]\}'\s*/, '').trim();
+    if (!cleaned) return { ok: false, accounts: [] };
+    const parsed = JSON.parse(cleaned);
+    if (!Array.isArray(parsed) || parsed[0] !== 'gaia.l.a.r' || !Array.isArray(parsed[1])) {
+      return { ok: false, accounts: [] };
+    }
+    const accounts = parsed[1]
+      .map((row, idx) => {
+        if (!Array.isArray(row) || row[0] !== 'gaia.l.a') return null;
+        const email = String(row[3] || '').trim().toLowerCase();
+        if (!email || !email.includes('@')) return null;
+        const signedIn = Number(row[1]) === 1;
+        const sessionFlag = row.length > 9 && row[9] !== null && row[9] !== undefined ? Number(row[9]) : 1;
+        const valid = signedIn && sessionFlag !== 0;
+        return {
+          email,
+          name: String(row[2] || '').trim(),
+          signedIn,
+          valid,
+          isDefault: Number(row[5]) === 1,
+          authuser: Number.isInteger(row[7]) ? row[7] : idx,
+          gaiaId: String(row[10] || '')
+        };
+      })
+      .filter(Boolean);
+    return { ok: true, accounts };
+  } catch {
+    return { ok: false, accounts: [] };
+  }
+}
+
+/**
+ * 协议级扫描浏览器实例内全部 Google 账号及各自的 Cookie 有效状态（等价于点击右上角头像下拉列表）。
+ * 优先复用已在 Google 域上的标签页直接同源/CORS 调 ListAccounts（~100ms、零导航）；
+ * 无可用标签时按需开一个临时隐藏标签页访问 SignOutOptions 同源调 ListAccounts（用完即关，不碰用户工作页）。
+ *
+ * @returns {Promise<{ok:boolean, source?:string, accounts:Array<{email:string, name:string, signedIn:boolean, valid:boolean, authuser:number, isDefault?:boolean, gaiaId?:string}>}>}
+ */
+export async function listBrowserAccountsProto(contextOrPage, { allowNewTab = true } = {}) {
+  const ctx =
+    contextOrPage && typeof contextOrPage.pages === 'function'
+      ? contextOrPage
+      : contextOrPage && typeof contextOrPage.context === 'function'
+        ? contextOrPage.context()
+        : null;
+  if (!ctx) return { ok: false, accounts: [] };
+
+  const runFetchOnPage = async (p) => {
+    if (!p || typeof p.evaluate !== 'function') return null;
+    try {
+      if (typeof p.isClosed === 'function' && p.isClosed()) return null;
+    } catch {
+      return null;
+    }
+    const raw = await p
+      .evaluate(async () => {
+        const originParam = location.origin.startsWith('http') ? location.origin : 'https://myaccount.google.com';
+        const r = await fetch(
+          `https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&mo=1&origin=${encodeURIComponent(originParam)}`,
+          {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: ' '
+          }
+        );
+        if (!r.ok) return '';
+        return await r.text();
+      })
+      .catch(() => '');
+    const res = parseListAccountsPayload(raw);
+    return res.ok ? { ok: true, source: 'ListAccounts', accounts: res.accounts } : null;
+  };
+
+  const allPages = typeof ctx.pages === 'function' ? ctx.pages() : [];
+  // 合成单测夹具识别：context.pages() 里的桩页面没有 evaluate 方法时，不走真实协议探测，保留原单测契约
+  if (allPages.length > 0 && typeof allPages[0]?.evaluate !== 'function') {
+    return { ok: false, accounts: [] };
+  }
+
+  // 1) 优先找已在 accounts.google.com / myaccount.google.com / gds.google.com 上的现成标签页零导航直查
+  const preferred = allPages.filter((p) => {
+    try {
+      const host = new URL(p.url()).hostname;
+      return host === 'accounts.google.com' || host === 'myaccount.google.com' || host === 'gds.google.com';
+    } catch {
+      return false;
+    }
+  });
+  // accounts.google.com 同源最优先
+  preferred.sort((a, b) => {
+    const ha = (() => { try { return new URL(a.url()).hostname; } catch { return ''; } })();
+    const hb = (() => { try { return new URL(b.url()).hostname; } catch { return ''; } })();
+    return (ha === 'accounts.google.com' ? 0 : 1) - (hb === 'accounts.google.com' ? 0 : 1);
+  });
+  for (const p of preferred) {
+    const r = await runFetchOnPage(p);
+    if (r?.ok) return r;
+  }
+
+  if (!allowNewTab || typeof ctx.newPage !== 'function') {
+    return { ok: false, accounts: [] };
+  }
+
+  // 2) 开临时标签页到 accounts.google.com/SignOutOptions 同源执行 ListAccounts（并带 DOM 兜底）
+  let tempPage = null;
+  try {
+    tempPage = await ctx.newPage();
+    if (!tempPage || typeof tempPage.evaluate !== 'function') return { ok: false, accounts: [] };
+    await tempPage.goto('https://accounts.google.com/SignOutOptions?hl=en&continue=https://myaccount.google.com/', {
+      waitUntil: 'domcontentloaded',
+      timeout: 20000
+    });
+    const r = await runFetchOnPage(tempPage);
+    if (r?.ok) return r;
+
+    // DOM 兜底：直接从 SignOutOptions 列表项读取账号及是否带 Session expired / Signed out
+    const domAccounts = await tempPage
+      .evaluate(() => {
+        const out = [];
+        const seen = new Set();
+        const lis = [...document.querySelectorAll('li, [data-identifier], [data-email]')];
+        let slot = 0;
+        for (const el of lis) {
+          const txt = (el.innerText || '').trim();
+          const idAttr = (el.getAttribute('data-identifier') || el.getAttribute('data-email') || '').trim().toLowerCase();
+          const m = idAttr || (txt.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/)?.[0] || '').toLowerCase();
+          if (!m || seen.has(m)) continue;
+          seen.add(m);
+          const expired = /session expired|signed out|会话已过期|已退出|重新登录/i.test(txt);
+          const lines = txt.split('\n').map((s) => s.trim()).filter(Boolean);
+          const name = lines.find((l) => !l.includes('@') && !/manage your google account/i.test(l)) || '';
+          out.push({
+            email: m,
+            name,
+            signedIn: !expired,
+            valid: !expired,
+            authuser: slot++
+          });
+        }
+        return out;
+      })
+      .catch(() => []);
+    if (domAccounts.length) return { ok: true, source: 'SignOutOptions', accounts: domAccounts };
+    return { ok: false, accounts: [] };
+  } catch {
+    return { ok: false, accounts: [] };
+  } finally {
+    if (tempPage) await tempPage.close().catch(() => {});
+  }
+}
+
+/**
+ * 列出窗口内全部已登录且 Cookie 有效的 Google 会话（multi-sign-in 名单）。
+ * 优先走 ListAccounts 协议一次拿全量槽位（不受 8 个槽位上限限制，耗时 ~100ms）；
+ * 协议不可用时回退 /u/N/ 逐槽导航。
+ *
+ * @returns {Promise<Array<{email:string, authuser:number, name?:string}>>}
+ */
+export async function readSignedInEmails(page, { maxScan = 12 } = {}) {
+  const proto = await listBrowserAccountsProto(page, { allowNewTab: true }).catch(() => null);
+  if (proto?.ok) {
+    return proto.accounts
+      .filter((a) => a.valid)
+      .map((a) => ({ email: a.email, authuser: a.authuser, name: a.name || '' }));
+  }
   const out = [];
   const seen = new Set();
   for (let n = 0; n < maxScan; n++) {

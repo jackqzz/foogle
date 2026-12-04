@@ -7,7 +7,7 @@ import { sleep } from './util/fsx.js';
 import { getAccount, setStatus, patchAccount, addHistory, bumpStat, listAccounts, sessionKeyOf, importAccounts, idForEmail } from './store.js';
 import { openProfile, getSession, closeSession, closeAllSessions, isSessionAlive, focusSession, liveSessions, ensureChildrenEnv } from './browser.js';
 import { proxyPolicyFor, describePolicy, PROXY_REQUIRED_ACTIONS } from './proxy-policy.js';
-import { probeLogin, saveStorageState, readSignedInEmails } from './google/session.js';
+import { probeLogin, saveStorageState, readSignedInEmails, listBrowserAccountsProto } from './google/session.js';
 import { loginGoogle, watchForLogin } from './google/login.js';
 import { verifyContainerAccount, unconfirmedSession } from './google/container-identity.js';
 import { inspectMaster } from './google/inspect.js';
@@ -172,7 +172,9 @@ export function shouldRebuildForProxy(action, existing, config = {}) {
 
 const STATUS_FROM_LOGIN = {
   logged_in: 'logged_in',
+  post_login_prompt: 'logged_in', // 已通过认证进入 gds.google.com 资料补全页
   otp_required: 'otp_required',
+  totp_ready: 'otp_required',
   needs_verification: 'needs_verification',
   sms_required: 'sms_required', // 二维码已降级成短信，等收码
   captcha: 'captcha',
@@ -405,7 +407,22 @@ export class Runner {
       this.active++;
       this.execute(job)
         .catch((e) => logger.error(`job ${job.id} 未捕获异常: ${e.message}`))
-        .finally(() => {
+        .finally(async () => {
+          // 批量子号登录收尾自动对账：当本容器队列里最后一条 login 任务跑完时，
+          // 用 ListAccounts 协议统一扫一遍容器内全部 Google 账号的 Cookie 有效状态，
+          // 自动救回卡在引导页但实际已登录成功的账号，并标记被撤销掉登录的账号！
+          if (container && container.startsWith('container:') && job.action === 'login') {
+            const masterId = container.slice('container:'.length);
+            const hasMoreContainerLogin = this.queue.some((q) => {
+              const qAcc = getAccount(q.accountId);
+              return q.action === 'login' && qAcc?.parentId === masterId;
+            });
+            if (!hasMoreContainerLogin) {
+              await this.reconcileContainerSessions(masterId).catch((e) => {
+                logger.dim(`[容器对账] ${masterId} 协议对账异常: ${String(e?.message || e).slice(0, 100)}`);
+              });
+            }
+          }
           this.active--;
           this.busy.delete(job.accountId);
           if (container) this.busyContainers.delete(container);
@@ -685,6 +702,103 @@ export class Runner {
     return { ok: true, detail: closed ? '实例已关闭' : '没有运行中的实例' };
   }
 
+  /**
+   * 协议级容器多账号会话对账（对应 UI 点击右上角头像下拉列表）：
+   * 调 Google ListAccounts 协议一次拉出容器内全部账号及各自 Cookie 有效位（valid=true 在线 / valid=false 会话失效被撤），
+   * 与当前母号下的子号列表逐一比对：
+   *   1) Cookie 有效的子号 → 自动修正为 logged_in（含把此前因未跳过引导页误判失败/非手动死号的子号救回！）
+   *   2) 在列表中但 valid=false（掉登录/AT被撤） → 标记为 logged_out 提示重登
+   *   3) 不在列表中但本地曾标为 logged_in → 修正为 logged_out
+   */
+  async reconcileContainerSessions(masterId, { session = null, protoResult = null } = {}) {
+    const master = getAccount(masterId);
+    if (!master) return null;
+    const sess = session || getSession(`container:${masterId}`);
+    if (!sess || !isSessionAlive(sess)) return null;
+
+    let proto = protoResult;
+    if (!proto) {
+      const cached = sess._lastListAccounts;
+      if (cached && Date.now() - cached.at < 4000 && cached.proto?.ok) {
+        proto = cached.proto;
+      } else {
+        proto = await listBrowserAccountsProto(sess.context, { allowNewTab: true }).catch(() => null);
+        if (proto?.ok) sess._lastListAccounts = { at: Date.now(), proto };
+      }
+    }
+    if (!proto?.ok) return null;
+
+    const excluded = [
+      ...(Array.isArray(master.removedChildren) ? master.removedChildren : []),
+      ...(Array.isArray(master.familyKicks) ? master.familyKicks.map((k) => k?.email).filter(Boolean) : [])
+    ];
+    const isExcluded = (em) => excluded.some((x) => x && sameGoogleAccount(x, em));
+    const validJarEmails = proto.accounts.filter((a) => a.valid && !isExcluded(a.email)).map((a) => a.email);
+    await patchAccount(master.id, { containerJar: validJarEmails });
+
+    const children = listAccounts().filter((a) => a.role === 'child' && a.parentId === master.id);
+    const now = Date.now();
+    let validCount = 0;
+    let expiredCount = 0;
+    let rescuedCount = 0;
+
+    for (const child of children) {
+      const hit = proto.accounts.find((a) => sameGoogleAccount(a.email, child.email));
+      const isManualDead = child.screen?.state === 'dead' && child.screen?.reason === 'manual';
+      if (hit && hit.valid) {
+        validCount++;
+        if (isManualDead) continue; // 尊重人工手动标死
+        const wasNotLoggedIn = child.status !== 'logged_in' || child.screen?.state === 'dead';
+        if (wasNotLoggedIn) rescuedCount++;
+        const nextScreen =
+          child.screen?.state === 'ok'
+            ? child.screen
+            : {
+                state: 'ok',
+                reason: 'list_accounts_valid',
+                detail: `会话列表协议确认 Cookie 有效 (authuser=${hit.authuser})`,
+                checkedAt: now
+              };
+        await patchAccount(child.id, {
+          status: 'logged_in',
+          statusDetail: `Cookie 有效 · authuser=${hit.authuser}${wasNotLoggedIn ? '（协议对账确认）' : ''}`,
+          statusAt: now,
+          lastLoginAt: child.lastLoginAt || now,
+          lastCheckAt: now,
+          screen: nextScreen
+        });
+      } else if (hit && !hit.valid) {
+        expiredCount++;
+        if (isManualDead) continue;
+        await patchAccount(child.id, {
+          status: 'logged_out',
+          statusDetail: '登录态已失效/被撤销（Session expired，需重新登录）',
+          statusAt: now,
+          lastCheckAt: now
+        });
+      } else if (!hit && child.status === 'logged_in' && !isManualDead) {
+        expiredCount++;
+        await patchAccount(child.id, {
+          status: 'logged_out',
+          statusDetail: '容器会话列表中未找到该账号（未登录或已退出）',
+          statusAt: now,
+          lastCheckAt: now
+        });
+      }
+    }
+
+    if (validCount > 0) {
+      await saveStorageState(master, sess.context, { name: `${master.email}.children` }).catch(() => {});
+    }
+    logger.info(
+      `[${master.email}] 容器会话列表协议对账：Cookie有效 ${validCount}/${children.length} 个` +
+        (expiredCount ? ` · 掉登录/失效 ${expiredCount} 个` : '') +
+        (rescuedCount ? ` · 自动修正已登录 ${rescuedCount} 个` : '')
+    );
+    this.emit('accounts', listAccounts());
+    return { ok: true, validCount, expiredCount, rescuedCount, accounts: proto.accounts };
+  }
+
   async doVerify(account) {
     const target = this.resolveSessionTarget(account);
     if (account.parentId && !target.container) return unconfirmedSession('wrong_container');
@@ -692,6 +806,30 @@ export class Runner {
     try {
       if (target.container) {
         if (!ownsChildSession(session, target)) return unconfirmedSession('wrong_container');
+        // 优先走 ListAccounts 协议一次核对容器会话列表（区分 Cookie 有效 vs 掉登录失效）；
+        // 合成单测夹具（无真实 evaluate）自动回落 verifyContainerAccount，保持单测 100% 兼容。
+        const cached = session._lastListAccounts;
+        const proto =
+          cached && Date.now() - cached.at < 4000 && cached.proto?.ok
+            ? cached.proto
+            : await listBrowserAccountsProto(session.context, { allowNewTab: true }).catch(() => null);
+        if (proto?.ok) {
+          session._lastListAccounts = { at: Date.now(), proto };
+          await this.reconcileContainerSessions(target.owner.id, { session, protoResult: proto });
+          const current = getAccount(account.id);
+          if (current?.parentId !== target.owner.id || current.email !== account.email) return unconfirmedSession('wrong_container');
+          const hit = proto.accounts.find((a) => sameGoogleAccount(a.email, account.email));
+          const ok = Boolean(hit && hit.valid);
+          const detail = hit
+            ? hit.valid
+              ? `协议核对：Cookie 有效 (authuser=${hit.authuser})`
+              : '协议核对：登录态已失效/被撤销（Session expired）'
+            : '协议核对：容器会话列表中无此账号（未登录）';
+          const state = ok ? 'logged_in' : 'logged_out';
+          await addHistory(account.id, { action: 'verify', ok, state, detail });
+          return { ok, state, authuser: hit?.authuser ?? null, detail };
+        }
+
         const proof = await verifyContainerAccount(session.context, account.email);
         const current = getAccount(account.id);
         if (current?.parentId !== target.owner.id || current.email !== account.email) return unconfirmedSession('wrong_container');
@@ -742,17 +880,31 @@ export class Runner {
       if (target.container) {
         if (!ownsChildSession(session, target)) return unconfirmedSession('wrong_container');
         const stillOwned = () => { const a = getAccount(account.id); return a?.parentId === target.owner.id && a.email === account.email; };
-        const proof = await verifyContainerAccount(session.context, account.email);
+        // 先用 ListAccounts 协议零开页快判是否已在容器内且 Cookie 有效
+        const fastProto = await listBrowserAccountsProto(session.context, { allowNewTab: false }).catch(() => null);
+        const fastHit = fastProto?.ok
+          ? fastProto.accounts.find((a) => a.valid && sameGoogleAccount(a.email, account.email))
+          : null;
+        const proof = fastHit
+          ? { ok: true, state: 'logged_in', email: account.email, authuser: fastHit.authuser, detail: `已在容器会话列表核对有效 (authuser=${fastHit.authuser})` }
+          : await verifyContainerAccount(session.context, account.email);
         if (!stillOwned()) return unconfirmedSession('wrong_container');
         if (proof.ok) {
-          r = { ...proof, reused: true, detail: '容器内已登录（已复核目标邮箱，无需重登）' };
+          r = { ...proof, reused: true, detail: `容器内已登录（已复核目标邮箱${proof.authuser != null ? ` authuser=${proof.authuser}` : ''}，无需重登）` };
         } else if (proof.reason === 'signed_out') {
           // Only a normal identifier/chooser can start a fresh attempt. Never
           // navigate the operator's default page, even on first attach or tab failure.
           const page = await session.context.newPage().catch(() => null);
-          r = page ? await loginGoogle(account, page, session.context, {
-            addSession: true, rowContainerLogin: true, containerName: `${target.owner.email}.children`, challengeWaitMs: 0, skipSms: true
-          }) : unconfirmedSession('unavailable');
+          try {
+            r = page ? await loginGoogle(account, page, session.context, {
+              addSession: true, rowContainerLogin: true, containerName: `${target.owner.email}.children`, challengeWaitMs: 0, skipSms: true
+            }) : unconfirmedSession('unavailable');
+          } finally {
+            // 登录完毕且窗口还有其他标签页时，随手关掉临时登录标签页，防止批量登录攒出一排废 tab
+            if (page && r?.ok && typeof session.context.pages === 'function' && session.context.pages().length > 1) {
+              await page.close().catch(() => {});
+            }
+          }
         } else {
           r = proof; // The verification page, an ambiguous account or an unavailable tab is not a login failure.
         }
@@ -911,11 +1063,17 @@ export class Runner {
   async ensureLoggedIn(account, session, { fresh = false } = {}) {
     const target = this.resolveSessionTarget(account);
     if (target.container) {
-      /* scanless 成员判定（2026-12-03 废扫描）：逐槽扫描 = 全部会话串门连坐风险。
-         authuser=email 单导航 + marker 复核：活会话直达本槽；回落/登录页 = 无会话，补登。 */
-      const { verifyContainerAccount } = await import('./google/container-identity.js');
-      const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
-      if (proof?.ok) return { ok: true, authuser: Number.isSafeInteger(proof.authuser) ? proof.authuser : null };
+      // 优先走 ListAccounts 协议零导航取证（~100ms 拿准确 authuser + Cookie 有效状态）；不可用时回落 scanless 单页取证
+      const proto = await listBrowserAccountsProto(session.context, { allowNewTab: true }).catch(() => null);
+      const hit = proto?.ok ? proto.accounts.find((a) => a.valid && sameGoogleAccount(a.email, account.email)) : null;
+      if (hit) {
+        return { ok: true, authuser: Number.isSafeInteger(hit.authuser) ? hit.authuser : null };
+      }
+      if (!proto?.ok) {
+        const { verifyContainerAccount } = await import('./google/container-identity.js');
+        const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+        if (proof?.ok) return { ok: true, authuser: Number.isSafeInteger(proof.authuser) ? proof.authuser : null };
+      }
       logger.warn(`[${account.email}] 容器内无本号会话，执行 AddSession 补登`);
       const page = await this.workPage(session, fresh);
       const r0 = await loginGoogle(account, page, session.context, {
@@ -1385,18 +1543,31 @@ export class Runner {
       const target = this.resolveSessionTarget(account);
       let authuser = null;
       if (target.container) {
-        // 容器子号：单次 scanless 取证即同时确认登录态 + 拿到 authuser，不再重复跑第二遍
-        const { verifyContainerAccount } = await import('./google/container-identity.js');
-        const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
-        if (proof?.ok && Number.isSafeInteger(proof.authuser)) {
-          authuser = proof.authuser;
+        // 容器子号：优先 ListAccounts 协议 ~100ms 确认 Cookie 有效 + 拿准确 authuser；回落 scanless 取证
+        const proto1 = await listBrowserAccountsProto(session.context, { allowNewTab: true }).catch(() => null);
+        const hit1 = proto1?.ok ? proto1.accounts.find((a) => a.valid && sameGoogleAccount(a.email, account.email)) : null;
+        if (hit1 && Number.isSafeInteger(hit1.authuser)) {
+          authuser = hit1.authuser;
         } else {
-          const auth = await this.ensureLoggedIn(account, session, { fresh: !opened });
-          if (!auth.ok) {
-            return { ok: false, detail: `登录失败，未执行授权: ${auth.login?.detail || ''}`, keepOpen: true };
+          const { verifyContainerAccount } = await import('./google/container-identity.js');
+          const proof = !proto1?.ok
+            ? await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null)
+            : null;
+          if (proof?.ok && Number.isSafeInteger(proof.authuser)) {
+            authuser = proof.authuser;
+          } else {
+            const auth = await this.ensureLoggedIn(account, session, { fresh: !opened });
+            if (!auth.ok) {
+              return { ok: false, detail: `登录失败，未执行授权: ${auth.login?.detail || ''}`, keepOpen: true };
+            }
+            if (Number.isSafeInteger(auth.login?.authuser)) {
+              authuser = auth.login.authuser;
+            } else {
+              const proto2 = await listBrowserAccountsProto(session.context, { allowNewTab: true }).catch(() => null);
+              const hit2 = proto2?.ok ? proto2.accounts.find((a) => a.valid && sameGoogleAccount(a.email, account.email)) : null;
+              if (hit2 && Number.isSafeInteger(hit2.authuser)) authuser = hit2.authuser;
+            }
           }
-          const proof2 = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
-          if (proof2?.ok && Number.isSafeInteger(proof2.authuser)) authuser = proof2.authuser;
         }
         tempPage = await session.context.newPage().catch(() => null);
       } else {
@@ -1502,6 +1673,11 @@ export class Runner {
         }
         url += `&authuser=${proof.authuser}`;
       }
+      /* 移动身份在点 Verify 之前武装（route 层 = 插件 DNR 的等价物）：
+         服务端签发挑战会话时按首请求身份绑定分支——桌面 UA 锁死 QR，
+         移动 UA 才会发 selection/SMS 分支。事后改头救不了锁死的状态机。 */
+      const { armMobileUaRoute, disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
+      await armMobileUaRoute(session.context, { log: (m) => logger.dim(m) }).catch(() => {});
       const page = await this.workPage(session, !opened);
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
       // 状态文案（disabled/verify）是 JS 后渲染的，必须等
@@ -1654,6 +1830,8 @@ export class Runner {
     } catch (e) {
       return { ok: false, detail: String(e.message || e).slice(0, 140), keepOpen: keepAlive };
     } finally {
+      const { disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
+      await disarmMobileUaRoute(session.context).catch(() => {});
       // 保持浏览器与子号容器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }

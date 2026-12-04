@@ -998,6 +998,65 @@ export default {
  */
 export const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1';
 
+/* ------------------------------------------------------------------ *
+ * 插件 DNR 层的 Playwright 等价物（2026-12-04：不依赖扩展的实现）。
+ *
+ * qr-sms-helper-edge 的 declarativeNetRequest 干两件事：accounts.google.com 全域
+ * 请求 UA 改 iPad + 删除 sec-ch-ua* 头。页面 JS 改不了请求头（forbidden headers），
+ * 但 Playwright context.route() 是浏览器自动化层特权——拦每个请求改头，与 DNR 同级
+ * 且更强（编程化、按上下文精确作用域，不需要 manifest）。
+ *
+ * 为什么必须在点 Verify 之前武装：服务端在签发挑战会话（TL 令牌）那一刻就把
+ * 状态机绑死在签发分支——桌面 UA 首请求 → QR 分支；移动 UA → uplevelingstep/
+ * selection 分支（带 SMS 选项）。签发后再改头是跟服务端锁死的状态机打架
+ * （"Something went wrong" 根源——S2 容器实证）。武装时机必须前置。
+ *
+ * 一致性三件套（缺的每一处都是机器人签名）：
+ *   ① route()    线上真头：UA→iPad Safari、删 sec-ch-ua*（Safari 本就不发 CH 头，删=一致）
+ *   ② addInitScript  JS 侧 navigator.userAgent/platform/maxTouchPoints/userAgentData
+ *   ③ 只作用 accounts.google.com——同插件 DNR 规则的作用域，不误伤其他域
+ * ------------------------------------------------------------------ */
+export async function armMobileUaRoute(context, { ua = IPAD_UA, log = () => {} } = {}) {
+  if (context.__mobileUaArmed) return context.__mobileUaArmed;
+  const handler = async (route) => {
+    try {
+      const req = route.request();
+      const headers = { ...req.headers() };
+      headers['user-agent'] = ua;
+      for (const k of Object.keys(headers)) {
+        if (/^sec-ch-ua/i.test(k)) delete headers[k];
+      }
+      await route.continue({ headers });
+    } catch {
+      await route.continue().catch(() => {});
+    }
+  };
+  await context.route(/(^|\.)accounts\.google\.com/i, handler).catch((e) => {
+    log(`移动身份路由挂载失败: ${String(e.message || e).slice(0, 60)}`);
+  });
+  // JS 侧一致性：navigator.* 必须和线上 UA 讲同一个故事（UA 说 Safari、userAgentData 却说 Chrome = 矛盾签名）
+  await context.addInitScript(({ ua: u }) => {
+    try {
+      Object.defineProperty(navigator, 'userAgent', { get: () => u, configurable: true });
+      Object.defineProperty(navigator, 'platform', { get: () => 'iPad', configurable: true });
+      Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5, configurable: true });
+      Object.defineProperty(navigator, 'userAgentData', { get: () => undefined, configurable: true });
+      Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.', configurable: true });
+    } catch {}
+  }, { ua }).catch(() => {});
+  context.__mobileUaArmed = async () => {
+    try { await context.unroute(/(^|\.)accounts\.google\.com/i, handler); } catch {}
+    context.__mobileUaArmed = null;
+  };
+  log('移动身份通道已武装（route 层 UA→iPad、sec-ch-ua* 已删 + navigator 侧对齐）');
+  return context.__mobileUaArmed;
+}
+
+/** 卸载移动身份（流程结束/失败后还原，避免污染同容器后续动作） */
+export async function disarmMobileUaRoute(context) {
+  if (typeof context.__mobileUaArmed === 'function') await context.__mobileUaArmed();
+}
+
 export async function armSmsChannel(context, challengePage, { log = () => {} } = {}) {
   // 1) QR 页提取 g.co 短链 code
   const qrUrl = await challengePage.evaluate(() => {
@@ -1035,7 +1094,7 @@ export async function armSmsChannel(context, challengePage, { log = () => {} } =
             || h2.match(/'ds:0'\s*:\s*\{id:'[^']+',request:\["([^"]+)"\]/)?.[1]
             || '';
       log.push(`tokens at=${!!at} dsh=${!!dsh} tl=${tl ? tl.slice(0, 8) + '…' : '空'}`);
-      if (!at || !dsh || !tl) return { fail: 'token 提取失败', log };
+      if (!at || !dsh) return { fail: 'token 提取失败', log }; // tl 新版不再下发——留空照常试 RPC
       // c) initiate
       const rpc = async (rpcid, payload, sp) => {
         const u = `https://accounts.google.com/devicephoneverification/_/DevicePhoneVerificationUi/data/batchexecute?rpcids=${rpcid}&source-path=${sp}&hl=en&tl=${encodeURIComponent(tl)}&rt=c`;

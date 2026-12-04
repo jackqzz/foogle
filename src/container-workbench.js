@@ -1,7 +1,8 @@
 import { pageText } from './google/common.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-import { readSignedInEmails } from './google/session.js';
+import { readSignedInEmails, listBrowserAccountsProto } from './google/session.js';
+import { sameGoogleAccount } from './util/gmail.js';
 
 /**
  * Cloud Shell 页面归类（cookie 态云健康判据，与 login 挑战页分类器同族）：
@@ -116,13 +117,11 @@ export async function pushShellPreamble(page, { rounds = 14, log = () => {} } = 
  *  uplevelingstep/selection → 点 "Verify your phone number"（可见时）
  *  challenge/iap/qrcode   → /challenge/iap?idv_xdevice=1 直跳原生收码页（实测验证） */
 async function downgradeChallengePage(ch, log) {
-  /* 2026-12-03 改版（用户实证指导）：插件在岗时走插件通道，不用我们的武装链。
-     插件的 declarativeNetRequest 全域 iPad UA + 删除 sec-ch-ua 头是 CDP 复制不了的
-     （UA 字符串能改，客户端提示头删不掉——自相矛盾=机器人签名，这可能就是纯 JS 链
-     武装成功但提交仍 [13] 的根源）。
-     优先级：① 选择页点第二项 SMS（用户明确指示：不点第一项 QR）
-             ② QR 页找插件注入面板按钮点它
-             ③ 插件不在岗才退化到自己的武装链兜底 */
+  /* 2026-12-04 改版：DNR 层已用 Playwright route() 等价实现（armMobileUaRoute，
+     在点 Verify 前武装）——删 sec-ch-ua* 头与 UA 改写都在浏览器网络层完成，
+     不再需要插件。余下优先级：① 选择页点第二项 SMS（用户明确指示：不点第一项 QR）
+             ② QR 页找插件注入面板按钮点它（有则顺手用，无也不依赖）
+             ③ 兜底 armSmsChannel 武装链（成功才跳 idv_xdevice，失败留 QR 如实报错） */
   const sleep2 = sleep;
   // 0) 命中原绑定手机号/原设备验证：立刻停手，不点击、不降级、不取号
   const initBound = detectBoundPhoneChallenge(ch.url(), await pageText(ch).catch(() => ''));
@@ -160,10 +159,17 @@ async function downgradeChallengePage(ch, log) {
     // ③ 插件不在岗——自己的武装链兜底
     log('插件面板未检测到，退化武装链');
     const { armSmsChannel, IPAD_UA } = await import('./google/qr-downgrade.js');
+    let armed = false;
     if (!ch.__smsArmed) {
       const arm = await armSmsChannel(ch.context(), ch, { log }).catch((e) => ({ ok: false, detail: String(e.message || e).slice(0, 60) }));
       ch.__smsArmed = true;
-      if (!arm?.ok) log(`武装链未成功（仍尝试跳转）: ${arm?.detail || '?'}`);
+      armed = Boolean(arm?.ok);
+      if (!armed) {
+        /* 服务端通道没武装成功时强跳 idv_xdevice 只是渲染出假表单——提交必弹
+           Something went wrong（S2 实证）。不跳，留 QR 页如实报失败。 */
+        log(`武装链未成功（不跳假表单）: ${arm?.detail || '?'}`);
+        return;
+      }
     }
     try {
       const cdp = await ch.context().newCDPSession(ch);
@@ -234,6 +240,9 @@ export async function runContainerStep({ action, email, context, confirm, log = 
   /* scanless 槽位发现：authuser=email 单导航 + marker 复核（逐槽扫描串门死号连坐，已废除）。
      ok → 带准确槽位；signed_out/其他 → null（无活会话） */
   const find = async () => {
+    const proto = await listBrowserAccountsProto(context, { allowNewTab: false }).catch(() => null);
+    const hit = proto?.ok ? proto.accounts.find((a) => a.valid && sameGoogleAccount(a.email, target)) : null;
+    if (hit && Number.isSafeInteger(hit.authuser) && hit.authuser >= 0) return { email: target, authuser: hit.authuser };
     const { verifyContainerAccount } = await import('./google/container-identity.js');
     const proof = await verifyContainerAccount(context, target);
     if (proof.ok && Number.isSafeInteger(proof.authuser) && proof.authuser >= 0) return { email: target, authuser: proof.authuser };
@@ -253,7 +262,11 @@ export async function runContainerStep({ action, email, context, confirm, log = 
     await page.bringToFront().catch(() => {});
     if (!login) {
       /* 机械前置自动化：ToS 勾选 + Start + provisioning + 点 Verify 门。
-         只有验证挑战本身交人工——同意条款这种事不该卡住等操作者。 */
+         只有验证挑战本身交人工——同意条款这种事不该卡住等操作者。
+         移动身份必须在点 Verify 之前武装：服务端在签发挑战会话瞬间绑定分支
+         （桌面 UA→QR 分支 / 移动 UA→selection 分支），事后改头是跟锁死的状态机打架。 */
+      const { armMobileUaRoute } = await import('./google/qr-downgrade.js');
+      await armMobileUaRoute(context, { log });
       const pre = await pushShellPreamble(page, { log });
       if (pre.disabled) return fail('Cloud Shell 已被 TOS 禁用');
       if (pre.clean) return { ok: true, state: 'clean', source: 'auto', detail: '无验证门，Cloud Shell 已可用' };
@@ -321,6 +334,8 @@ export async function runContainerStep({ action, email, context, confirm, log = 
     }
     return { ok: true, state: 'clean', source: 'operator', detail: '用户确认此账号的 Cloud Shell 终端已可用' };
   } finally {
+    const { disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
+    await disarmMobileUaRoute(context).catch(() => {});
     // 永不关闭容器的最后一个存活标签页（关掉唯一标签页会连带关闭整个 Chrome/Roxy 容器窗）
     const liveTabs =
       typeof context.pages === 'function'

@@ -214,7 +214,17 @@ export async function fillPhoneAndSubmit(page, phone, { dial = '', iso = '' } = 
   if (!field) return { ok: false, reason: '找不到手机号输入框' };
   const clicked = await clickFirst(page, SMS_SEL.next, { timeout: 8000, label: '提交手机号' });
   if (!clicked) return { ok: false, reason: '找不到提交按钮' };
-  await sleep(1200);
+  /* 服务端拒绝快速探测（S2 容器实证）：会话状态机没切到短信通道时，提交后
+     几秒内弹 "Something went wrong"——不检出就会误以为提交成功，
+     傻等 90 秒接码平台轮询直到超时退款，白白烧掉一个号的租借窗口。 */
+  for (let i = 0; i < 5; i++) {
+    await sleep(1200);
+    const txt = await pageText(page).catch(() => '');
+    if (/something went wrong|出错了|出现意外错误|try again/i.test(txt)) {
+      return { ok: false, reason: '提交手机号被服务端拒绝（Something went wrong，会话未在短信通道）' };
+    }
+    if (await waitAny(page, SMS_SEL.codeInput, { timeout: 400 })) break; // 已进验证码页 = 提交被接受
+  }
   return { ok: true, value };
 }
 

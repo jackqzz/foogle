@@ -5,7 +5,7 @@ import { sleep, ensureDir, stamp, writeJsonAtomic } from '../util/fsx.js';
 import { logger } from '../util/log.js';
 import { secretFromUri, totpRemaining, describe, candidates } from '../totp.js';
 import { clickFirst, fillFirst, goto, pageText, waitAny, hasText, dismissPrompts, shot, dumpDom } from './common.js';
-import { probeLogin, cookieFingerprint, saveStorageState, logoutGoogle, readSignedInEmail, readSignedInEmails } from './session.js';
+import { probeLogin, cookieFingerprint, saveStorageState, logoutGoogle, readSignedInEmail, readSignedInEmails, listBrowserAccountsProto } from './session.js';
 import { verifyContainerAccount, unconfirmedSession } from './container-identity.js';
 import { downgradeQr, isQrChallengeUrl } from './qr-downgrade.js';
 import { runSmsVerification } from './sms-verify.js';
@@ -222,6 +222,9 @@ function classify(rawUrl, text, domHint) {
 
   // 1) 已登录
   if (/(^|\.)myaccount\.google\.com$/.test(host)) return { state: 'logged_in' };
+  // Google 登录后资料补全页（gds.google.com：设置手机号 recoveryoptions / 家庭住址 homeaddress 等）：
+  // 落在该域说明凭据与 2FA 已通过，必须交给跳过逻辑（Cancel/Skip/Not now）或会话协议复核，绝不能误判成验证墙判死！
+  if (/(^|\.)gds\.google\.com$/.test(host)) return { state: 'post_login_prompt' };
 
   // 2) 未登录访问 myaccount 实测不会停在 myaccount 域，而是 302 到营销页
   //   https://myaccount.google.com/  ->  https://www.google.com/account/about/?hl=zh-CN
@@ -293,21 +296,51 @@ function classify(rawUrl, text, domHint) {
  *  选择器必须用文本 Walker 找 jsaction 祖先；②playwright locator.click 的 actionability 检查
  *  在这类页面上卡死超时——必须用裸鼠标事件序列按坐标点（现场实证命中）。
  *  每轮点一个等 1.4s，直到没有为止。返回点击次数。 */
-export async function pumpSkipButtons(page, { rounds = 8, log = () => {} } = {}) {
-  const PHRASES = ['not now', 'skip', '以后再说', '暂不', '跳过', 'no thanks', '不用了'];
+export async function pumpSkipButtons(page, { rounds = 8, allowCancel = false, log = () => {} } = {}) {
+  const basePhrases = [
+    'skip',
+    'not now',
+    'no thanks',
+    'maybe later',
+    'remind me later',
+    'do this later',
+    "i'll do this later",
+    'ask me later',
+    '跳过',
+    '暂不',
+    '以后再说',
+    '不用了',
+    '稍后',
+    '稍后再说',
+    '暂不设置',
+    '以后设置'
+  ];
+  const PHRASES = allowCancel ? ['skip', 'cancel', 'not now', '跳过', '取消', ...basePhrases] : basePhrases;
   let clicks = 0;
   for (let i = 0; i < rounds; i++) {
     const box = await page.evaluate((phrases) => {
+      const set = new Set(phrases.map((p) => p.toLowerCase()));
+      const tryEl = (el, text) => {
+        if (!el || el.offsetParent === null) return null;
+        el.scrollIntoView({ block: 'center' });
+        const r = el.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8) return null;
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2, text };
+      };
+      // 先扫按钮/链接自身的完整文案与 aria-label（兼容内部嵌套多级 span 的 Material 按钮）
+      for (const el of document.querySelectorAll('button, [role="button"], a[role="button"], [jsaction]')) {
+        const label = ((el.innerText || el.textContent || '').trim() || (el.getAttribute('aria-label') || '').trim()).toLowerCase();
+        if (!set.has(label)) continue;
+        const hit = tryEl(el, label);
+        if (hit) return hit;
+      }
       const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       while (w.nextNode()) {
         const t = (w.currentNode.textContent || '').trim().toLowerCase();
-        if (!phrases.includes(t)) continue;
+        if (!set.has(t)) continue;
         const el = w.currentNode.parentElement.closest('[jsaction],button,[role="button"],a') || w.currentNode.parentElement;
-        if (!el || el.offsetParent === null) continue;
-        el.scrollIntoView({ block: 'center' });
-        const r = el.getBoundingClientRect();
-        if (r.width < 8 || r.height < 8) continue;
-        return { x: r.x + r.width / 2, y: r.y + r.height / 2, text: t };
+        const hit = tryEl(el, t);
+        if (hit) return hit;
       }
       return null;
     }, PHRASES).catch(() => null);
@@ -496,16 +529,22 @@ export function finalizeSuccess(page, context, account, outcome, fopts = {}) {
 async function doFinalizeSuccess(page, context, account, outcome, fopts = {}) {
   /* 成功收尾前先泵跳过：selfie/passkey 等推销页出现在 myaccount 域（登录已判成功、轮询退出）之后，
      循环里的点击够不到——在这里统一补点，点到没有为止再复核落盘。 */
-  if (page) await pumpSkipButtons(page, { rounds: 8, log: (m2) => logger.step(`[${account.email}] ${m2}`) }).catch(() => 0);
+  if (page) await pumpSkipButtons(page, { rounds: 8, allowCancel: true, log: (m2) => logger.step(`[${account.email}] ${m2}`) }).catch(() => 0);
   const payload = { ...(outcome || {}) };
 
   let post = { loggedIn: false, email: '', cookies: 0 };
   if (fopts.container && fopts.rowContainerLogin) {
-    // Verify a successful landing independently, without redirecting the login
-    // tab to the default account. A shared cookie or partial roster is not proof.
-    const proof = await verifyContainerAccount(context, account.email);
-    if (!proof.ok) return proof;
-    payload.authuser = proof.authuser;
+    // 优先走 ListAccounts 协议核对本号是否已在容器内且 Cookie 有效（~100ms、免受 gds.google.com 引导页干扰）；
+    // 合成单测或协议未返回时回落 verifyContainerAccount 保持完整兼容。
+    const proto = await listBrowserAccountsProto(context, { allowNewTab: false }).catch(() => null);
+    const protoHit = proto?.ok ? proto.accounts.find((a) => a.valid && sameGoogleAccount(a.email, account.email)) : null;
+    if (protoHit) {
+      payload.authuser = protoHit.authuser;
+    } else {
+      const proof = await verifyContainerAccount(context, account.email);
+      if (!proof.ok) return proof;
+      payload.authuser = proof.authuser;
+    }
   } else {
     try {
       await dismissPrompts(page, 2);
@@ -1246,12 +1285,23 @@ async function loginGoogleInner(account, page, context, opts = {}) {
       break;
     }
 
-    /* 暴力跳过（最高优先，用户旨意）：见 Not now 就点，不管在什么页。
-       守卫：凭据输入页（密码/TOTP 框可见）不点。 */
+    /* 暴力跳过（最高优先）：见 Skip / Cancel / Not now 就点。
+       守卫：凭据输入页（密码/TOTP 框可见）不点；仅在离开登录挑战页（如进入 gds.google.com 设置手机号/家庭住址、speedbump 等）时放开 Cancel/取消。 */
     {
+      const curU = page.url() || '';
+      const curHost = parseUrl(curU)?.hostname || '';
       const onCredPage = (await page.locator('input[type="password"]:visible, input[name="totpPin"]:visible').count().catch(() => 0)) > 0;
+      const isSigninOrChallenge =
+        curHost === 'accounts.google.com' &&
+        /\/(?:signin\/(?:v\d+\/)?identifier|challenge\/|ServiceLogin)/i.test(curU) &&
+        !/\/speedbump\/|\/interstitials\//i.test(curU);
+      const allowCancel = !isSigninOrChallenge || state?.state === 'post_login_prompt' || /(^|\.)gds\.google\.com$/i.test(curHost);
       if (!onCredPage) {
-        const n = await pumpSkipButtons(page, { rounds: 1, log: (m) => logger.step(`[${account.email}] ${m}`) });
+        const n = await pumpSkipButtons(page, {
+          rounds: 2,
+          allowCancel,
+          log: (m) => logger.step(`[${account.email}] ${m}`)
+        });
         if (n) { deadline = Date.now() + stepTimeout; continue; }
       }
     }
@@ -1281,38 +1331,52 @@ async function loginGoogleInner(account, page, context, opts = {}) {
       }
     }
 
-    // speedbump 过渡页（/speedbump/passkeyenrollment 等）：登录成功后的推销页——
-    // passkey「Sign in faster」/ 人脸 / 恢复邮箱，全部可跳过。
-    // 分类器不认识这些页，不处理会熬到 unknown 超时。URL 判据可靠；
-    // 按路径去重点击（speedbump 会连出好几张，每张点一次「跳过」）。
-    if (/\/speedbump\/|selfie/i.test(page.url() || '')) {
+    // 登录后引导/资料补全页（/speedbump/passkeyenrollment、gds.google.com 设置手机号/恢复邮箱/家庭住址 等）：
+    // 扩展支持 Skip / Cancel / Not now / 跳过 / 取消；若遇到未知新引导页点不掉，直接走 ListAccounts 协议复核会话已生效即判成功！
+    if (/\/speedbump\/|\/interstitials\/|selfie/i.test(page.url() || '') || state?.state === 'post_login_prompt') {
       const bumpKey = (page.url() || '').split('?')[0];
       const tries = bumpTried.get(bumpKey) || 0;
       if (tries < 3) {
         bumpTried.set(bumpKey, tries + 1);
-        logger.step(`[${account.email}] speedbump 过渡页 → 跳过（${bumpKey.split('/').pop()}）`);
+        logger.step(`[${account.email}] 登录后引导页 → 尝试跳过/取消（${bumpKey.split('/').pop() || 'gds'}）`);
         const skipped = await clickFirst(
           page,
           [
-            'button:has-text("Not now")',
-            'button:has-text("以后再说")',
-            'button:has-text("暂不")',
             'button:has-text("Skip")',
+            'button:has-text("Cancel")',
+            'button:has-text("Not now")',
             'button:has-text("跳过")',
+            'button:has-text("取消")',
+            'button:has-text("暂不")',
+            'button:has-text("以后再说")',
             'button:has-text("No thanks")',
             'button:has-text("不用了")',
-            'button:has-text("以后再说")',
+            'button:has-text("Maybe later")',
+            'button:has-text("Remind me later")',
+            'button:has-text("稍后")',
+            '[role="button"]:has-text("Skip")',
+            '[role="button"]:has-text("Cancel")',
             '[role="button"]:has-text("Not now")',
-            '[role="button"]:has-text("Skip")'
+            '[role="button"]:has-text("跳过")',
+            '[role="button"]:has-text("取消")'
           ],
-          { timeout: 5000, label: 'speedbump 跳过' }
+          { timeout: 4500, label: '引导页跳过/取消' }
         );
         if (skipped) {
           await sleep(1500);
           deadline = Date.now() + stepTimeout;
           continue;
         }
-        logger.warn('  speedbump 页未命中跳过按钮，转常规轮询');
+      }
+      // 兜底：已在引导页且按钮未命中/连出新卡片时，直接用 ListAccounts 协议查本号 Cookie 是否已生效！
+      const protoNow = await listBrowserAccountsProto(context, { allowNewTab: true }).catch(() => null);
+      const validHit = protoNow?.ok
+        ? protoNow.accounts.find((a) => a.valid && sameGoogleAccount(a.email, account.email))
+        : null;
+      if (validHit) {
+        logger.ok(`[${account.email}] 虽停留在引导页（${bumpKey.split('/').pop() || 'gds'}），但协议确认账号 Cookie 已生效 (authuser=${validHit.authuser})`);
+        outcome = { state: 'logged_in', ok: true, authuser: validHit.authuser, detail: '登录成功（协议复核 Cookie 有效）' };
+        break;
       }
     }
     if (rowContainerLogin && ['captcha','qr_challenge'].includes(state?.state)) return { ok: false, state: state.state, detail: `命中人机/验证挑战（${state.state}），已停止自动化` };
@@ -1397,7 +1461,24 @@ async function loginGoogleInner(account, page, context, opts = {}) {
     }
 
     if (verifyPage && !totpField && !onSelection) {
-      if (rowContainerLogin) return { ok: false, state: 'needs_verification', detail: '命中验证页（needs_verification），已停止自动化' };
+      if (rowContainerLogin) {
+        // 容器子号退出前必做一次协议级 ListAccounts 复核：若其实已通过认证、仅卡在某张未知过渡页，绝不误判失败/判死！
+        const rescue = await listBrowserAccountsProto(context, { allowNewTab: true }).catch(() => null);
+        const rescueHit = rescue?.ok
+          ? rescue.accounts.find((a) => a.valid && sameGoogleAccount(a.email, account.email))
+          : null;
+        if (rescueHit) {
+          logger.ok(`[${account.email}] 页面疑似验证/引导页，但协议确认账号已登录且 Cookie 有效 (authuser=${rescueHit.authuser})`);
+          return finalizeSuccess(
+            page,
+            context,
+            account,
+            { state: 'logged_in', ok: true, authuser: rescueHit.authuser, detail: '登录成功（协议复核 Cookie 有效）' },
+            fopts
+          );
+        }
+        return { ok: false, state: 'needs_verification', detail: '命中验证页（needs_verification），已停止自动化' };
+      }
       // 验证页里可能挂着扫码二维码（g.co/verify 短链或 devicephoneverification/begin 直链）
       if (!qrTried && (await looksLikeQrChallenge(page))) {
         qrTried = true;
@@ -1484,6 +1565,25 @@ async function loginGoogleInner(account, page, context, opts = {}) {
     // 唯一的成功收尾实现，见 finalizeSuccess()。别再在这里内联一份 —— 内联版本一旦被
     // 提前 return 绕过，storageState 就不落盘（这就是那个 bug 的成因）。
     return finalizeSuccess(page, context, account, outcome, fopts);
+  }
+
+  // 终局兜底：凡非明确凭据/封号错误（如超时 unknown、误判 needs_verification 等），
+  // 在判败前走一次 ListAccounts 协议查浏览器当前账号列表——只要本号已在列表里且 Cookie 有效，即刻翻案为登录成功！
+  if (!['bad_password', 'no_account', 'suspended'].includes(outcome.state)) {
+    const rescue = await listBrowserAccountsProto(context, { allowNewTab: true }).catch(() => null);
+    const rescueHit = rescue?.ok
+      ? rescue.accounts.find((a) => a.valid && sameGoogleAccount(a.email, account.email))
+      : null;
+    if (rescueHit) {
+      logger.ok(`[${account.email}] 页面未跳回主页（${outcome.state}），但会话列表协议确认已登录有效 (authuser=${rescueHit.authuser})，自动修正为登录成功`);
+      return finalizeSuccess(
+        page,
+        context,
+        account,
+        { state: 'logged_in', ok: true, authuser: rescueHit.authuser, detail: '登录成功（会话列表协议复核有效）' },
+        fopts
+      );
+    }
   }
 
   await shot(page, account, `login-${outcome.state}`);

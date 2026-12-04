@@ -490,3 +490,108 @@ test('POST /api/accounts/remove-children removes selected children, blocks maste
   const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   assert.match(indexHtml, /data-batch="removechild"[^>]*data-ctx="child"[^>]*>移除子号<\/button>/);
 });
+
+test('parseListAccountsPayload, pumpSkipButtons, and reconcileContainerSessions rescue valid sessions and flag revoked sessions', async () => {
+  const { parseListAccountsPayload } = await import(pathToFileURL(path.join(tmp, 'src/google/session.js')));
+  const { pumpSkipButtons } = await import(pathToFileURL(path.join(tmp, 'src/google/login.js')));
+  const { patchAccount, importAccounts } = await import(pathToFileURL(path.join(tmp, 'src/store.js')));
+
+  // 1) 解析真实 ListAccounts 载荷：区分 Cookie 有效账号（含高槽位 authuser=8）与掉登录/被撤账号（row[1]=0 或 row[9]=0）
+  const rawPayload = `)]}'\n` + JSON.stringify([
+    'gaia.l.a.r',
+    [
+      ['gaia.l.a', 1, 'Active Six', 'a@example.test', 'https://photo', 0, 0, 6, null, 1, '10006'],
+      ['gaia.l.a', 0, 'Revoked B', 'b@example.test', 'https://photo', 0, 0, 7, null, 0, '10007'],
+      ['gaia.l.a', 1, 'Expired Nine', 'exp@example.test', 'https://photo', 0, 0, 8, null, 0, '10008']
+    ]
+  ]);
+  const parsed = parseListAccountsPayload(rawPayload);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.accounts.length, 3);
+  assert.deepEqual(
+    parsed.accounts.map((x) => ({ email: x.email, valid: x.valid, authuser: x.authuser })),
+    [
+      { email: 'a@example.test', valid: true, authuser: 6 },
+      { email: 'b@example.test', valid: false, authuser: 7 },
+      { email: 'exp@example.test', valid: false, authuser: 8 }
+    ]
+  );
+
+  // 2) reconcileContainerSessions：
+  //    - a 曾被过渡页误判成 dead(needs_verification)，但 ListAccounts 显示 valid=true → 自动救回 logged_in + screen.state='ok'
+  //    - b 原为 logged_in，但 ListAccounts 显示 valid=false（掉登录） → 自动标为 logged_out
+  //    - 手动标死的账号 manualDead 即使 valid=true 也不被覆盖
+  await importAccounts('manualdead@example.test----pass', { role: 'child', parentEmail: 'f@example.test' });
+  const mdAcc = (await request('GET', '/api/accounts?q=manualdead')).accounts[0];
+  await patchAccount('a', {
+    status: 'dead',
+    screen: { state: 'dead', reason: 'needs_verification', detail: '卡在设置手机号页', checkedAt: 1 }
+  });
+  await patchAccount('b', {
+    status: 'logged_in',
+    screen: { state: 'ok', reason: '', detail: '', checkedAt: 1 }
+  });
+  await patchAccount(mdAcc.id, {
+    status: 'dead',
+    screen: { state: 'dead', reason: 'manual', detail: '人工标死', checkedAt: 1 }
+  });
+
+  const fakeSess = {
+    kind: 'roxy',
+    sessionKey: 'container:f',
+    profileOwner: { id: 'f' },
+    context: {
+      pages: () => [{}],
+      cookies: async () => [{ name: 'SID', domain: '.google.com' }, { name: 'HSID', domain: '.google.com' }],
+      storageState: async () => ({ cookies: [], origins: [] })
+    },
+    page: { isClosed: () => false }
+  };
+  const protoWithManual = {
+    ok: true,
+    accounts: [
+      ...parsed.accounts,
+      { email: 'manualdead@example.test', name: 'MD', signedIn: true, valid: true, authuser: 9 }
+    ]
+  };
+  const rec = await runner.reconcileContainerSessions('f', { session: fakeSess, protoResult: protoWithManual });
+  assert.equal(rec.ok, true);
+  assert.equal(rec.rescuedCount, 1);
+
+  const accA = (await request('GET', '/api/accounts/a')).account;
+  assert.equal(accA.status, 'logged_in', '实际已登录的子号应从误判死号自动救回为 logged_in');
+  assert.equal(accA.screen?.state, 'ok');
+  assert.match(accA.statusDetail, /authuser=6/);
+
+  const accB = (await request('GET', '/api/accounts/b')).account;
+  assert.equal(accB.status, 'logged_out', 'AT/Cookie 被撤销的子号应自动标为 logged_out');
+
+  const accMD = (await request('GET', `/api/accounts/${mdAcc.id}`)).account;
+  assert.equal(accMD.status, 'dead', '人工手动标死的账号保持死号不变');
+
+  // 3) pumpSkipButtons：allowCancel=false 不点 Cancel；allowCancel=true 支持点击 Cancel / Skip / Not now
+  let clickedLabels = [];
+  const makeSkipPage = (btnText) => {
+    let visible = true;
+    return {
+      evaluate: async (fn, phrases) => {
+        if (!visible) return null;
+        const set = new Set(phrases.map((p) => p.toLowerCase()));
+        if (set.has(btnText.toLowerCase())) {
+          visible = false;
+          return { x: 20, y: 20, text: btnText.toLowerCase() };
+        }
+        return null;
+      },
+      mouse: {
+        async move() {},
+        async down() {},
+        async up() { clickedLabels.push(btnText); }
+      }
+    };
+  };
+  assert.equal(await pumpSkipButtons(makeSkipPage('Cancel'), { rounds: 1, allowCancel: false }), 0);
+  assert.equal(await pumpSkipButtons(makeSkipPage('Cancel'), { rounds: 1, allowCancel: true }), 1);
+  assert.equal(await pumpSkipButtons(makeSkipPage('Skip'), { rounds: 1, allowCancel: false }), 1);
+  assert.deepEqual(clickedLabels, ['Cancel', 'Skip']);
+});
