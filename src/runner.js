@@ -1691,6 +1691,9 @@ export class Runner {
       const { armMobileUaRoute, disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
       await armMobileUaRoute(session.context, { log: (m) => logger.dim(m) }).catch(() => {});
       const page = await this.workPage(session, !opened);
+      /* Emulation 是 per-page 的：workPage 拿到的可能是新 tab，必须显式补一次，
+         否则这条 tab 仍以桌面身份发首请求（挑战分支就按桌面签发了）。 */
+      await session.context.__mobileUaApply?.(page)?.catch?.(() => {});
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
       // 状态文案（disabled/verify）是 JS 后渲染的，必须等
       await sleep(8000);
@@ -1710,6 +1713,11 @@ export class Runner {
       return { ok: false, detail: String(e.message || e).slice(0, 140), keepOpen: keepAlive };
     } finally {
       // 保持浏览器常开供连续操作，仅响应显式关闭 / 全部停止
+      /* 但移动身份必须收：doCloudCheck 只借它「以移动身份看一眼是否还弹验证门」，
+         武装会作用在 context 上，不收就会让同容器后续的 login/family/payments
+         全部顶着 iPad UA 跑——Windows 环境配 Safari 身份是自相矛盾的指纹。 */
+      const { disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
+      await disarmMobileUaRoute(session.context).catch(() => {});
     }
   }
 
@@ -1734,7 +1742,16 @@ export class Runner {
         }
         url += `&authuser=${proof.authuser}`;
       }
+      /* 移动身份必须在打开 shell 页之前武装（route 层 = 插件 DNR 的等价物）。
+         服务端在签发 Cloud Shell 挑战会话的瞬间，就按「首请求身份」把状态机绑死分支：
+         桌面 UA → QR 分支；移动 UA → uplevelingstep/selection（带 SMS 选项）。
+         doCloudCheck 与容器人工流（runContainerStep）都已这么接，只有本函数此前漏了——
+         于是母号/独立号点 Verify 后照样落 QR，而且降级后 selection 页仍是桌面 UA，
+         压根没有 SMS 选项可点（这就是「武装成功也过不去」的真正断点）。 */
+      const { armMobileUaRoute, disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
+      await armMobileUaRoute(session.context, { log: (m) => logger.dim(m) }).catch(() => {});
       const page = await this.workPage(session, !opened);
+      await session.context.__mobileUaApply?.(page)?.catch?.(() => {});
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
       /* ToS/provisioning 阶段文案噪声大，等终态门出现。
          关键：welcome/ToS 页（I agree…Start Cloud Shell）与 provisioning（Cloud Shell is loading）

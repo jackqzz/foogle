@@ -258,15 +258,19 @@ export async function runContainerStep({ action, email, context, confirm, log = 
     const login = action === 'login';
     const url = login ? 'https://accounts.google.com/AddSession?continue=https%3A%2F%2Fmyaccount.google.com%2F'
       : `https://shell.cloud.google.com/?hl=en&authuser=${before.authuser}`;
+    /* 移动身份必须在**第一次导航之前**武装：Emulation 是 per-page 的，页已加载完再设只影响
+       之后的请求，而服务端是按「首请求身份」签发挑战分支的（桌面 → QR，移动 → selection）。
+       登录动作不武装（正常登录要桌面身份），只有 shellunlock 这条要用移动身份。 */
+    if (!login) {
+      const { armMobileUaRoute } = await import('./google/qr-downgrade.js');
+      await armMobileUaRoute(context, { log });
+      await context.__mobileUaApply?.(page)?.catch?.(() => {});
+    }
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
     await page.bringToFront().catch(() => {});
     if (!login) {
       /* 机械前置自动化：ToS 勾选 + Start + provisioning + 点 Verify 门。
-         只有验证挑战本身交人工——同意条款这种事不该卡住等操作者。
-         移动身份必须在点 Verify 之前武装：服务端在签发挑战会话瞬间绑定分支
-         （桌面 UA→QR 分支 / 移动 UA→selection 分支），事后改头是跟锁死的状态机打架。 */
-      const { armMobileUaRoute } = await import('./google/qr-downgrade.js');
-      await armMobileUaRoute(context, { log });
+         只有验证挑战本身交人工——同意条款这种事不该卡住等操作者。 */
       const pre = await pushShellPreamble(page, { log });
       if (pre.disabled) return fail('Cloud Shell 已被 TOS 禁用');
       if (pre.clean) return { ok: true, state: 'clean', source: 'auto', detail: '无验证门，Cloud Shell 已可用' };

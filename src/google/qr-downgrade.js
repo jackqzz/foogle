@@ -1018,37 +1018,94 @@ export const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKi
  * ------------------------------------------------------------------ */
 export async function armMobileUaRoute(context, { ua = IPAD_UA, log = () => {} } = {}) {
   if (context.__mobileUaArmed) return context.__mobileUaArmed;
-  const handler = async (route) => {
+
+  /* 实测修正（2026-12-04，AdsPower CDP 环境，独立测试环境 k1jqgx6y）：
+     —— 原实现用 context.route() 改头，两层都失效：
+        ① 正则 /(^|\.)accounts\.google\.com/i 匹配不上完整 URL（`https://accounts…` 前面是 `//`，
+           既不是行首也不是点），route 从来没拦到一条请求；
+        ② 就算改成 /accounts\.google\.com/i 拦住（page.route 实测命中 4 次），
+           route.continue({ headers }) 也改不动 user-agent / sec-ch-ua*——这些是浏览器网络栈
+           自己生成的头，Playwright 的路由层覆盖不了（实测请求头仍是 Windows + 11 个 CH）。
+     —— 真正等价 DNR 的是 Emulation 域：
+        Emulation.setUserAgentOverride(+userAgentMetadata) → 请求头 UA 变 iPad Safari，
+        CH 自动自洽成 platform="iOS" / mobile=?1 / model="iPad"（不用删，比插件删头更真）；
+        setDeviceMetricsOverride(mobile) + setTouchEmulationEnabled 管视口与触控。
+     —— 唯一没被 Emulation 覆盖的是 navigator.platform / maxTouchPoints / userAgentData，
+        由 addInitScript 补齐（context 级，对之后所有新文档生效）。
+     注意 Emulation 是 per-page 的，必须在新 tab 导航前 apply；
+     调用方可显式 `context.__mobileUaApply?.(page)`，这里也挂了 page 事件兜底。 */
+  await context.addInitScript(
+    ({ ua: u }) => {
+      try {
+        Object.defineProperty(navigator, 'userAgent', { get: () => u, configurable: true });
+        Object.defineProperty(navigator, 'platform', { get: () => 'iPad', configurable: true });
+        Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5, configurable: true });
+        Object.defineProperty(navigator, 'userAgentData', { get: () => undefined, configurable: true });
+        Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.', configurable: true });
+      } catch {}
+    },
+    { ua }
+  ).catch(() => {});
+
+  const apply = async (page) => {
+    if (!page || page.__mobileUaApplied) return;
+    page.__mobileUaApplied = true;
     try {
-      const req = route.request();
-      const headers = { ...req.headers() };
-      headers['user-agent'] = ua;
-      for (const k of Object.keys(headers)) {
-        if (/^sec-ch-ua/i.test(k)) delete headers[k];
-      }
-      await route.continue({ headers });
-    } catch {
-      await route.continue().catch(() => {});
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Emulation.setUserAgentOverride', {
+        userAgent: ua,
+        acceptLanguage: 'zh-CN,zh;q=0.9',
+        platform: 'iPad',
+        userAgentMetadata: {
+          brands: [],
+          fullVersion: '',
+          fullVersionList: [],
+          platform: 'iOS',
+          platformVersion: '16.6',
+          architecture: '',
+          model: 'iPad',
+          mobile: true,
+          bitness: '',
+          wow64: false,
+          formFactors: []
+        }
+      });
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 1024,
+        height: 1366,
+        deviceScaleFactor: 2,
+        mobile: true
+      });
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      page.__mobileUaCdp = cdp;
+    } catch (e) {
+      page.__mobileUaApplied = false;
+      log(`移动身份注入失败: ${String(e.message || e).slice(0, 80)}`);
     }
   };
-  await context.route(/(^|\.)accounts\.google\.com/i, handler).catch((e) => {
-    log(`移动身份路由挂载失败: ${String(e.message || e).slice(0, 60)}`);
-  });
-  // JS 侧一致性：navigator.* 必须和线上 UA 讲同一个故事（UA 说 Safari、userAgentData 却说 Chrome = 矛盾签名）
-  await context.addInitScript(({ ua: u }) => {
-    try {
-      Object.defineProperty(navigator, 'userAgent', { get: () => u, configurable: true });
-      Object.defineProperty(navigator, 'platform', { get: () => 'iPad', configurable: true });
-      Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5, configurable: true });
-      Object.defineProperty(navigator, 'userAgentData', { get: () => undefined, configurable: true });
-      Object.defineProperty(navigator, 'vendor', { get: () => 'Apple Computer, Inc.', configurable: true });
-    } catch {}
-  }, { ua }).catch(() => {});
-  context.__mobileUaArmed = async () => {
-    try { await context.unroute(/(^|\.)accounts\.google\.com/i, handler); } catch {}
-    context.__mobileUaArmed = null;
+  for (const p of context.pages()) await apply(p).catch(() => {});
+  const onPage = (p) => {
+    apply(p).catch(() => {});
   };
-  log('移动身份通道已武装（route 层 UA→iPad、sec-ch-ua* 已删 + navigator 侧对齐）');
+  context.on('page', onPage);
+  context.__mobileUaApply = apply;
+
+  context.__mobileUaArmed = async () => {
+    try {
+      context.off('page', onPage);
+    } catch {}
+    for (const p of context.pages()) {
+      const cdp = p.__mobileUaCdp;
+      delete p.__mobileUaApplied;
+      delete p.__mobileUaCdp;
+      if (!cdp) continue;
+      await cdp.send('Emulation.setUserAgentOverride', { userAgent: '' }).catch(() => {});
+      await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+    }
+    context.__mobileUaArmed = null;
+    context.__mobileUaApply = null;
+  };
+  log('移动身份通道已武装（Emulation UA→iPad Safari + CH 自洽 iOS + navigator 对齐）');
   return context.__mobileUaArmed;
 }
 
