@@ -19,6 +19,15 @@ import { detectBoundPhoneChallenge } from '../container-workbench.js';
 export const SMS_SEL = {
   // 选验证方式：短信 / 语音 / 身份验证器
   smsMethod: [
+    /* 阿语 selection 页实测（2026-12-04 mohamed 截图，hl=ar）两个选项是：
+       ① مسح رمز الاستجابة السريعة ضوئيًا  （扫码，我们不点）
+       ② تأكيد رقم الهاتف                  （确认电话号码 = 走 SMS，这是目标）
+       「رسالة نصية」只出现在**说明文案**里，不是选项标题——靠它匹配会点空。 */
+    'li:has-text("تأكيد رقم الهاتف")',
+    '[role="option"]:has-text("تأكيد رقم الهاتف")',
+    'div[role="link"]:has-text("تأكيد رقم الهاتف")',
+    'div[role="button"]:has-text("تأكيد رقم الهاتف")',
+    'li:has-text("تأكيد رقم")',
     'li:has-text("短信")',
     'li:has-text("SMS")',
     'li:has-text("رسالة نصية")',
@@ -50,16 +59,23 @@ export const SMS_SEL = {
   countryInput: ['input[type="text"][role="combobox"]', 'input[aria-label*="国家"]', 'input[aria-label*="Country" i]'],
   // 下一步 / 发送
   next: [
-    '#submit',
+    /* iap 流程里手机号页和验证码页是**两个不同的按钮 id**：
+       填号页 = #idvanyphoneNext，验证码页 = #idvanyphoneverifyNext（confirm 后）。
+       只补后者会让阿语/其它语言页在填号后点不到提交（实证：填号成功但按钮点不动）。 */
+    '#idvanyphoneNext button',
+    '#idvanyphoneNext > div > button',
+    '#idvanyphoneNext',
     '#idvanyphoneverifyNext button',
-    '#idvanyphoneverifyNext > div > button',
     '#idvanyphoneverifyNext',
+    '#submit',
     'button[type="submit"]',
     'button:has-text("下一步")',
     'button:has-text("Next")',
     'button:has-text("发送")',
     'button:has-text("Send")',
     'button:has-text("التالي")',
+    'button:has-text("إرسال")',
+    'div[role="button"]:has-text("التالي")',
     'div[role="button"]:has-text("下一步")'
   ],
   // 验证码输入（Google 常见为多格，也有单格）
@@ -123,7 +139,6 @@ const NEEDLE = {
     'G-',
     'تلقّي رمز',
     'إدخال الرمز',
-    'رمز تحقّق',
     'تم إرسال رسالة نصية'
   ],
   codeWrong: [
@@ -401,7 +416,15 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
         return { ok: false, state: 'page_closed', detail: '验证页面已关闭，停止取号', rounds };
       }
       /* 每轮开头重新定位步骤：method → 点短信；code（上一轮的残页）→ 退 phone */
-      const stepNow0 = await detectSmsStep(page);
+      let stepNow0 = await detectSmsStep(page);
+      /* 页面主体没渲染（selection 页 loading 卡住时 DOM 只剩页脚）：reload 一次再判。
+         不补这一步会直接进入取号→填号，撞「找不到手机号输入框」，白烧一个号（mohamed 实证）。 */
+      if (stepNow0.step === 'unknown' && /uplevelingstep|challenge\/iap/i.test(page.url())) {
+        logger.dim(`  [${tag}] 第 ${round} 轮开头页面主体未渲染（只剩页脚），reload 重试`);
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+        await sleep(2200);
+        stepNow0 = await detectSmsStep(page);
+      }
       const boundBefore = detectBoundPhoneChallenge(page.url(), stepNow0.text);
       if (boundBefore.matched) {
         logger.warn(`  [${tag}] 检测到原绑定手机号验证（${boundBefore.reason}），直接跳过不取号`);
@@ -565,6 +588,17 @@ export async function backToPhoneStep(page) {
     await sleep(900);
     if (ok((await detectSmsStep(page)).step)) return true;
   }
+  /* reload 优先于 goBack（2026-12-04 mohamed 实证）：
+     验证码页等码超时后，goBack 会退回 uplevelingstep/selection，而那一页此时
+     主体渲染不出来——DOM 里只剩页脚（معلومات إضافية…/تمرير لأسفل/المساعدة），
+     既没有短信选项也没有输入框，下一轮直接「找不到手机号输入框」白烧一个号。
+     reload 当前挑战页才是安全出口：它要么回到填号步，要么把 selection 重新拉一遍。 */
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+  await sleep(1200);
+  if (ok((await detectSmsStep(page)).step)) return true;
+  // selection 主体是异步渲染的，再给一轮时间（loading 条 `جارٍ التحميل` 走完）
+  await sleep(2500);
+  if (ok((await detectSmsStep(page)).step)) return true;
   await page.goBack({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
   await sleep(700);
   return ok((await detectSmsStep(page)).step);
