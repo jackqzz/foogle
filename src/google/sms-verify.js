@@ -358,6 +358,11 @@ export async function fillPhoneAndSubmit(page, phone, { dial = '', iso = '' } = 
     if (/didn'?t recognize the number|did not recognize the number|check the country and number/i.test(txt)) {
       return { ok: false, reason: "Google 不认识该号码（didn't recognize the number），立即换号" };
     }
+    /* 「验证次数过多」与上同类：共享号段被前人烧烂，重填同号毫无意义。
+       必须在快检窗内识别——漏出去就会对着废号空等满接码轮询再退款（用户实证）。 */
+    if (/used too many times|has been used too many|enter a different phone/i.test(txt)) {
+      return { ok: false, reason: '该号码已被 Google 用太多次（used too many times），立即换号' };
+    }
     if (await waitAny(page, SMS_SEL.codeInput, { timeout: 400 })) break; // 已进验证码页 = 提交被接受
   }
   return { ok: true, value };
@@ -407,7 +412,7 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
 
   const tag = account.email || 'account';
   const progress = opts.onProgress || (() => {});
-  const maxNumbers = Math.max(1, Number(opts.maxNumbers ?? cfg.maxNumbers ?? 2));
+  const maxNumbers = Math.max(1, Number(opts.maxNumbers ?? cfg.maxNumbers ?? 3));
   const codeTimeoutMs = Number(opts.codeTimeoutMs ?? cfg.codeTimeoutMs ?? 600000);
   const intervalMs = Number(opts.intervalMs ?? cfg.pollIntervalMs ?? 5000);
   const attemptsPerNumber = Math.max(1, Number(cfg.fillNumberAttempts || 1));
@@ -489,7 +494,7 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
         if (filled.ok) break;
         logger.warn(`  [${tag}] 填号失败(${i + 1}/${attemptsPerNumber}): ${filled.reason}`);
         // 号码本身被拒（不被识别 / 会话未切通道）：重填同一个号毫无意义，直接换号
-        if (/不认识该号码|Something went wrong/i.test(filled.reason || '')) break;
+        if (/不认识该号码|Something went wrong|用太多次/i.test(filled.reason || '')) break;
         await sleep(800);
       }
       if (!filled.ok) {
@@ -499,8 +504,18 @@ export async function runSmsVerification(page, account = {}, opts = {}) {
       }
 
       /* 填号后复核：Google 的两类号码拒绝都必须在「等码」之前收口，
-         否则会对着一个已经废掉的号空等满 codeTimeoutMs 再退款。 */
-      const rejectKind = await phoneRejection(page);
+         否则会对着一个已经废掉的号空等满 codeTimeoutMs 再退款。
+         拒绝文案是 batchexecute 回包后异步渲染的——一次性快照遇到慢服务端会漏，
+         短轮询覆盖慢半拍（fillPhoneAndSubmit 快检窗只兜住了它返回前已渲染的情形）。 */
+      let rejectKind = '';
+      for (let ri = 0; ri < 5 && !rejectKind; ri++) {
+        rejectKind = await phoneRejection(page);
+        if (!rejectKind) {
+          // 验证码输入框已出现 = 提交明确被接受，不必再等拒绝文案
+          if (await waitAny(page, SMS_SEL.codeInput, { timeout: 300 })) break;
+          await sleep(900);
+        }
+      }
       if (rejectKind === 'no_numbers') throw new Error('Google 拒绝该号码');
       if (rejectKind === 'used_too_many')
         throw new Error('该号码已被 Google 用太多次（used too many times），直接换号');
