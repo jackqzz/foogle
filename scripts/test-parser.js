@@ -296,7 +296,7 @@ check('2fa= 键值 + 分组写法', () => {
 });
 check('URL#SECRET 形态取密钥', () => {
   const r = parseImportLine(`x@gmail.com|pw|https://a.b/#${SECRET32}`);
-  assert.strictEqual(r.totp, SECRET32);
+  assert.strictEqual(r.totp, SECRET32.toUpperCase(), 'URL#SECRET 统一规范化大写 base32');
   assert.strictEqual(r.proxy, '', 'URL 不该被当代理');
   assert.strictEqual(r.password, 'pw');
 });
