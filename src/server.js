@@ -1599,6 +1599,17 @@ const server = http.createServer(async (req, res) => {
         files.push({ name: `antigravity-${acc.email}.json`, content: JSON.stringify(auth, null, 2) });
       }
       if (!files.length) return sendJson(res, 400, { ok: false, error: '没有可导出的账号', skipped });
+      /* 单文件不压 zip——直接返原文，前端直存 .json（用户裁决 2026-12-05：
+         就一个文件还套层压缩包，徒增一道解压工序） */
+      if (files.length === 1) {
+        return sendJson(res, 200, {
+          ok: true,
+          file: { name: files[0].name, content: files[0].content },
+          count: 1,
+          exported: files.map((f) => f.name),
+          skipped
+        });
+      }
       const zip = zipStore(files);
       return sendJson(res, 200, {
         ok: true,

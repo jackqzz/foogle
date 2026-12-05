@@ -2991,13 +2991,21 @@ function bind() {
     try {
       toast('正在导出 CPA 凭证（逐号刷新 access token）…', 'info', 2500);
       const r = await api('/api/export-cpa', { method: 'POST', body: { ids } });
-      const bin = atob(r.zip);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const blob = new Blob([bytes], { type: 'application/zip' });
+      /* 单文件直存 .json；多文件才 zip */
+      let blob, filename;
+      if (r.file) {
+        blob = new Blob([r.file.content], { type: 'application/json' });
+        filename = r.file.name;
+      } else {
+        const bin = atob(r.zip);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        blob = new Blob([bytes], { type: 'application/zip' });
+        filename = `cpa-antigravity-${r.count}.zip`;
+      }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `cpa-antigravity-${r.count}.zip`;
+      a.download = filename;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       const skipNote = r.skipped?.length ? `，跳过 ${r.skipped.length}（${r.skipped.map((x) => x.email.split('@')[0]).join('、')}）` : '';
