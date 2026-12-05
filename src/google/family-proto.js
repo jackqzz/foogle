@@ -10,8 +10,25 @@
 export async function inviteViaRpc(page, email, { authuser = 0, log = () => {} } = {}) {
   return page.evaluate(async ({ email, authuser }) => {
     const base = 'https://myaccount.google.com';
-    const details = await fetch(`${base}/u/${authuser}/family/details?hl=en`, { credentials: 'include' });
-    const html = await details.text();
+    const gmailCanon = (e) => {
+      const [local = '', domain = ''] = String(e || '').trim().toLowerCase().split('@');
+      const canonLocal = (domain === 'gmail.com' || domain === 'googlemail.com') ? local.replace(/\./g, '').replace(/\+.*$/, '') : local.replace(/\+.*$/, '');
+      return canonLocal + '@' + (domain === 'googlemail.com' ? 'gmail.com' : domain);
+    };
+    const fetchDetails = () => fetch(`${base}/u/${authuser}/family/details?hl=en`, { credentials: 'include' }).then((r) => r.text());
+    /* 邀请条目复核：details SSR 里 kind=i 的锚点，显示名=被邀请人邮箱（未入组无 profile 名） */
+    const scanInvitationFor = (html, target) => {
+      const pat = /href="family\/member\/i\/(-?\d+)"[^>]*>([\s\S]{1,600}?)<\/a>/g;
+      let m;
+      while ((m = pat.exec(html))) {
+        const text = m[2].replace(/<[^>]+>/g, '\n');
+        const emails = text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || [];
+        if (emails.some((em) => gmailCanon(em) === gmailCanon(target))) return { found: true, id: m[1] };
+      }
+      return { found: false };
+    };
+
+    const html = await fetchDetails();
     const at = html.match(/"SNlM0e":"([^"]+)"/)?.[1];
     const fSid = html.match(/"FdrFJe":"([^"]+)"/)?.[1];
     const bl = html.match(/"cfb2h":"([^"]+)"/)?.[1];
@@ -20,8 +37,7 @@ export async function inviteViaRpc(page, email, { authuser = 0, log = () => {} }
     const outer = [[['xN05r', JSON.stringify(inner), null, 'generic']]];
     const qs = new URLSearchParams({
       rpcids: 'xN05r', 'source-path': '/family/invitemembers',
-      'f.sid': fSid || '', bl: bl || '', hl: 'en',
-      'soc-app': '1', 'soc-platform': '1', 'soc-device': '2'
+      'f.sid': fSid || '', bl: bl || '', hl: 'en', 'soc-app': '1', 'soc-platform': '1', 'soc-device': '2'
     });
     const body = 'f.req=' + encodeURIComponent(JSON.stringify(outer)) + '&at=' + encodeURIComponent(at) + '&';
     const r = await fetch(`${base}/_/AccountSettingsUi/data/batchexecute?${qs}`, {
@@ -30,8 +46,49 @@ export async function inviteViaRpc(page, email, { authuser = 0, log = () => {} }
     });
     const text = await r.text();
     const errCode = text.match(/null,null,null,\[(\d+)\]/)?.[1];
-    const hasResult = /"wrb\.fr","xN05r","[^n]/.test(text);
-    return { ok: r.status === 200 && !errCode && hasResult, status: r.status, errCode, snippet: text.slice(0, 220) };
+
+    /* 200 ≠ 成功（2026-12-05 jcjhgb5664 实证）：失败也是 200+wrb.fr 非空载荷，
+       内层 per-email 结果码形如 [null,null,[["email",[39]]]]——[39]=服务端拒绝
+       （冷却/上限类），邀请根本没产生。双重判定：载荷解码 + 事后 entries 复核为权威。 */
+    let resultCode = '';
+    try {
+      const wm = text.match(/"wrb\.fr","xN05r","((?:[^"\\]|\\.)*)"/);
+      if (wm) {
+        const payload = JSON.parse(JSON.parse(`"${wm[1]}"`));
+        const rows = Array.isArray(payload?.[2]) ? payload[2] : [];
+        for (const row of rows) {
+          if (Array.isArray(row) && typeof row[0] === 'string' && gmailCanon(row[0]) === gmailCanon(email)) {
+            const codes = Array.isArray(row[1]) ? row[1].filter((x) => typeof x === 'number') : [];
+            if (codes.length) resultCode = String(codes[0]);
+          }
+        }
+      }
+    } catch { /* 解码失败不致命——复核扫描才是权威 */ }
+
+    /* 权威复核：邀请真产生 = details 出现该邮箱的 kind=i 锚点。
+       服务端传播有延迟，短轮询 3 拍（0.9s/1.8s/2.7s） */
+    let verified = false;
+    let inviteId = '';
+    for (const wait of [900, 900, 900]) {
+      await new Promise((res) => setTimeout(res, wait));
+      try {
+        const scan = scanInvitationFor(await fetchDetails(), email);
+        if (scan.found) { verified = true; inviteId = scan.id; break; }
+      } catch { /* 单拍失败继续 */ }
+    }
+
+    if (verified) {
+      return { ok: true, status: r.status, verified: true, inviteId, snippet: text.slice(0, 160) };
+    }
+    /* 未复核出邀请 = 失败——有结果码报结果码，没有给通用原因 */
+    const reason = errCode
+      ? `RPC errCode=${errCode}`
+      : resultCode
+        ? `服务端拒绝码=${resultCode}（邀请冷却/上限类限制，200 也是失败）`
+        : r.status !== 200
+          ? `HTTP ${r.status}`
+          : '邀请未生效（复核扫描无邀请条目，疑似冷却/限制）';
+    return { ok: false, status: r.status, errCode, resultCode, rejected: true, error: reason, snippet: text.slice(0, 200) };
   }, { email, authuser }).catch((e) => ({ ok: false, error: String(e.message || e).slice(0, 120) }));
 }
 

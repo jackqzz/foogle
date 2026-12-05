@@ -124,6 +124,15 @@
   "Member since X"=开通日；**续费日看同窗 YouTube Premium（同计费周期）**
 - evidence 数组留原文便于再校准；manage-membership 是懒加载 SPA 抓不到东西，别走那条路
 
+## 家庭邀请 xN05r 假成功坑（2026-12-05 jcjhgb5664 实证）
+
+**HTTP 200 + wrb.fr 非空载荷 ≠ 邀请成功**。服务端拒绝（冷却/上限类）也是 200，
+内层 per-email 结果码形如 `[null,null,[["email",[39]]]]`——`[39]`=拒绝码，
+邀请根本没产生。旧判定只查 200+非空，曾把拒绝判成已发出并误标子号 inviteState=sent。
+
+`inviteViaRpc` 双重判定：① 解 wrb.fr 双重编码载荷提 per-email 结果码（报错详情用）；
+② **权威复核**——发后短轮询 details SSR 找该邮箱的 kind=i 锚点，出现了才算真发出。
+复核协议：`listFamilyEntries` 同模式扫 `family/member/i/<id>` 锚点内的邮箱。
 ## 家庭成员移除 familyremove（2026-12-03 协议化）
 
 **协议优先**（`family-proto.js#removeMemberRpc`）：rpcids=`Csu7b`，inner=
