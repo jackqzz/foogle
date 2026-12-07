@@ -402,8 +402,19 @@ export class Runner {
     const accounts = new Map(listAccounts().map(a => [a.id, a]));
     /* 串行键（2026-12-07 池化补）：池子号无论有没有母号归属都按池容器串行——
        同池两个子号并发登录会互踩会话槽位。sessionKeyOf 自身已池路由，判定键即可。 */
-    const containerOf = (j) => (j.action === 'childenv' || j.action === 'containerscan') ? `container:${j.accountId}`
-      : (accounts.get(j.accountId)?.parentId || accounts.get(j.accountId)?.poolContainerId) ? sessionKeyOf(accounts.get(j.accountId)) : '';
+    const containerOf = (j) => {
+      /* childenv/containerscan 的 container:<accountId> 键覆写已废（2026-12-07 池化）：
+         扫描现在开的是池窗，必须按池键串行——否则扫描与登录同池互踩。
+         childenv 已退役（直接返回废止说明），统一走 sessionKeyOf。 */
+      const a = accounts.get(j.accountId);
+      if (!a) return '';
+      if (a.parentId || a.poolContainerId) return sessionKeyOf(a);
+      /* 未分配子号兜底串行（2026-12-07 惰性入池）：正常路径在提交前已预分配，
+         万一漏网（异常/直接调 submit）也绝不并发互踩——全部未分配子号共享一个键串行，
+         宁可保守不可撞窗。母号一窗一号无容器关系，不在此列。 */
+      if (a.role !== 'master') return 'pool:unassigned';
+      return '';
+    };
     while (this.queue.length && this.active < max) {
       const idx = this.queue.findIndex((j) => !this.busy.has(j.accountId) && !this.busyContainers.has(containerOf(j)));
       if (idx === -1) break;

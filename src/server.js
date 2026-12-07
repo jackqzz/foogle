@@ -517,34 +517,13 @@ const server = http.createServer(async (req, res) => {
          仅对本批新增（action=added）的子号生效——updated 是既有号重新导入，
          存储归属不动（已在母号容器的不会被静默拔走）。分配是异步的：
          超容开新 Roxy 窗要十几秒，不阻塞导入响应；结果走日志+SSE。 */
-      /* 子号恒定入池（2026-12-07 母号容器废除）：childStorage 选项废止，
-         保留参数兼容避免旧前端 400，但行为上子号别无选择只能进池 */
+      /* 惰性入池（2026-12-07 用户裁决）：导入【不分配】池容器——
+         容器是"登录会话的家"，没登录就不需要家。导入 20 个不该立刻建 2 窗占 2 代理，
+         因为登录+人机检测漏斗可能把它们缩水到 8 个（1 窗就够）。
+         分配发生在首次浏览器动作时（runner.ensureSession 无池自动入池兜底），
+         容量按活体填充，死号豁免规则保证漏斗收缩后不会虚占窗口。
+         childStorage 参数保留兼容但已无意义。 */
       const childStorage = 'pool';
-      if (!dryRun) {
-        const newChildIds = (result.items || [])
-          .filter((i) => i.role === 'child' && i.action === 'added')
-          .map((i) => idForEmail(i.email))
-          .filter(Boolean);
-        if (newChildIds.length) {
-          (async () => {
-            try {
-              const { assignChildrenToPool } = await import('./pool.js');
-              const rs = await assignChildrenToPool(newChildIds);
-              const okCount = rs.filter((x) => x.ok).length;
-              const poolNames = [...new Set(rs.filter((x) => x.ok).map((x) => x.poolName))];
-              logger[okCount === rs.length ? 'ok' : 'warn'](
-                `子号入池：${okCount}/${rs.length} 已分配${poolNames.length ? `（${poolNames.join('、')}）` : ''}` +
-                (okCount < rs.length ? `，失败 ${rs.length - okCount} 个` : '')
-              );
-              for (const x of rs.filter((x) => !x.ok)) {
-                logger.warn(`入池失败 ${(listAccounts().find((a) => a.id === x.id) || {}).email || x.id}: ${x.detail}`);
-              }
-            } catch (e) {
-              logger.warn(`子号入池分配异常（账号已入库不受影响）: ${String(e.message || e).slice(0, 120)}`);
-            }
-          })();
-        }
-      }
       // 导入不筛号：用户自证导入的都是活号；运行中撞人机会被 markScreenFromLogin 判死。
       return sendJson(res, 200, { ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childStorage });
     }
@@ -585,18 +564,8 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const created = result.added > 0;
-      /* 母号容器已废：纳管子号入池（异步），不再建母号 childrenProfileId 环境 */
-      if (created) {
-        (async () => {
-          try {
-            const { assignChildToPool } = await import('./pool.js');
-            const r = await assignChildToPool(childId);
-            if (r.ok) logger.info(`补充子号 ${email} 已入池 ${r.poolName}`);
-          } catch (e) {
-            logger.warn(`补充子号 ${email} 入池异常: ${String(e?.message || e).slice(0, 100)}`);
-          }
-        })();
-      }
+      /* 惰性入池（2026-12-07）：纳管不分配容器，首次浏览器动作时自动入池 */
+
       logger.ok(`补充子号资料: ${email} → ${master.email} 门下（${created ? '新建' : '更新'}，inviteState=joined）`);
       return sendJson(res, 200, { ok: true, created, updated: !created, accountId: childId, email });
     }
@@ -1505,6 +1474,19 @@ const server = http.createServer(async (req, res) => {
       const acc = getAccount(id);
       if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
 
+      /* 惰性入池执行点（单号动作）：同 /api/batch 的预分配语义——
+         浏览器动作=资源消耗点，赶在入队前分配保证串行键正确 */
+      if (ACTIONS.includes(action) && !['close', 'focus'].includes(action)
+          && acc.role !== 'master' && !acc.poolContainerId) {
+        try {
+          const { assignChildToPool } = await import('./pool.js');
+          const r = await assignChildToPool(acc.id);
+          if (r.ok) logger.info(`[${acc.email}] 已预分配池容器 ${r.poolName}`);
+        } catch (e) {
+          logger.warn(`[${acc.email}] 池预分配异常（ensureSession 还有兜底）: ${String(e?.message || e).slice(0, 100)}`);
+        }
+      }
+
       if (action === 'focus') {
         const ok = await focusSession(sessionKeyOf(acc));
         return sendJson(res, 200, { ok, detail: ok ? '已置前' : '该账号没有运行中的窗口' });
@@ -1715,6 +1697,22 @@ const server = http.createServer(async (req, res) => {
         targets = listAccounts({ status: body.status || undefined, q: body.q || undefined });
       }
       if (role) targets = filterByRole(targets, role);
+      /* 惰性入池的执行点（2026-12-07 用户裁决）：导入不分配，但浏览器动作是资源消耗点——
+         提交前把未入池的非母号账号预分配掉。必须赶在任务入队前：
+         串行键在派发时按 poolContainerId 解析，未分配子号键为空会并发互踩同池窗口。 */
+      if (!['close'].includes(action)) {
+        const unpooled = targets.filter((a) => a.role !== 'master' && !a.poolContainerId);
+        if (unpooled.length) {
+          try {
+            const { assignChildrenToPool } = await import('./pool.js');
+            const rs = await assignChildrenToPool(unpooled.map((a) => a.id));
+            const okCount = rs.filter((x) => x.ok).length;
+            if (okCount) logger.info(`批量${action}: ${okCount}/${rs.length} 个未入池子号已预分配池容器`);
+          } catch (e) {
+            logger.warn(`批量${action}: 池预分配异常（任务继续，ensureSession 还有兜底）: ${String(e?.message || e).slice(0, 100)}`);
+          }
+        }
+      }
       /* family 只能由母号发出，且只邀请明确选中的子号——绝不扩大成容器内全部子号。
          勾选子号 → 按母号分组，仅把选中的子号邮箱传入对应母号的 invitees；
          未勾子号且未传明确 invitees → 拒绝提交，避免误邀全容器。 */
