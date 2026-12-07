@@ -623,7 +623,17 @@ function accountCell(acc, kind, group) {
   const detail = detailText ? `<div class="detail" title="${esc(detailText)}">${esc(detailText)}</div>` : '';
   const tagRow = tags ? `<div class="acc-tags">${tags}</div>` : '';
 
-  return `<div class="acc-head">${lead}<span class="${emailCls}">${esc(acc.email)}</span>${headBadges}</div>${tagRow}${parentLine}${detail}`;
+  /* 行内凭据直显（2026-12-07 用户裁决）：邮箱点文本即复制，密码/2FA 按钮复制。
+     2FA 复用抽屉的 data-totp 契约（服务端现算验证码），密码为明文小字+复制钮。 */
+  const pwLine = acc.password
+    ? `<div class="acc-cred"><span class="cred-pw mono">${esc(acc.password)}</span><button class="btn mini copy cred-copy" data-copytext="${esc(acc.password)}" title="复制密码">复制</button>${
+        acc.hasTotp ? `<button class="btn mini copy cred-copy" data-totp="${esc(acc.id)}" title="生成当前 2FA 验证码并复制">2FA</button>` : ''
+      }</div>`
+    : acc.hasTotp
+      ? `<div class="acc-cred"><button class="btn mini copy cred-copy" data-totp="${esc(acc.id)}" title="生成当前 2FA 验证码并复制">2FA</button></div>`
+      : '';
+
+  return `<div class="acc-head">${lead}<span class="${emailCls} copyable" data-copytext="${esc(acc.email)}" title="点击复制邮箱">${esc(acc.email)}</span>${headBadges}</div>${pwLine}${tagRow}${parentLine}${detail}`;
 }
 
 /**
@@ -1231,6 +1241,16 @@ async function setAccountsDead(ids, dead = true) {
 
 /** 行与抽屉共用的动作分发：挂载/解绑/2FA/标死/数据动作统一走 data-* 契约 */
 function sharedActionClick(e) {
+  /* 通用文本复制（2026-12-07 行内凭据直显）：邮箱文本/密码钮都走这个契约 */
+  const cpText = e.target.closest('[data-copytext]');
+  if (cpText) {
+    const text = cpText.dataset.copytext || '';
+    navigator.clipboard.writeText(text).then(
+      () => toast(`已复制：${text.length > 40 ? text.slice(0, 40) + '…' : text}`, 'ok', 1500),
+      () => toast('复制失败（剪贴板权限）', 'error')
+    );
+    return;
+  }
   const bindRoxy = e.target.closest('button[data-open-bind-roxy]');
   if (bindRoxy) {
     openRoxyBindModal(bindRoxy.dataset.openBindRoxy);

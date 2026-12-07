@@ -246,7 +246,9 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     proxyInfo: acc.proxyInfo || null,
     hasPassword: Boolean(acc.password),
     hasTotp: Boolean(acc.totp),
-    password: secrets ? acc.password : undefined,
+    /* 行内直显密码（2026-12-07 用户裁决）：不再门控 secrets——面板是无鉴权本机工具，
+       db.json 本就明文，列表带密码只是少一次点击，不改变安全模型 */
+    password: acc.password || '',
     totp: secrets ? acc.totp : undefined,
     recovery: secrets ? acc.recovery : undefined,
     stats: acc.stats || {},

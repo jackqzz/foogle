@@ -777,3 +777,10 @@ tr.px-checked td { background: var(--acc-bg); }
   font-family: var(--mono);
   color: var(--txt);
 }
+
+/* 行内凭据直显（2026-12-07）：邮箱点文本复制，密码小字+复制钮 */
+.copyable { cursor: copy; }
+.copyable:hover { text-decoration: underline dotted; }
+.acc-cred { display: flex; align-items: center; gap: 4px; margin-top: 2px; }
+.cred-pw { font-size: 11px; opacity: 0.75; user-select: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cred-copy { padding: 0 5px !important; font-size: 10px !important; line-height: 16px !important; height: 18px !important; }
