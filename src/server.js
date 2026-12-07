@@ -27,7 +27,7 @@ import {
   setProxyInfo,
   bindProxyToAccount,
   sessionKeyOf
-} from './store.js';
+, getPoolContainer } from './store.js';
 import { runner, ACTIONS } from './runner.js';
 import { fingerprintFor, fingerprintSummary, chromeMajor } from './fingerprint.js';
 import { parseProxy, checkProxy, checkProxyGeo, maskProxy } from './proxy.js';
@@ -262,6 +262,8 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     role,
     parentId: acc.parentId || '',
     parentEmail,
+    poolContainerId: acc.poolContainerId || '', // 池容器归属（2026-12-07 池化）
+    poolContainerName: acc.poolContainerId ? (getPoolContainer(acc.poolContainerId)?.name || acc.poolContainerId) : '',
     childrenProfileId: acc.childrenProfileId || '', // 母号专属：子号容器环境 id（无=未建）
     childrenProfileName: acc.childrenProfileName || '', // 手动指定的 Roxy 窗口名称
     childrenProfileCustom: Boolean(acc.childrenProfileCustom),
@@ -523,8 +525,38 @@ const server = http.createServer(async (req, res) => {
           }
         }
       }
+      /* 子号入池分配（2026-12-07 池化，用户裁决：导入可选，默认进池）：
+         仅对本批新增（action=added）的子号生效——updated 是既有号重新导入，
+         存储归属不动（已在母号容器的不会被静默拔走）。分配是异步的：
+         超容开新 Roxy 窗要十几秒，不阻塞导入响应；结果走日志+SSE。 */
+      const childStorage = body.childStorage === 'master' ? 'master' : 'pool';
+      if (!dryRun && childStorage === 'pool') {
+        const newChildIds = (result.items || [])
+          .filter((i) => i.role === 'child' && i.action === 'added')
+          .map((i) => idForEmail(i.email))
+          .filter(Boolean);
+        if (newChildIds.length) {
+          (async () => {
+            try {
+              const { assignChildrenToPool } = await import('./pool.js');
+              const rs = await assignChildrenToPool(newChildIds);
+              const okCount = rs.filter((x) => x.ok).length;
+              const poolNames = [...new Set(rs.filter((x) => x.ok).map((x) => x.poolName))];
+              logger[okCount === rs.length ? 'ok' : 'warn'](
+                `子号入池：${okCount}/${rs.length} 已分配${poolNames.length ? `（${poolNames.join('、')}）` : ''}` +
+                (okCount < rs.length ? `，失败 ${rs.length - okCount} 个` : '')
+              );
+              for (const x of rs.filter((x) => !x.ok)) {
+                logger.warn(`入池失败 ${(listAccounts().find((a) => a.id === x.id) || {}).email || x.id}: ${x.detail}`);
+              }
+            } catch (e) {
+              logger.warn(`子号入池分配异常（账号已入库不受影响）: ${String(e.message || e).slice(0, 120)}`);
+            }
+          })();
+        }
+      }
       // 导入不筛号：用户自证导入的都是活号；运行中撞人机会被 markScreenFromLogin 判死。
-      return sendJson(res, 200, { ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childrenEnv });
+      return sendJson(res, 200, { ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childrenEnv, childStorage });
     }
 
     /* ---------------- 补充子号资料（家庭成员 → 纳管子号） ----------------
@@ -590,15 +622,22 @@ const server = http.createServer(async (req, res) => {
       const all = listAccounts();
       const out = { assigned: 0, exhausted: [], dead: [], checked: 0, reclaimed: 0, maxPerProxy: maxPer };
       const pool0 = listProxies().items;
+      /* 池化补丁（2026-12-07）：poolContainerId 在身的子号走池容器出口，
+         自己的 proxy 同样是死重，一并回收；分配侧同步排除。 */
       for (const acc of all) {
-        if (!(acc.role === 'child' && acc.parentId && acc.proxy)) continue;
+        if (!(acc.role === 'child' && (acc.parentId || acc.poolContainerId) && acc.proxy)) continue;
         const px = pool0.find((x) => x.url === acc.proxy);
         if (px && (await unassignProxy(px.id, acc.id))) out.reclaimed++;
       }
-      const accounts = all.filter((a) => !a.proxy && !(a.role === 'child' && a.parentId));
+      const accounts = all.filter((a) => !a.proxy && !(a.role === 'child' && (a.parentId || a.poolContainerId)));
       if (!accounts.length) return out;
       const pool = listProxies().items.sort((a, b) => a.addedAt - b.addedAt);
-      const counts = new Map(pool.map((x) => [x.id, x.assignedCount || 0]));
+      /* 池容器独占代理对账号侧视为占满（assignedTo 含 pool:<id> 即容器专用，
+         账号不再叠加——容器出口独立性是用户裁决的硬约束） */
+      const counts = new Map(pool.map((x) => [
+        x.id,
+        (x.assignedTo || []).some((id) => String(id).startsWith('pool:')) ? maxPer : (x.assignedCount || 0)
+      ]));
       const verdict = new Map(); // proxyId -> true/false（本次运行内的体检缓存）
       for (const acc of accounts) {
         let bound = false;
@@ -834,6 +873,51 @@ const server = http.createServer(async (req, res) => {
 
     /* ---------------- 批量编辑：角色 / 分组 / 标签 ---------------- */
     // 单条失败不影响其它，失败原因进 errors；dryRun 只算不写。
+    /* ---------------- 子号池容器集群（2026-12-07 池化） ---------------- */
+    if (method === 'GET' && p === '/api/pool') {
+      const { poolView } = await import('./pool.js');
+      return sendJson(res, 200, { ok: true, containers: poolView() });
+    }
+
+    /* 手动入池：勾选的子号分配池槽位（幂等，超容自动开新窗）。
+       用途：存量子号迁移 / 独立号入池 / 分配失败重试。 */
+    if (method === 'POST' && p === '/api/pool/assign') {
+      const body = await readBody(req);
+      const ids = Array.isArray(body.ids) ? body.ids.filter(Boolean) : [];
+      if (!ids.length) return sendJson(res, 400, { ok: false, error: '缺少 ids' });
+      const { assignChildrenToPool } = await import('./pool.js');
+      // 同步执行——建窗慢但结果要回执；前端配 loading 提示
+      const results = await assignChildrenToPool(ids);
+      const okCount = results.filter((x) => x.ok).length;
+      return sendJson(res, 200, {
+        ok: okCount > 0,
+        count: okCount,
+        total: results.length,
+        results: results.map((x) => ({
+          id: x.id,
+          ok: x.ok,
+          poolName: x.poolName || '',
+          detail: x.detail || ''
+        }))
+      });
+    }
+
+    /* 出池：清除子号的 poolContainerId（回落母号容器/独立窗旧模型）。不动会话本身。 */
+    if (method === 'POST' && p === '/api/pool/unassign') {
+      const body = await readBody(req);
+      const ids = Array.isArray(body.ids) ? body.ids.filter(Boolean) : [];
+      if (!ids.length) return sendJson(res, 400, { ok: false, error: '缺少 ids' });
+      let count = 0;
+      for (const id of ids) {
+        const acc = getAccount(id);
+        if (acc?.poolContainerId) {
+          await patchAccount(id, { poolContainerId: '' });
+          count++;
+        }
+      }
+      return sendJson(res, 200, { ok: true, count });
+    }
+
     if (method === 'POST' && p === '/api/accounts/batch-edit') {
       const body = await readBody(req);
       const ids = Array.isArray(body.ids) ? body.ids.filter(Boolean) : [];

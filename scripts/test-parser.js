@@ -39,7 +39,7 @@ process.env.GUGUGAGA_DB = DB_FILE;
 
 function useDb(accounts = {}) {
   fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
-  fs.writeFileSync(DB_FILE, JSON.stringify({ version: DB_VERSION, seq: 1, accounts, proxies: {} }), 'utf8');
+  fs.writeFileSync(DB_FILE, JSON.stringify({ version: DB_VERSION, seq: 1, accounts, proxies: {}, poolContainers: {} }), 'utf8');
 }
 function readDbFile() {
   try {

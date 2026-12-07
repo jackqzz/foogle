@@ -32,6 +32,7 @@
               <h2>账号管理</h2>
               <div class="page-actions">
                 <button class="btn ghost" id="btn-refresh">刷新</button>
+                <button class="btn ghost" id="btn-pool" title="子号池容器集群：不与母号绑定的独立窗口，容量 10/窗，超容自动新开">池容器</button>
                 <button class="btn ghost" id="btn-export">导出</button>
                 <button class="btn primary" id="btn-import">导入账号</button>
               </div>
@@ -368,6 +369,12 @@
                   <option value="login">登录</option>
                 </select>
               </label>
+              <label>子号存储位置（容量 10/窗，超容自动新开容器）
+                <select id="import-storage" class="input">
+                  <option value="pool" selected>池容器集群（推荐，不与母号绑定）</option>
+                  <option value="master">母号容器（旧模型）</option>
+                </select>
+              </label>
             </div>
             <div class="imp-foot">
               <span class="hint" id="import-preview"></span>
@@ -448,6 +455,24 @@
           <div class="modal-foot">
             <button class="btn ghost" data-close>关闭</button>
             <button class="btn primary" id="btn-export-copy">复制全部</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 池容器集群总览 -->
+    <div class="modal" id="modal-pool" hidden>
+      <div class="modal-box wide">
+        <div class="modal-head">
+          <h2>子号池容器集群</h2>
+          <button class="x" data-close>×</button>
+        </div>
+        <div class="modal-body">
+          <p class="hint">池容器 = 不与母号绑定的独立浏览器窗，专存子号会话；容量硬限 10/窗（Google 单浏览器登录上限），超容自动新开容器。容器内子号共享出口 IP，容器之间出口互异。子号分配母号只是组织关系，登录/解锁永远在池窗执行。</p>
+          <div id="pool-list"></div>
+          <div class="modal-foot">
+            <button class="btn ghost" data-close>关闭</button>
+            <button class="btn ghost" id="btn-pool-reload">刷新</button>
           </div>
         </div>
       </div>

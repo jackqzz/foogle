@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'foogle-agauth-'));
 process.env.GUGUGAGA_DB = path.join(tmpDir, 'db.json');
-fs.writeFileSync(process.env.GUGUGAGA_DB, JSON.stringify({ version: 2, seq: 1, accounts: {}, proxies: {} }));
+fs.writeFileSync(process.env.GUGUGAGA_DB, JSON.stringify({ version: 2, seq: 1, accounts: {}, proxies: {}, poolContainers: {} }));
 
 const { config } = await import('../src/config.js');
 config.artifactsDir = path.join(tmpDir, 'artifacts');

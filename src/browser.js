@@ -12,7 +12,7 @@ import { profileDirFor, patchAccount } from './store.js';
 // 指纹浏览器 provider 运行时挑选：显式 roxy 或已配 config.roxy 时走 roxy，否则 adspower。
 // 两个模块导出同名同语义接口（ads* 命名是历史遗留，勿按字面理解）。
 const isRemoteFpKind = (k) => k === 'roxy' || k === 'ads';
-async function fbProvider(requestedMode = '') {
+export async function fbProvider(requestedMode = '') {
   const useRoxy = requestedMode === 'roxy' || Boolean(config.roxy?.baseUrl && config.roxy?.apiKey);
   const mod = await import(useRoxy ? './roxy.js' : './adspower.js');
   return { mod, name: useRoxy ? 'roxy' : 'adspower', kind: useRoxy ? 'roxy' : 'ads' };
@@ -212,9 +212,14 @@ export function profileTarget(account, opts = {}) {
   const profileOwner = opts.profileOwner || account;
   const profileField = opts.profileField || 'adsProfileId';
   const sessionKey = opts.sessionKey || account.id;
-  const isContainer = profileField === 'childrenProfileId';
-  if (isContainer && (!opts.profileOwner || sessionKey !== `container:${profileOwner.id}`)) throw new Error('子号容器的会话键与母号不匹配');
-  return { profileOwner, profileField, sessionKey, isContainer };
+  /* 池容器（2026-12-07 池化）：sessionKey=pool:<poolId> 时 profileOwner 是池伪账号
+     （poolPseudoAccount，自带 dirId/proxy/fpSeed），容器语义与母号容器一致——
+     代理评估继承 owner、不触发母号禁扩展规则、命名走容器分支。 */
+  const isPool = String(sessionKey).startsWith('pool:');
+  const isContainer = profileField === 'childrenProfileId' || isPool;
+  if (profileField === 'childrenProfileId' && (!opts.profileOwner || sessionKey !== `container:${profileOwner.id}`)) throw new Error('子号容器的会话键与母号不匹配');
+  if (isPool && (!opts.profileOwner || !profileOwner.poolContainer)) throw new Error('池容器的会话键与池伪账号不匹配');
+  return { profileOwner, profileField, sessionKey, isContainer, isPool };
 }
 
 /**
@@ -230,7 +235,7 @@ export function shouldDisableExtensions(account, opts = {}, isContainer = false)
 
 export async function openProfile(account, opts = {}) {
   const { chromium } = await loadPlaywright();
-  const { profileOwner, profileField, sessionKey, isContainer } = profileTarget(account, opts);
+  const { profileOwner, profileField, sessionKey, isContainer, isPool } = profileTarget(account, opts);
   const fp = fingerprintFor(profileOwner);
   const headless = opts.headless ?? config.headless;
   let mode = String(opts.browserMode || config.browserMode || 'sidecar').toLowerCase();
@@ -365,6 +370,9 @@ export async function openProfile(account, opts = {}) {
        链式中继只给 Node 侧协议调用，不进环境配置。 */
     const effectiveProxy = profileOwner.proxy || '';
     let profileId = String(profileOwner[profileField] || '').trim();
+    if (!profileId && isPool) {
+      throw new Error(`池容器 ${sessionKey} 缺少 dirId（注册表损坏/分配未完成）——请重新分配池`);
+    }
     if (!profileId) {
       const created = await fb.adsCreateProfile({
         name: isContainer ? `${profileOwner.email} [children]` : account.email,

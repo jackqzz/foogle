@@ -21,7 +21,7 @@ beforeEach((t) => {
   t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected network call in offline test'); });
   const accounts = Object.fromEntries([['f', ''], ['e', ''], ['a', 'f'], ['b', 'f'], ['c', 'e']].map(([id, parentId]) =>
     [id, { id, role: parentId ? 'child' : 'master', parentId, email: `${id}@example.test` }]));
-  fs.writeFileSync(process.env.GUGUGAGA_DB, JSON.stringify({ version: 2, seq: 1, accounts, proxies: {} }));
+  fs.writeFileSync(process.env.GUGUGAGA_DB, JSON.stringify({ version: 2, seq: 1, accounts, proxies: {}, poolContainers: {} }));
 });
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 

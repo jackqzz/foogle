@@ -5,6 +5,8 @@ import { config } from './config.js';
 import { logger } from './util/log.js';
 import { sleep } from './util/fsx.js';
 import { getAccount, setStatus, patchAccount, addHistory, bumpStat, listAccounts, sessionKeyOf, importAccounts, idForEmail } from './store.js';
+import { getPoolContainer } from './store.js';
+import { poolPseudoAccount } from './pool.js';
 import { openProfile, getSession, closeSession, closeAllSessions, isSessionAlive, focusSession, liveSessions, ensureChildrenEnv } from './browser.js';
 import { proxyPolicyFor, describePolicy, PROXY_REQUIRED_ACTIONS } from './proxy-policy.js';
 import { probeLogin, saveStorageState, readSignedInEmails, listBrowserAccountsProto } from './google/session.js';
@@ -398,8 +400,10 @@ export class Runner {
     if (!this.queue.length || this.active >= max) return;
     // Resolve at dispatch, not submission: a child can be released/reparented while queued.
     const accounts = new Map(listAccounts().map(a => [a.id, a]));
+    /* 串行键（2026-12-07 池化补）：池子号无论有没有母号归属都按池容器串行——
+       同池两个子号并发登录会互踩会话槽位。sessionKeyOf 自身已池路由，判定键即可。 */
     const containerOf = (j) => (j.action === 'childenv' || j.action === 'containerscan') ? `container:${j.accountId}`
-      : accounts.get(j.accountId)?.parentId ? sessionKeyOf(accounts.get(j.accountId)) : '';
+      : (accounts.get(j.accountId)?.parentId || accounts.get(j.accountId)?.poolContainerId) ? sessionKeyOf(accounts.get(j.accountId)) : '';
     while (this.queue.length && this.active < max) {
       const idx = this.queue.findIndex((j) => !this.busy.has(j.accountId) && !this.busyContainers.has(containerOf(j)));
       if (idx === -1) break;
@@ -551,8 +555,8 @@ export class Runner {
       disableExtensions,
       forceEnableExtensions: action === 'shellunlock',
       sessionKey: target.key,
-      // 容器：dirId 存母号的 childrenProfileId，环境/代理/指纹全用母号的
-      ...(target.container ? { profileOwner: target.owner, profileField: 'childrenProfileId' } : {})
+      // 容器：母号容器 dirId 存 childrenProfileId；池容器 dirId 预置在池伪账号 adsProfileId
+      ...(target.container ? { profileOwner: target.owner, profileField: target.pool ? 'adsProfileId' : 'childrenProfileId' } : {})
     });
     if (target.container) logger.dim(`[${account.email}] 子号容器窗就绪（owner=${target.owner.email}）`);
     // opened:true 对重建路径同样成立：调用方的 finally 会据此关窗，语义必须一致
@@ -578,6 +582,15 @@ export class Runner {
    */
   resolveSessionTarget(account) {
     const key = sessionKeyOf(account);
+    /* 池容器分支（2026-12-07 池化）：poolContainerId 在身的子号，会话目标是池容器——
+       owner 不是母号而是池伪账号（自带 dirId/proxy/fpSeed）。
+       母号归属仅剩组织意义（家庭邀请/移除的对象）。 */
+    if (key.startsWith('pool:')) {
+      const pool = getPoolContainer(key.slice('pool:'.length));
+      if (pool) return { key, owner: poolPseudoAccount(pool), container: true, pool: true };
+      logger.warn(`[${account.email}] poolContainerId=${key.slice(5)} 池记录缺失，回落独立窗口`);
+      return { key: account.id, owner: account, container: false };
+    }
     if (key !== account.id) {
       const owner = getAccount(account.parentId);
       if (owner) return { key, owner, container: true };
@@ -661,8 +674,13 @@ export class Runner {
     if (job.cancelRequested) {
       return { ok: false, detail: '操作已停止', keepOpen: true };
     }
-    if (session.profileOwner?.id !== account.parentId || session.sessionKey !== sessionKeyOf(account) || session.kind === 'attach') {
-      return { ok: false, detail: '不是本母号的独立子号容器，未操作窗口' };
+    /* 容器归属检查（池感知）：母号容器要求 profileOwner=母号；池容器 profileOwner=池伪账号
+       （id='pool:<poolId>'），匹配 sessionKeyOf 即可——sessionKey 一致性本身已是归属证明。 */
+    const ownerOk = String(session.sessionKey || '').startsWith('pool:')
+      ? session.profileOwner?.poolContainer === true
+      : session.profileOwner?.id === account.parentId;
+    if (!ownerOk || session.sessionKey !== sessionKeyOf(account) || session.kind === 'attach') {
+      return { ok: false, detail: '不是本账号归属的独立子号容器，未操作窗口' };
     }
     const result = await runContainerStep({ action: job.action, email: account.email, context: session.context,
       log: (m) => logger.dim(`[${account.email}] ${m}`),
@@ -671,8 +689,10 @@ export class Runner {
     const current = getAccount(account.id);
     if (!current || current.parentId !== account.parentId) return { ok: false, detail: '子号归属已改变，不写入原容器的结果' };
     if (result.ok && job.action === 'login') {
-      const master = getAccount(account.parentId);
-      if (master) await saveStorageState(account, session.context, { name: `${master.email}.children` });
+      /* storageState 按容器归属命名：母号容器=<master>.children，池容器=<pool-N>.children
+         （session.profileOwner 池伪账号 email 即池名——天然分流，2026-12-07 池化） */
+      const ownerEmail = session.profileOwner?.email || getAccount(account.parentId)?.email;
+      if (ownerEmail) await saveStorageState(account, session.context, { name: `${ownerEmail}.children` });
       await markScreenFromLogin(account, result);
       await patchAccount(account.id, { status: 'logged_in', statusDetail: result.detail, lastLoginAt: Date.now(), lastCheckAt: Date.now() });
       await bumpStat(account.id, 'loginOk');
@@ -891,7 +911,15 @@ export class Runner {
       let r;
       if (target.container) {
         if (!ownsChildSession(session, target)) return unconfirmedSession('wrong_container');
-        const stillOwned = () => { const a = getAccount(account.id); return a?.parentId === target.owner.id && a.email === account.email; };
+        /* 归属校验（池感知 2026-12-07）：母号容器认 parentId，池容器认 poolContainerId——
+           池伪账号 id 是 'pool:<poolId>'，比对时剥前缀。 */
+        const stillOwned = () => {
+          const a = getAccount(account.id);
+          if (!a || a.email !== account.email) return false;
+          return target.pool
+            ? a.poolContainerId === String(target.owner.id).replace(/^pool:/, '')
+            : a.parentId === target.owner.id;
+        };
         // 先用 ListAccounts 协议零开页快判是否已在容器内且 Cookie 有效
         const fastProto = await listBrowserAccountsProto(session.context, { allowNewTab: false }).catch(() => null);
         const fastHit = fastProto?.ok

@@ -42,7 +42,7 @@ export const DB_VERSION = 2;
 export const ROLES = ['master', 'child', 'standalone'];
 export const INVITE_STATES = ['none', 'pending', 'sent', 'joined', 'rejected', 'conflict'];
 
-const EMPTY = { version: DB_VERSION, seq: 1, accounts: {}, proxies: {} };
+const EMPTY = { version: DB_VERSION, seq: 1, accounts: {}, proxies: {}, poolContainers: {} };
 
 /** Google 家庭组 6 人含管理员 → 一个母号最多挂 5 个子号 */
 export function defaultCapacity() {
@@ -102,6 +102,12 @@ export function migrateDb(input) {
   /* 代理池：与账号同库（共用一把锁、一次落盘），保证「分配」是原子操作 */
   if (!d.proxies || typeof d.proxies !== 'object' || Array.isArray(d.proxies)) {
     d.proxies = {};
+    changed = true;
+  }
+  /* 子号池容器注册表：不与母号绑定的独立容器集群（2026-12-07 池化改造）。
+     形状 { <poolId>: {id,name,dirId,proxy,createdAt,capacity} }——与账号/代理同锁 */
+  if (!d.poolContainers || typeof d.poolContainers !== 'object' || Array.isArray(d.poolContainers)) {
+    d.poolContainers = {};
     changed = true;
   }
   const seq = Number(d.seq);
@@ -2072,6 +2078,52 @@ export async function bindProxyToAccount(proxyId, accountId, { maxPerProxy = 1 }
   return ok;
 }
 
+/** 池容器独占绑代理（2026-12-07 池化）：挑一条完全空闲的代理绑给 pool:<poolId>。
+ * 与账号绑定同锁原子；占用语义 = assignedTo 含 'pool:<poolId>'，
+ * 账号分配侧 normalizeAssigned 看到非空自然跳过，天然互斥。 */
+export async function bindProxyToPool(poolId) {
+  let out = null;
+  await lock(async () => {
+    const d = db();
+    const occupant = `pool:${poolId}`;
+    // 已绑过直接复用（幂等）
+    for (const px of Object.values(d.proxies || {})) {
+      if (normalizeAssigned(px.assignedTo).includes(occupant)) {
+        out = { id: px.id, url: px.url, reused: true };
+        return;
+      }
+    }
+    // 挑完全空闲的（status 不限——容器创建后协议调用会自然暴露死活，这里不预体检）
+    const free = Object.values(d.proxies || {}).find((px) => normalizeAssigned(px.assignedTo).length === 0);
+    if (!free) return;
+    free.assignedTo = [occupant];
+    free.assignedAt = Date.now();
+    d.seq = (Number(d.seq) || 0) + 1;
+    persist(d);
+    out = { id: free.id, url: free.url, reused: false };
+  });
+  return out;
+}
+
+/** 解绑池容器代理（删容器/建窗失败回滚） */
+export async function unbindProxyFromPool(poolId) {
+  let changed = false;
+  await lock(async () => {
+    const d = db();
+    const occupant = `pool:${poolId}`;
+    for (const px of Object.values(d.proxies || {})) {
+      const ids = normalizeAssigned(px.assignedTo);
+      if (ids.includes(occupant)) {
+        px.assignedTo = ids.filter((x) => x !== occupant);
+        if (!px.assignedTo.length) px.assignedAt = 0;
+        persist(d);
+        changed = true;
+      }
+    }
+  });
+  return changed;
+}
+
 /** 手动解绑：accountId 缺省 = 全部解绑；1:N 时代按账号逐对解除 */
 export async function unassignProxy(proxyId, accountId = '') {
   let changed = false;
@@ -2153,5 +2205,54 @@ export function statePathFor(account) {
  * runner/browser/server 三侧查会话统一走这个映射，谁也别自己拼。
  */
 export function sessionKeyOf(acc) {
+  /* 池化路由（2026-12-07）：子号入了池容器集群就以池为家——
+     分配给母号只是组织关系，登录/解锁/接受邀请全部在池容器执行。
+     无池归属才回落母号容器旧模型。 */
+  if (acc && acc.poolContainerId) return `pool:${acc.poolContainerId}`;
   return acc && acc.parentId ? `container:${acc.parentId}` : acc ? acc.id : '';
 }
+
+
+/* ---------------- 子号池容器注册表（与账号/代理同库同锁） ---------------- */
+
+export function listPoolContainers() {
+  const d = db();
+  return Object.values(d.poolContainers || {}).filter((p) => p && typeof p === 'object');
+}
+
+export function getPoolContainer(poolId) {
+  const d = db();
+  return (d.poolContainers || {})[poolId] || null;
+}
+
+/** 新建/更新池容器记录（原子，同锁）。patch 浅合并。 */
+export async function upsertPoolContainer(poolId, patch) {
+  let out = null;
+  await lock(async () => {
+    const d = db();
+    if (!d.poolContainers) d.poolContainers = {};
+    const cur = d.poolContainers[poolId] || { id: poolId, createdAt: Date.now() };
+    Object.assign(cur, patch, { id: poolId });
+    d.poolContainers[poolId] = cur;
+    persist(d);
+    out = cur;
+  });
+  return out;
+}
+
+export async function removePoolContainer(poolId) {
+  await lock(async () => {
+    const d = db();
+    if (d.poolContainers && d.poolContainers[poolId]) {
+      delete d.poolContainers[poolId];
+      persist(d);
+    }
+  });
+}
+
+/** 池容器占用数 = poolContainerId 指向它的子号数（硬容量闸门的数据源） */
+export function poolOccupancy(poolId) {
+  const d = db();
+  return Object.values(d.accounts || {}).filter((a) => a && a.poolContainerId === poolId).length;
+}
+

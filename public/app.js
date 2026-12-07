@@ -1518,9 +1518,19 @@ function drawerActions(acc) {
   }
   family.push(b('payments', '关支付'));
 
+  /* 池容器（2026-12-07 池化）：子号专属——入池分配/出池回落 */
+  const pool = [];
+  if (isChild) {
+    if (acc.poolContainerId) {
+      pool.push(`<button class="btn mini danger" data-pool-unassign="${esc(acc.id)}" title="清除池容器归属，回落母号容器/独立窗旧模型（不动已有会话）">出池</button>`);
+    } else {
+      pool.push(`<button class="btn mini" data-pool-assign="${esc(acc.id)}" title="分配到池容器集群（容量 10/窗，超容自动新开容器）">入池</button>`);
+    }
+  }
+
   const grp = (title, btns) => `<div class="kv"><span class="k">${title}</span><div class="drawer-actions">${btns.join('')}</div></div>`;
   return `<div class="drawer-sec"><div class="drawer-sec-title">操作</div>${
-    grp('会话', session) + grp('登录检查', auth) + grp('家庭支付', family)
+    grp('会话', session) + grp('登录检查', auth) + grp('家庭支付', family) + (pool.length ? grp('池容器', pool) : '')
   }</div>`;
 }
 
@@ -1703,6 +1713,9 @@ function drawerAccountInfo(acc) {
     kvRow('备注', acc.label || ''),
     kvRow('角色', { master: '母号', child: '子号', standalone: '独立号' }[roleOf(acc)] || '—'),
     acc.parentEmail ? kvRow('所属母号', acc.parentEmail, { mono: true }) : '',
+    roleOf(acc) === 'child' ? kvRow('池容器', acc.poolContainerName
+      ? `${acc.poolContainerName}（会话在池容器执行）`
+      : '未入池（走母号容器）') : '',
     kvRow('时区', acc.timezone || ''),
     kvRow('指纹语言', acc.locale || '')
   ].filter(Boolean).join('');
@@ -2408,7 +2421,7 @@ async function doImport() {
   try {
     const r = await api('/api/accounts/import', {
       method: 'POST',
-      body: { text, defaults: importDefaults(), dryRun: false, mastersOnly: state.importCtx === 'outer' }
+      body: { text, defaults: importDefaults(), dryRun: false, mastersOnly: state.importCtx === 'outer', childStorage: $('#import-storage')?.value || 'pool' }
     });
     const conflicts = Array.isArray(r.conflicts) ? r.conflicts.length : 0;
     const added = pickNum(r.added, 0);
@@ -2461,6 +2474,66 @@ function bind() {
       if (target === 'accounts') scheduleRefresh(100);
     };
   });
+
+  /* 池容器分配/出池（抽屉按钮，事件委托） */
+  document.addEventListener('click', async (ev) => {
+    const assignBtn = ev.target.closest('[data-pool-assign]');
+    const unassignBtn = ev.target.closest('[data-pool-unassign]');
+    if (!assignBtn && !unassignBtn) return;
+    const id = (assignBtn || unassignBtn).dataset.poolAssign || (assignBtn || unassignBtn).dataset.poolUnassign;
+    const isAssign = Boolean(assignBtn);
+    try {
+      (assignBtn || unassignBtn).disabled = true;
+      const r = await api(isAssign ? '/api/pool/assign' : '/api/pool/unassign', { method: 'POST', body: { ids: [id] } });
+      if (isAssign) {
+        const one = (r.results || [])[0] || {};
+        toast(one.ok ? `已入池 ${one.poolName || ''}` : `入池失败：${one.detail || '未知'}`, one.ok ? 'ok' : 'error', 4000);
+      } else {
+        toast('已出池（回落旧模型）', 'ok');
+      }
+      await loadAccounts();
+      if (drawerState.id) await refreshDrawer();
+    } catch (e) {
+      toast(`池操作失败：${e.message}`, 'error');
+      (assignBtn || unassignBtn).disabled = false;
+    }
+  });
+
+  /* 池容器集群总览弹窗 */
+  async function loadPoolModal() {
+    const box = $('#pool-list');
+    if (!box) return;
+    box.innerHTML = '<p class="hint">加载中…</p>';
+    try {
+      const r = await api('/api/pool');
+      const cs = r.containers || [];
+      if (!cs.length) {
+        box.innerHTML = '<p class="hint">还没有池容器——导入子号（存储位置选池容器）或用抽屉「入池」按钮创建。</p>';
+        return;
+      }
+      box.innerHTML = cs.map((c) => {
+        const pct = Math.round((c.occupancy / c.capacity) * 100);
+        const barCls = c.occupancy >= c.capacity ? 'danger' : pct >= 80 ? 'warn' : '';
+        const members = (c.members || []).map((m) =>
+          `<span class="pill" style="margin:2px 4px 2px 0;display:inline-block">${esc(m.email)}</span>`).join('');
+        return `<div class="kv" style="margin-bottom:14px;border:1px solid var(--line,#333);border-radius:8px;padding:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <b>${esc(c.name)}</b>
+            <span class="hint">${esc(c.proxyMasked || '直连')}</span>
+            <span class="${barCls ? 'text-' + barCls : ''}"><b>${c.occupancy}</b>/${c.capacity}</span>
+          </div>
+          <div style="background:var(--bg2,#222);border-radius:4px;height:6px;margin-bottom:8px">
+            <div style="width:${pct}%;height:100%;border-radius:4px;background:${barCls === 'danger' ? '#e5534b' : barCls === 'warn' ? '#d29922' : '#3fb950'}"></div>
+          </div>
+          <div>${members || '<span class="hint">空容器</span>'}</div>
+        </div>`;
+      }).join('');
+    } catch (e) {
+      box.innerHTML = `<p class="hint">加载失败：${esc(e.message)}</p>`;
+    }
+  }
+  $('#btn-pool')?.addEventListener('click', () => { const m = $('#modal-pool'); if (m) m.hidden = false; loadPoolModal(); });
+  $('#btn-pool-reload')?.addEventListener('click', loadPoolModal);
 
   bindSupplement();
   $('#btn-import').onclick = () => {
