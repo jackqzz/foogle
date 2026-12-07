@@ -28,6 +28,7 @@ const state = {
   /* 钻取层级：null=母号列表外层；masterId=钻进该母号的子号操作台。
      搜索（state.q 非空）时强制扁平全局结果，跨层级找人不被层级挡住。 */
   masterView: null,
+  kind: 'masters',  /* 2026-12-07 两页拆分：masters=母号页 / children=子号页，同一份表格机械按角色过滤 */
   standaloneOpen: true,
   roleAware: false,
   serverTree: false,
@@ -556,8 +557,25 @@ function accountCell(acc, kind, group) {
     .filter(Boolean)
     .join('');
 
+  /* 两页拆分（2026-12-07）：子号页行内一眼可见 母号归属+池容器——划分结果的直接反馈 */
+  const assocBadges = state.kind === 'children' && kind !== 'master'
+    ? (() => {
+        const parentEmail = acc.parentId
+          ? (state.accounts || []).find((x) => x.id === acc.parentId)?.email || ''
+          : '';
+        return [
+          parentEmail
+            ? `<span class="badge" title="已划分给母号 ${esc(parentEmail)}（组织关联）">⌂ ${esc(parentEmail.split('@')[0])}</span>`
+            : '<span class="badge badge-warn" title="未划分母号——用「划分母号」批量关联">未划分</span>',
+          acc.poolContainerId
+            ? `<span class="badge badge-ok" title="池容器归属">池</span>`
+            : ''
+        ].join('');
+      })()
+    : '';
   const tags = [
     subscriptionBadge(acc, kind, group),
+    assocBadges,
     kind === 'child' ? inviteBadge(acc) : '',
     inspectBadges(acc),
     acc.hasTotp ? '<span class="badge">2FA</span>' : '',
@@ -634,9 +652,8 @@ function actionButtons(acc, isMaster, group) {
     state.hideDead && hiddenKidsCount > 0
       ? `进入子号操作台（可用 ${aliveKidsCount} 个，已隐藏死号/人机 ${hiddenKidsCount} 个）`
       : '进入该母号的子号操作台';
-  const drill = isMaster
-    ? `<button class="btn mini drill" data-drill="${esc(acc.id)}" title="${esc(drillTip)}">子号 ${drillCount} ›</button>`
-    : '';
+  /* 钻取已废（2026-12-07 两页拆分）：母号行不再渲染子号入口，子号在独立子号页管理 */
+  const drill = '';
   const isDead = acc.screen?.state === 'dead' || acc.status === 'dead';
   const deadBtn = !isMaster
     ? isDead
@@ -688,36 +705,24 @@ function buildRows() {
     (state.accounts || []).filter(isAccountVisible).forEach((acc) => out.push({ kind: 'plain', acc }));
     return out;
   }
-  /* 搜索态：全局扁平，母子混排——否则在母号列表里永远搜不到子号 */
-  if (state.q) {
-    for (const g of tree) {
-      const inTree = (state.accounts || []).some((a) => a.id === g.master.id);
+  /* 两页拆分（2026-12-07 母号容器废除，用户裁决）：母子分页扁平管理，钻取层级整体废除。
+     kind=masters → 只有母号；kind=children → 子号+独立号（未划分=无 parentId）。
+     搜索不跨页——母号页搜不出子号是正确的（它们在另一页）。 */
+  const wantMaster = state.kind !== 'children';
+  for (const g of tree) {
+    const inTree = (state.accounts || []).some((a) => a.id === g.master.id);
+    if (wantMaster) {
       if (inTree && isAccountVisible(g.master)) out.push({ kind: 'master', acc: g.master, group: g });
+    } else {
       for (const c of g.children || []) {
         if ((state.accounts || []).some((a) => a.id === c.id) && isAccountVisible(c)) out.push({ kind: 'child', acc: c, group: g });
       }
     }
+  }
+  if (!wantMaster) {
     for (const acc of standalone) {
       if ((state.accounts || []).some((a) => a.id === acc.id) && isAccountVisible(acc)) out.push({ kind: 'plain', acc });
     }
-    return out;
-  }
-  /* 子号操作台：只渲染当前母号的子号 */
-  const g = drillGroup();
-  if (g) {
-    for (const c of g.children || []) {
-      if (isAccountVisible(c)) out.push({ kind: 'child', acc: c, group: g });
-    }
-    return out;
-  }
-  /* 母号列表外层：只有母号 + 未分组区，子号绝不出现 */
-  for (const grp of tree) {
-    if (isAccountVisible(grp.master)) out.push({ kind: 'master', acc: grp.master, group: grp });
-  }
-  const visibleStandalone = standalone.filter(isAccountVisible);
-  if (visibleStandalone.length) {
-    out.push({ kind: 'sep', count: visibleStandalone.length, open: state.standaloneOpen });
-    if (state.standaloneOpen) visibleStandalone.forEach((acc) => out.push({ kind: 'plain', acc }));
   }
   return out;
 }
@@ -1517,6 +1522,11 @@ function drawerActions(acc) {
     family.push(b('family', '邀请并加入'));
   }
   family.push(b('payments', '关支付'));
+
+  /* 池扫描（2026-12-07 池化）：非母号可扫——扫的是所属池容器全部会话并对账池成员 */
+  if (!isMaster && acc.poolContainerId) {
+    session.push(`<button class="btn mini" data-act="containerscan" data-id="${esc(acc.id)}" title="协议扫描所属池容器窗内登录态，自动刷新全部池成员在线/掉登状态">扫描池登录态</button>`);
+  }
 
   /* 池容器（2026-12-07 池化）：子号专属——入池分配/出池回落 */
   const pool = [];
@@ -2471,9 +2481,35 @@ function bind() {
       $$('.page').forEach((pg) => (pg.hidden = pg.id !== `page-${target}`));
       if (target === 'proxies') loadPool();
       if (target === 'settings') loadConfig();
-      if (target === 'accounts') scheduleRefresh(100);
+      if (target === 'accounts') {
+        /* 两页拆分：母号/子号共用表格机械，按 data-kind 切角色过滤。
+           跨页必清空选择——批量作用域铁律的保险丝（可见行定义随页变） */
+        const kind = b.dataset.kind === 'children' ? 'children' : 'masters';
+        if (kind !== state.kind) {
+          state.kind = kind;
+          state.selected.clear();
+          state.masterView = null;
+        }
+        applyKindChrome();
+        scheduleRefresh(100);
+      }
     };
   });
+
+  /* 页头/批量栏按 kind 变形：标题、导入按钮文案、划分母号按钮显隐 */
+  function applyKindChrome() {
+    const isChildren = state.kind === 'children';
+    const h2 = document.querySelector('#page-accounts .page-head h2');
+    if (h2) h2.textContent = isChildren ? '子号管理' : '母号管理';
+    const imp = $('#btn-import');
+    if (imp) imp.textContent = isChildren ? '导入子号' : '导入母号';
+    const assignBtn = $('#btn-assign-master');
+    if (assignBtn) assignBtn.hidden = !isChildren;
+    const poolBtn = $('#btn-pool');
+    if (poolBtn) poolBtn.hidden = !isChildren;
+    /* 母号页隐藏子号专用批量（邀请并加入/踢出家庭/移除子号），子号页反之显示 */
+    $$('[data-ctx="child"]').forEach((el) => { el.hidden = !isChildren; });
+  }
 
   /* 池容器分配/出池（抽屉按钮，事件委托） */
   document.addEventListener('click', async (ev) => {
@@ -2535,13 +2571,68 @@ function bind() {
   $('#btn-pool')?.addEventListener('click', () => { const m = $('#modal-pool'); if (m) m.hidden = false; loadPoolModal(); });
   $('#btn-pool-reload')?.addEventListener('click', loadPoolModal);
 
+  /* 划分母号（2026-12-07 两页拆分）：勾选子号 → 选择母号 → batch-edit parentEmail 批量关联 */
+  $('#btn-assign-master')?.addEventListener('click', () => {
+    const ids = [...state.selected];
+    if (!ids.length) { toast('先勾选要划分的子号', 'error'); return; }
+    const childIds = ids.filter((id) => {
+      const a = (state.accounts || []).find((x) => x.id === id);
+      return a && a.role !== 'master';
+    });
+    if (!childIds.length) { toast('勾选的没有子号（母号不能被划分）', 'error'); return; }
+    const masters = (state.accounts || []).filter((a) => a.role === 'master');
+    if (!masters.length) { toast('系统里还没有母号', 'error'); return; }
+    $('#assign-count').textContent = String(childIds.length);
+    $('#assign-master').innerHTML =
+      '<option value="">（解除关联——不再属于任何母号）</option>' +
+      masters.map((m) => `<option value="${esc(m.email)}">${esc(m.email)}</option>`).join('');
+    $('#modal-assign').hidden = false;
+    $('#btn-assign-go').onclick = async () => {
+      const parentEmail = $('#assign-master').value;
+      $('#btn-assign-go').disabled = true;
+      try {
+        /* 划分方向带 role=child（独立号升格）；解除方向只清 parentEmail 不动角色——
+           服务端校验 roleIn==='child' 时无母号会报错，解除方向绝不能带 role */
+        const set = parentEmail ? { role: 'child', parentEmail } : { parentEmail: '' };
+        const r = await api('/api/accounts/batch-edit', {
+          method: 'POST',
+          body: { ids: childIds, set }
+        });
+        toast(`划分完成：${r.updated ?? childIds.length} 个子号 → ${parentEmail || '（已解除关联）'}`, 'ok');
+        $('#modal-assign').hidden = true;
+        state.selected.clear();
+        await loadAccounts();
+      } catch (e) {
+        toast(`划分失败：${e.message}`, 'error');
+      } finally {
+        $('#btn-assign-go').disabled = false;
+      }
+    };
+  });
+
+  /* 初始页铬状态（默认 masters 页——隐藏子号专用批量按钮） */
+  applyKindChrome();
+
   bindSupplement();
   $('#btn-import').onclick = () => {
-    /* 同一个按钮按层变形：钻进母号 = 导入子号（归属锁定），外层 = 导入母号。
-       单一入口杜绝"两个导入按钮并存"导致的错层导入事故 */
-    const dg = drillGroup();
-    if (dg && !state.q) {
-      openImportForChild(dg.master.email);
+    /* 两页拆分（2026-12-07）：母号页导入=纯母号线，子号页导入=纯子号线（入池自动）。
+       母子关联不再经导入结构——划分走子号页「划分母号」批量 UI */
+    if (state.kind === 'children') {
+      resetImportSteps({ keepText: true });
+      state.importCtx = 'child';
+      const roleSel = $('#import-role');
+      roleSel.value = 'child';
+      roleSel.disabled = true;
+      roleSel.closest('label').hidden = true;
+      $('#import-parent-row').hidden = true;
+      $('#import-parent').disabled = true;
+      $('#import-parent').value = '';
+      const note = $('#imp-ctx-note');
+      if (note) {
+        note.hidden = false;
+        note.textContent = '导入为子号：入库后自动分配池容器（10/窗超容自动新开）；关联母号用「划分母号」批量操作';
+      }
+      $('#modal-import').hidden = false;
       return;
     }
     resetImportSteps({ keepText: true });

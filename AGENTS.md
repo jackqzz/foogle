@@ -189,10 +189,24 @@ Google 界面/probe/jar/userinfo 返回的是注册规范形态（常带点）�
 是内联同款逻辑——playwright 序列化不能闭包引用模块，两边必须同步改）、runner 核对/台账/
 familycancel。非 gmail 域不动点号（canonical 对它们是恒等 lowercase），所以全库通用零风险。
 
-## 子号池容器集群（2026-12-07 池化，用户裁决）
+## 子号池容器集群 v2（2026-12-07 母号容器废除，用户裁决）
 
-**模型**：池容器 = 不与母号绑定的独立 Roxy 窗口，专存子号会话。子号分配母号只是组织关系
-（家庭邀请/移除的对象），登录/解锁/接受邀请等一切浏览器动作永远在池容器执行。
+**模型**：母子两条独立线。母号 = 一窗一号（不变）；子号 = 池容器集群（一窗≤10号，超容自动开新窗）。
+**母号不再关联任何子号容器**——`container:<parentId>` 路由、childrenProfileId 环境、
+ensureChildrenEnv 前置创建、childenv 动作全部废除（childenv 现在直接返回退役说明）。
+母子关联（parentId）仍在但只是组织标签：决定家庭邀请/移除配对，**在子号页勾选「划分母号」批量关联**，
+不再经导入结构。登录/解锁/接受邀请等一切浏览器动作永远在池容器执行。
+
+- **两页拆分**：导航 母号/子号 两个 data-kind 共用 page-accounts 表格机械（state.kind 过滤），
+  钻取层级（masterView/子号操作台/母号信息卡）整体废除。跨页必清空选择（批量保险丝）
+- **导入两条线**：母号页导入=纯母号（mastersOnly），子号页导入=纯子号（角色锁定+自动入池），
+  childStorage 选项废止——子号别无选择恒定入池
+- **扫描池化**：containerscan 对子号跑=扫所属池容器（pool:<id> 窗），对账池成员（poolContainerId 匹配）；
+  对母号跑=拒绝引导。 reconcileContainerSessions 母号对账仍是遗留路径，池扫描走函数内联对账
+- **迁移实证**（scripts/migrate-to-pool.mjs，须停服跑）：63/63 零失败入池，
+  7 容器分布 6×10/10+1×6/10；Roxy 侧 xxx [children] 窗本体未删（配置不花钱，客户端批量清）
+- **遗留**：shellunlock 母号工作台注入已中性化（不再重建母号容器），
+  池内 authuser 槽位靶向是已知缺口——多会话池窗里 shellunlock 可能撞错 u/N 槽
 
 - **硬容量 10/容器**：Google 单浏览器登录会话上限。`ensurePoolSlot` 找有容量的容器，
   全满自动 `createPoolContainer` 新开（建窗+绑代理+注册十几秒）

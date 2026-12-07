@@ -55,6 +55,7 @@
                 <button class="btn ghost sm" data-batch="login">登录</button>
                 <button class="btn ghost sm" data-batch="close">关闭</button>
                 <span class="tb-sep"></span>
+                <button class="btn ghost sm" id="btn-assign-master" data-kind-ctx="children" title="勾选子号 → 划分给指定母号（组织关联，决定家庭邀请/移除的配对）">划分母号</button>
                 <button class="btn ghost sm" data-batch="family" data-ctx="child" title="勾选子号后连续完成：母号协议发送邀请 → 子号容器内自动接受并加入家庭组">邀请并加入</button>
                 <button class="btn ghost sm" data-batch="familyremove" data-ctx="child" title="将已勾选的子号从所属母号家庭组踢出（若处于待接受邀请则自动取消邀请）">踢出家庭</button>
                 <button class="btn ghost sm" data-batch="removechild" data-ctx="child" title="将已勾选的子号从母号的子号列表中移除（从系统删除，且同步容器时不再自动拉回）">移除子号</button>
@@ -294,11 +295,17 @@
 
       <!-- ==================== 右侧导航栏 ==================== -->
       <nav class="navrail" aria-label="主导航">
-        <button class="nav-btn active" data-page="accounts">
+        <button class="nav-btn active" data-page="accounts" data-kind="masters">
           <span class="nav-ico" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
           </span>
-          <span class="nav-txt">账号</span>
+          <span class="nav-txt">母号</span>
+        </button>
+        <button class="nav-btn" data-page="accounts" data-kind="children">
+          <span class="nav-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="3"/></svg>
+          </span>
+          <span class="nav-txt">子号</span>
         </button>
         <button class="nav-btn" data-page="proxies">
           <span class="nav-ico" aria-hidden="true">
@@ -455,6 +462,26 @@
           <div class="modal-foot">
             <button class="btn ghost" data-close>关闭</button>
             <button class="btn primary" id="btn-export-copy">复制全部</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 划分母号弹窗：勾选子号批量关联到母号门下 -->
+    <div class="modal" id="modal-assign" hidden>
+      <div class="modal-box">
+        <div class="modal-head">
+          <h2>划分母号</h2>
+          <button class="x" data-close>×</button>
+        </div>
+        <div class="modal-body">
+          <p class="hint">把勾选的 <b id="assign-count">0</b> 个子号关联到指定母号门下——组织关系，决定家庭邀请/移除的配对。子号会话仍在池容器，不受影响。</p>
+          <label>目标母号
+            <select id="assign-master" class="input"></select>
+          </label>
+          <div class="modal-foot">
+            <button class="btn ghost" data-close>取消</button>
+            <button class="btn primary" id="btn-assign-go">确认划分</button>
           </div>
         </div>
       </div>

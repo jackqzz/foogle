@@ -486,10 +486,8 @@ const server = http.createServer(async (req, res) => {
             (proxyAssign.exhausted.length ? `，${proxyAssign.exhausted.length} 个无可用代理` : ''));
         }
       }
-      /* 先容器后子号：凡新增了挂到母号下的子号，给对应母号把 childrenProfileId
-         环境前置建好（代理内嵌与懒建路径同构）。必须在 autoAssignChecked 之后跑——
-         容器代理内嵌母号刚分到的二级代理。失败不阻塞导入（子号已入库） */
-      let childrenEnv = null;
+      /* 母号子号容器已废（2026-12-07 用户裁决）：不再为母号建 childrenProfileId 环境。
+         仅保留 removedChildren 防回流清理——显式重新导入的子号从名单中移出 */
       if (!dryRun && result.added > 0) {
         const parentIds = [
           ...new Set(
@@ -501,7 +499,6 @@ const server = http.createServer(async (req, res) => {
         for (const pid of parentIds) {
           const master = getAccount(pid);
           if (!master) continue;
-          // 显式重新导入的子号：从母号 removedChildren 防回流名单中移出
           if (Array.isArray(master.removedChildren) && master.removedChildren.length) {
             const importedForMaster = (result.items || [])
               .filter((i) => i.role === 'child' && idForEmail(i.parentEmail) === pid && ['added', 'updated'].includes(i.action))
@@ -514,23 +511,16 @@ const server = http.createServer(async (req, res) => {
               await patchAccount(master.id, { removedChildren: nextRemoved });
             }
           }
-          try {
-            const r = await ensureChildrenEnv(master);
-            (childrenEnv ||= []).push({ master: master.email, ...r });
-            if (r.created) logger.ok(`子号容器已创建: ${master.email} → ${r.profileId}`);
-            else if (r.ok === false) logger.warn(`子号容器创建失败 ${master.email}: ${r.detail}`);
-          } catch (e) {
-            (childrenEnv ||= []).push({ master: master.email, ok: false, detail: String(e.message || e).slice(0, 120) });
-            logger.warn(`子号容器创建失败 ${master.email}: ${String(e.message || e).slice(0, 120)}`);
-          }
         }
       }
       /* 子号入池分配（2026-12-07 池化，用户裁决：导入可选，默认进池）：
          仅对本批新增（action=added）的子号生效——updated 是既有号重新导入，
          存储归属不动（已在母号容器的不会被静默拔走）。分配是异步的：
          超容开新 Roxy 窗要十几秒，不阻塞导入响应；结果走日志+SSE。 */
-      const childStorage = body.childStorage === 'master' ? 'master' : 'pool';
-      if (!dryRun && childStorage === 'pool') {
+      /* 子号恒定入池（2026-12-07 母号容器废除）：childStorage 选项废止，
+         保留参数兼容避免旧前端 400，但行为上子号别无选择只能进池 */
+      const childStorage = 'pool';
+      if (!dryRun) {
         const newChildIds = (result.items || [])
           .filter((i) => i.role === 'child' && i.action === 'added')
           .map((i) => idForEmail(i.email))
@@ -556,7 +546,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       // 导入不筛号：用户自证导入的都是活号；运行中撞人机会被 markScreenFromLogin 判死。
-      return sendJson(res, 200, { ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childrenEnv, childStorage });
+      return sendJson(res, 200, { ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childStorage });
     }
 
     /* ---------------- 补充子号资料（家庭成员 → 纳管子号） ----------------
@@ -595,18 +585,20 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const created = result.added > 0;
-      // 先容器后子号：纳管前确保母号容器环境存在（幂等，已有直接返回）
-      let childrenEnv = null;
-      try {
-        childrenEnv = await ensureChildrenEnv(getAccount(master.id) || master);
-        if (childrenEnv.created) logger.ok(`子号容器已创建: ${master.email} → ${childrenEnv.profileId}`);
-        else if (childrenEnv.ok === false) logger.warn(`子号容器创建失败 ${master.email}: ${childrenEnv.detail}`);
-      } catch (e) {
-        childrenEnv = { ok: false, detail: String(e.message || e).slice(0, 120) };
-        logger.warn(`子号容器创建失败 ${master.email}: ${childrenEnv.detail}`);
+      /* 母号容器已废：纳管子号入池（异步），不再建母号 childrenProfileId 环境 */
+      if (created) {
+        (async () => {
+          try {
+            const { assignChildToPool } = await import('./pool.js');
+            const r = await assignChildToPool(childId);
+            if (r.ok) logger.info(`补充子号 ${email} 已入池 ${r.poolName}`);
+          } catch (e) {
+            logger.warn(`补充子号 ${email} 入池异常: ${String(e?.message || e).slice(0, 100)}`);
+          }
+        })();
       }
       logger.ok(`补充子号资料: ${email} → ${master.email} 门下（${created ? '新建' : '更新'}，inviteState=joined）`);
-      return sendJson(res, 200, { ok: true, created, updated: !created, accountId: childId, email, childrenEnv });
+      return sendJson(res, 200, { ok: true, created, updated: !created, accountId: childId, email });
     }
 
     /* 带体检的自动分配：候选代理先真实链式拨测出口，通了才绑。

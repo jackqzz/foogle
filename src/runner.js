@@ -238,7 +238,8 @@ async function markScreenFromLogin(account, r) {
 }
 
 function usesContainerWorkbench(action, account, job) {
-  return Boolean(job?.params?.containerParent || (action === 'shellunlock' && account.parentId));
+  /* 母号容器废除后：parentId 不再蕴含容器关系（2026-12-07），仅显式 containerParent 参数走工作台 */
+  return Boolean(job?.params?.containerParent);
 }
 
 function ownsChildSession(session, target) {
@@ -299,10 +300,9 @@ export class Runner {
    */
   submit({ accountId, action, params = {} }) {
     if (!ACTIONS.includes(action)) throw new Error(`未知动作: ${action}`);
-    if (action === 'shellunlock' && params?.containerParent === undefined) {
-      const parent = getAccount(accountId)?.parentId;
-      if (parent) params = { ...params, containerParent: parent };
-    }
+    /* shellunlock 的母号容器工作台注入已废（2026-12-07 母号容器废除）：
+       池化后子号会话在池容器，工作台 keyed-by-master 会重建已废除的母号容器。
+       池内 authuser 槽位问题是已知边界（AGENTS.md 记录在案），待池原生方案。 */
     const dup = [...this.jobs.values()].find(
       (j) => j.accountId === accountId && j.action === action && (j.state === 'queued' || j.state === 'running')
     );
@@ -501,6 +501,23 @@ export class Runner {
    * @param {string} action runner 动作名，决定代理策略（'login' 必检 / 'probe' 放行）
    */
   async ensureSession(account, action = '', { publishLaunching = false } = {}) {
+    /* 无池子号自动入池（2026-12-07 母号容器废除，用户裁决）：子号/独立号必须活在池容器里。
+       漏网场景（迁移前存量/导入异常/手动出池）在这里兜底——ensureSession 是浏览器动作的唯一咽喉。
+       母号永不入池（一窗一号）。 */
+    if (account.role !== 'master' && !account.poolContainerId) {
+      try {
+        const { assignChildToPool } = await import('./pool.js');
+        const r = await assignChildToPool(account.id);
+        if (r.ok) {
+          logger.info(`[${account.email}] 无池归属，已自动入池 ${r.poolName}`);
+          account = { ...account, poolContainerId: r.poolId };
+        } else {
+          logger.warn(`[${account.email}] 自动入池失败（按独立窗继续）: ${r.detail}`);
+        }
+      } catch (e) {
+        logger.warn(`[${account.email}] 自动入池异常（按独立窗继续）: ${String(e?.message || e).slice(0, 100)}`);
+      }
+    }
     const target = this.resolveSessionTarget(account);
     const existing = getSession(target.key);
 
@@ -591,12 +608,7 @@ export class Runner {
       logger.warn(`[${account.email}] poolContainerId=${key.slice(5)} 池记录缺失，回落独立窗口`);
       return { key: account.id, owner: account, container: false };
     }
-    if (key !== account.id) {
-      const owner = getAccount(account.parentId);
-      if (owner) return { key, owner, container: true };
-      // parentId 悬空（母号被删没清理）：回落自身，别崩
-      logger.warn(`[${account.email}] parentId=${account.parentId} 找不到母号，回落独立窗口`);
-    }
+    /* 母号容器分支已废（2026-12-07 用户裁决）：key 只有 pool:<id> 与 account.id 两种形态 */
     return { key: account.id, owner: account, container: false };
   }
 
@@ -656,7 +668,8 @@ export class Runner {
       case 'shellunlock':
         return this.doShellUnlock(account);
       case 'childenv':
-        return this.doChildEnv(account);
+        /* 母号子号容器已废（2026-12-07 用户裁决）：子号会话全在池容器，母号不再关联任何子号容器 */
+        return { ok: false, detail: '母号子号容器已废除——子号会话全部迁移到池容器集群，此动作已退役' };
       case 'containerscan':
         return this.doContainerScan(account);
       case 'precheck':
@@ -2085,16 +2098,28 @@ export class Runner {
    * → 走 reconcileContainerSessions 刷新各子号 logged_in / logged_out 状态与 master.containerJar。
    */
   async doContainerScan(account) {
-    if (account.parentId) {
-      return { ok: false, detail: '容器扫描仅支持母号（请对母号或在母号子页执行）' };
+    /* 池化重写（2026-12-07 母号容器废除）：扫描对象是账号所属池容器的会话列表，
+       对账对象是池成员（poolContainerId 匹配），与母号不再有任何关系。
+       母号跑这个动作没有意义——母号一窗一号，没有"容器登录态"可扫。 */
+    if (account.role === 'master') {
+      return { ok: false, detail: '母号一窗一号无容器可扫——请到子号页对池子号执行扫描（扫的是所属池容器全部会话）' };
     }
-    const sessionKey = `container:${account.id}`;
+    if (!account.poolContainerId) {
+      return { ok: false, detail: '该账号不在池容器中（先入池）' };
+    }
+    const poolId = account.poolContainerId;
+    const storeMod = await import('./store.js');
+    const poolMod = await import('./pool.js');
+    const pool = storeMod.getPoolContainer(poolId);
+    if (!pool) return { ok: false, detail: `池容器记录缺失 (${poolId})` };
+    const pseudo = poolMod.poolPseudoAccount(pool);
+    const sessionKey = `pool:${poolId}`;
     let session = getSession(sessionKey);
     let opened = false;
     if (!session || !isSessionAlive(session)) {
-      const env = await ensureChildrenEnv(account);
-      if (!env.ok) return { ok: false, detail: `容器环境不可用: ${env.detail}` };
-      session = await openProfile(account, { profileOwner: account, profileField: 'childrenProfileId', sessionKey });
+      session = await openProfile(account, {
+        profileOwner: pseudo, profileField: 'adsProfileId', sessionKey
+      });
       opened = true;
     }
 
@@ -2114,21 +2139,49 @@ export class Runner {
       session._lastListAccounts = { at: Date.now(), proto };
     }
 
-    const rec = await this.reconcileContainerSessions(account.id, { session, protoResult: proto, forceFresh: true });
-    if (!rec?.ok) {
+    if (!proto?.ok) {
       const detail = '扫描容器登录态失败（未能读取 Google 会话列表）';
       await addHistory(account.id, { action: 'containerscan', ok: false, detail });
       return { ok: false, detail, keepOpen: true };
     }
 
-    const children = listAccounts().filter((a) => a.role === 'child' && a.parentId === account.id);
+    /* 池成员对账（2026-12-07）：成员 = poolContainerId 匹配的全部账号。
+       valid 命中 → logged_in 修正（尊重人工标死）；无命中/失效 → logged_out。
+       规则与 reconcileContainerSessions 同构，但没有任何母号维度数据要写。 */
+    const members = listAccounts().filter((a) => a.poolContainerId === poolId);
+    const now = Date.now();
+    let validCount = 0, expiredCount = 0, rescuedCount = 0;
+    for (const member of members) {
+      const hit = proto.accounts.find((a) => sameGoogleAccount(a.email, member.email));
+      const isManualDead = member.screen?.state === 'dead' && member.screen?.reason === 'manual';
+      if (hit && hit.valid) {
+        validCount++;
+        if (isManualDead) continue;
+        if (member.status !== 'logged_in' || member.screen?.state === 'dead') {
+          rescuedCount++;
+          await patchAccount(member.id, {
+            status: 'logged_in',
+            screen: { state: 'none', reason: '', at: now },
+            lastLoginAt: member.lastLoginAt || now
+          }).catch(() => {});
+        }
+      } else {
+        expiredCount++;
+        if (member.status === 'logged_in' && !isManualDead) {
+          await patchAccount(member.id, { status: 'logged_out' }).catch(() => {});
+        }
+      }
+    }
+    const rec = { ok: true, validCount, expiredCount, rescuedCount };
+
+    const children = members;
     const onlineAll = proto.accounts.filter((a) => a.valid).map((a) => a.email);
     const expiredAll = proto.accounts.filter((a) => !a.valid).map((a) => a.email);
     const unmanagedOnline = onlineAll.filter(
-      (em) => !sameGoogleAccount(em, account.email) && !children.some((c) => sameGoogleAccount(c.email, em))
+      (em) => !members.some((c) => sameGoogleAccount(c.email, em))
     );
     const parts = [
-      `子号在线 ${rec.validCount}/${children.length}`,
+      `池成员在线 ${rec.validCount}/${members.length}`,
       rec.expiredCount ? `掉登/失效 ${rec.expiredCount}` : '',
       rec.rescuedCount ? `修正已登 ${rec.rescuedCount}` : '',
       unmanagedOnline.length ? `未入库在线 ${unmanagedOnline.length}` : ''

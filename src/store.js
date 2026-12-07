@@ -2205,11 +2205,12 @@ export function statePathFor(account) {
  * runner/browser/server 三侧查会话统一走这个映射，谁也别自己拼。
  */
 export function sessionKeyOf(acc) {
-  /* 池化路由（2026-12-07）：子号入了池容器集群就以池为家——
-     分配给母号只是组织关系，登录/解锁/接受邀请全部在池容器执行。
-     无池归属才回落母号容器旧模型。 */
+  /* 池化路由 v2（2026-12-07 母号容器废除，用户裁决）：子号恒定以池为家——
+     母号不再关联任何子号容器，container:<parentId> 旧模型整体废除。
+     无池归属的子号理论上不该存在（导入自动入池+job 提交兜底），
+     万一漏网回落自身独立窗——绝不回落母号容器。 */
   if (acc && acc.poolContainerId) return `pool:${acc.poolContainerId}`;
-  return acc && acc.parentId ? `container:${acc.parentId}` : acc ? acc.id : '';
+  return acc ? acc.id : '';
 }
 
 
