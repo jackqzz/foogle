@@ -2053,7 +2053,7 @@ export class Runner {
 
   /**
    * 主动扫描容器当前处于登录状态的账号（母号专属，只读对账不自动建档）：
-   * 复用或拉起母号子号容器 → 强制拉取一次最新 ListAccounts 协议列表（失败回落 readSignedInEmails）
+   * 复用或拉起母号子号容器 → 强制拉取最新 ListAccounts 协议列表（新开窗预热+3 拍重试，无 DOM 假阳性兜底）
    * → 走 reconcileContainerSessions 刷新各子号 logged_in / logged_out 状态与 master.containerJar。
    */
   async doContainerScan(account) {
@@ -2070,17 +2070,20 @@ export class Runner {
       opened = true;
     }
 
-    let proto = await listBrowserAccountsProto(session.context, { allowNewTab: true }).catch(() => null);
+    /* 新开窗预热+重试（2026-12-05 ox52g0y 案）：Roxy 浏览器 CDP 通了 ≠ 网络就绪——
+       代理隧道/首tab初始化要几秒，此时 ListAccounts 全路径失败，扫描报"未能读取"。
+       预热 4s + 最多 3 拍读取（拍间 4s）， transient 抖动自愈。
+       废弃 DOM 合成兜底：readSignedInEmails 把过期会话也合成 valid:true，
+       会批量误判已登——宁可如实失败重试，不可假阳性。 */
+    let proto = null;
     let source = 'protocol';
+    if (opened) await sleep(4000);
+    for (let attempt = 0; attempt < 3 && !proto?.ok; attempt++) {
+      if (attempt) await sleep(4000);
+      proto = await listBrowserAccountsProto(session.context, { allowNewTab: true }).catch(() => null);
+    }
     if (proto?.ok) {
       session._lastListAccounts = { at: Date.now(), proto };
-    } else {
-      const jar = await readSignedInEmails(session.page).catch(() => []);
-      proto = {
-        ok: true,
-        accounts: jar.map((e) => ({ email: e.email, authuser: e.authuser, signedIn: true, valid: true }))
-      };
-      source = 'dom_fallback';
     }
 
     const rec = await this.reconcileContainerSessions(account.id, { session, protoResult: proto, forceFresh: true });
