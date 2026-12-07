@@ -2225,11 +2225,8 @@ function importDefaults() {
 
 /** 「导入为角色=子号」时必须有归属母号可选可选；返回 '' 表示校验通过，否则是错误文案 */
 function validateImportRole() {
-  const role = $('#import-role')?.value || '';
-  if (role !== 'child') return '';
-  const sel = $('#import-parent');
-  if (!sel || !sel.options.length) return '当前没有可归属的母号：先导入母号，或改用文本结构（[母号] 段头/缩进）';
-  if (!sel.value) return '选择「全部作为子号」时必须指定归属母号';
+  /* 不关联子号合法（2026-12-07 用户裁决）：母子分线后关联走「划分母号」批量 UI，
+     导入不再要求归属母号。行内结构（[母号]/缩进/母号=）仍会解析出归属——那是用户显式表达，照收。 */
   return '';
 }
 

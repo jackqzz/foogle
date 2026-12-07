@@ -943,10 +943,8 @@ const server = http.createServer(async (req, res) => {
           if (k in set) patch[k] = set[k];
         }
         if ('parentEmail' in set) patch.parentId = parentId;
-        if (roleIn === 'child' && !patch.parentId && !acc.parentId) {
-          errors.push({ id, error: '子号必须指定母号' });
-          continue;
-        }
+        /* 不关联子号合法（2026-12-07 用户裁决）：role=child 无母号不再报错 */
+
         if (roleIn === 'master' || roleIn === 'standalone') {
           patch.parentId = '';
           patch.parentEmail = '';
@@ -1095,10 +1093,9 @@ const server = http.createServer(async (req, res) => {
           patch.parentId = '';
         }
       }
-      if (roleIn === 'child') {
-        const pid = patch.parentId != null ? String(patch.parentId) : String(getAccount(mAcc[1])?.parentId || '');
-        if (!pid) return sendJson(res, 400, { ok: false, error: '子号必须指定母号（parentId 或 parentEmail）' });
-      }
+      /* 不关联子号合法（2026-12-07 用户裁决）：role=child 不再强制母号——
+         未关联子号是一等公民，关联走 batch-edit/划分 UI */
+
       if (roleIn === 'master' || roleIn === 'standalone') {
         patch.parentId = '';
         patch.parentEmail = '';
