@@ -2676,6 +2676,26 @@ function bind() {
   $('#import-role').onchange = syncImportRoleUI;
   /* 文本格式导出 */
   const loadExportText = async () => {
+    /* 选中导出优先（2026-12-08 用户裁决）：列表有勾选就只导出勾选的——
+       范围选择器整体失效隐藏；无勾选才回退 scope 语义 */
+    const ids = [...state.selected];
+    const scopeRow = $('#export-scope')?.closest('label');
+    const hint = $('#export-sel-hint');
+    if (ids.length) {
+      if (scopeRow) scopeRow.hidden = true;
+      $('#export-parent-row').hidden = true;
+      if (hint) { hint.hidden = false; hint.textContent = `按列表勾选导出 ${ids.length} 个账号`; }
+      try {
+        const r = await api(`/api/export-text?ids=${ids.join(',')}`);
+        $('#export-text').value = r.text || '';
+        $('#export-count').textContent = r.count || 0;
+      } catch (e) {
+        toast(`导出失败：${e.message}`, 'error');
+      }
+      return;
+    }
+    if (scopeRow) scopeRow.hidden = false;
+    if (hint) hint.hidden = true;
     const scope = $('#export-scope').value;
     const parent = $('#export-parent').value;
     $('#export-parent-row').hidden = scope !== 'by_parent';

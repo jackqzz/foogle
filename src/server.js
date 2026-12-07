@@ -983,7 +983,12 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && p === '/api/export-text') {
       const scope = String(url.searchParams.get('scope') || 'all');
       const filter = {};
-      if (scope === 'masters') filter.role = 'master';
+      /* ids 选中导出（2026-12-08 用户裁决）：勾选优先于 scope——
+         列表选中的账号就是要导出的集合，不再走范围语义 */
+      const idsParam = String(url.searchParams.get('ids') || '').trim();
+      if (idsParam) {
+        filter.ids = idsParam.split(',').map((x) => x.trim()).filter(Boolean);
+      } else if (scope === 'masters') filter.role = 'master';
       else if (scope === 'children') filter.role = 'child';
       else if (scope === 'standalone') filter.role = 'standalone';
       else if (scope === 'by_parent') {
