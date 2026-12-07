@@ -189,6 +189,34 @@ Google 界面/probe/jar/userinfo 返回的是注册规范形态（常带点）�
 是内联同款逻辑——playwright 序列化不能闭包引用模块，两边必须同步改）、runner 核对/台账/
 familycancel。非 gmail 域不动点号（canonical 对它们是恒等 lowercase），所以全库通用零风险。
 
+## 子号池容器集群（2026-12-07 池化，用户裁决）
+
+**模型**：池容器 = 不与母号绑定的独立 Roxy 窗口，专存子号会话。子号分配母号只是组织关系
+（家庭邀请/移除的对象），登录/解锁/接受邀请等一切浏览器动作永远在池容器执行。
+
+- **硬容量 10/容器**：Google 单浏览器登录会话上限。`ensurePoolSlot` 找有容量的容器，
+  全满自动 `createPoolContainer` 新开（建窗+绑代理+注册十几秒）
+- **代理独占**：容器创建时 `bindProxyToPool` 从代理池挑完全空闲代理 1:1 绑定
+  （`assignedTo=['pool:<id>']`）——容器内子号共享出口不可避免，**容器之间出口互异**（用户裁决）。
+  池独占代理对账号分配视为占满（server.js 自动分配已适配），池子号不分配个人代理
+- **路由**：`sessionKeyOf` 池优先——`poolContainerId` 在身 → `pool:<poolId>`，
+  否则才回落 `container:<parentId>` 母号容器旧模型。池伪账号（poolPseudoAccount）
+  id=`pool:<poolId>`、自带 dirId/proxy/fpSeed，openProfile 全程复用容器语义
+- **注册表**：db.json 顶层 `poolContainers` 键，与账号/代理同库同锁。
+  测试夹具必须带 `poolContainers: {}`（同 proxies 的迁移落盘坑）
+- **角色闸门**：母号不可入池（assignChildToPool 拒绝）；独立号放行（未分组子号候补）
+- **导入**：`childStorage=pool|master`（默认 pool），仅对本批**新增**子号生效——
+  updated 重导入不动存储归属。分配异步（建窗慢不阻塞导入响应），结果走日志
+- **API**：`GET /api/pool` 总览（容器+占用+成员）；`POST /api/pool/assign|unassign`。
+  出池只清 poolContainerId 不动会话——回落母号容器/独立窗旧模型
+- **会话迁移的现实**：子号从母号容器迁入池后，原容器里的登录态**不会跟着走**——
+  池窗里是新世界，需要重新登录。这是架构事实不是 bug
+- **活体实证**（bcfad6e）：容量调 2 填满后第 3 子号自动开出 pool-2；
+  pool-1/pool-2 出口 96.62.118.161/.155 互异；launch 正确路由池窗（owner=pool-1）
+- **已知边界**：parentless 池子号的 shellunlock 走普通路径（无容器工作台 authuser 槽位管理），
+  多会话池窗里可能撞错槽——分配给母号后走工作台路径即正常。池级 containerscan 未实现
+  （扫描入口仍按母号容器），池内会话靠单号动作时 verifyContainerAccount 逐号核验
+
 ## 注意
 
 - `data/db.json` 明文存密码，不要提交到任何仓库
