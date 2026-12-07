@@ -12,7 +12,7 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import {
-  listPoolContainers, getPoolContainer, upsertPoolContainer, poolOccupancy,
+  listPoolContainers, getPoolContainer, upsertPoolContainer, poolOccupancy, poolAssignedCount,
   patchAccount, listAccounts, bindProxyToPool, unbindProxyFromPool
 } from './store.js';
 import { logger } from './util/log.js';
@@ -147,14 +147,19 @@ export function poolView() {
   const accounts = listAccounts();
   return listPoolContainers().map((p) => {
     const members = accounts.filter((a) => a.poolContainerId === p.id);
+    /* 占用双数字（2026-12-07 用户裁决）：occupancy=可登录有效占用（容量闸门口径），
+       assigned=名义总分配（含死号）——死号不占槽但仍是池成员 */
+    const deadCount = members.filter((a) => a.screen?.state === 'dead' || a.status === 'dead').length;
     return {
       id: p.id,
       name: p.name,
       dirId: p.dirId,
       proxyMasked: p.proxy ? p.proxy.replace(/\/\/([^:]+):[^@]+@/, '//$1:***@') : '',
       capacity: p.capacity || POOL_CAPACITY,
-      occupancy: members.length,
-      members: members.map((a) => ({ id: a.id, email: a.email, status: a.status }))
+      occupancy: members.length - deadCount,
+      assigned: members.length,
+      deadCount,
+      members: members.map((a) => ({ id: a.id, email: a.email, status: a.status, dead: a.screen?.state === 'dead' || a.status === 'dead' }))
     };
   });
 }

@@ -2251,8 +2251,21 @@ export async function removePoolContainer(poolId) {
   });
 }
 
-/** 池容器占用数 = poolContainerId 指向它的子号数（硬容量闸门的数据源） */
+/** 池容器占用数 = poolContainerId 指向它的**可登录**子号数（硬容量闸门的数据源）。
+ *  跳人机/死号不计入（2026-12-07 用户裁决）：跳人机=登不上去=不占真实会话槽位。
+ *  判定与 runner 死号门禁同源：screen.state='dead'（含 captcha/manual）或 status='dead'。
+ *  死号保持 poolContainerId 归属不变——只是不计数；复活（解除标记）后自动重新占槽。 */
 export function poolOccupancy(poolId) {
+  const d = db();
+  return Object.values(d.accounts || {}).filter((a) => {
+    if (!a || a.poolContainerId !== poolId) return false;
+    if (a.screen?.state === 'dead' || a.status === 'dead') return false;
+    return true;
+  }).length;
+}
+
+/** 池容器总分配数（含死号）——展示层用：poolOccupancy 是有效占用，这个是名义归属 */
+export function poolAssignedCount(poolId) {
   const d = db();
   return Object.values(d.accounts || {}).filter((a) => a && a.poolContainerId === poolId).length;
 }

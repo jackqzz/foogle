@@ -2548,12 +2548,13 @@ function bind() {
         const pct = Math.round((c.occupancy / c.capacity) * 100);
         const barCls = c.occupancy >= c.capacity ? 'danger' : pct >= 80 ? 'warn' : '';
         const members = (c.members || []).map((m) =>
-          `<span class="pill" style="margin:2px 4px 2px 0;display:inline-block">${esc(m.email)}</span>`).join('');
+          `<span class="pill" style="margin:2px 4px 2px 0;display:inline-block;${m.dead ? 'opacity:.45;text-decoration:line-through' : ''}"${m.dead ? ' title="跳人机/死号——不占容量槽位"' : ''}>${esc(m.email)}</span>`).join('');
+        const deadPart = c.deadCount ? ` <span class="hint" title="跳人机/死号不占会话槽位">+${c.deadCount}死</span>` : '';
         return `<div class="kv" style="margin-bottom:14px;border:1px solid var(--line,#333);border-radius:8px;padding:10px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
             <b>${esc(c.name)}</b>
             <span class="hint">${esc(c.proxyMasked || '直连')}</span>
-            <span class="${barCls ? 'text-' + barCls : ''}"><b>${c.occupancy}</b>/${c.capacity}</span>
+            <span class="${barCls ? 'text-' + barCls : ''}" title="有效占用/容量（死号不计入）"><b>${c.occupancy}</b>/${c.capacity}${deadPart}</span>
           </div>
           <div style="background:var(--bg2,#222);border-radius:4px;height:6px;margin-bottom:8px">
             <div style="width:${pct}%;height:100%;border-radius:4px;background:${barCls === 'danger' ? '#e5534b' : barCls === 'warn' ? '#d29922' : '#3fb950'}"></div>
