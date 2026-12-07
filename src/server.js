@@ -827,6 +827,9 @@ const server = http.createServer(async (req, res) => {
         if (dead) {
           runner.cancel(acc.id);
           const detail = customReason ? `手动标记死号：${customReason}` : '手动标记死号';
+          /* screenReason（2026-12-07）：'captcha'=跳人机实证标记（扫描可自动复活）；
+             缺省 'manual'=人工裁决（永不自动救）——语义分野在 reconcileContainerSessions */
+          const screenReason = body.screenReason === 'captcha' ? 'captcha' : 'manual';
           await patchAccount(acc.id, {
             status: 'dead',
             statusDetail: detail,
@@ -834,7 +837,7 @@ const server = http.createServer(async (req, res) => {
             screen: {
               ...(acc.screen || {}),
               state: 'dead',
-              reason: 'manual',
+              reason: screenReason,
               detail,
               checkedAt: Date.now()
             }
