@@ -998,9 +998,11 @@ const server = http.createServer(async (req, res) => {
         filter.parentId = parentId;
       }
       // 文本导出天然要带密文字段（这是它的用途），与 /api/export?secrets=1 同级
+      // 第五段 RT（2026-12-08 用户裁决）：授权过的号反重力 refreshToken 追加在结尾，
+      // 未授权输出 null——与空字段惯例一致，五段定长解析稳定
       const f = (v) => (v ? String(v) : 'null');
       const lines = listAccounts(filter).map(
-        (a) => `${a.email}----${f(a.password)}----${f(a.recovery)}----${f(a.totp)}`
+        (a) => `${a.email}----${f(a.password)}----${f(a.recovery)}----${f(a.totp)}----${f(a.agy?.refreshToken)}`
       );
       return sendJson(res, 200, { ok: true, text: lines.join('\n'), count: lines.length });
     }
