@@ -733,10 +733,10 @@ function buildRows() {
     for (const acc of standalone) {
       if ((state.accounts || []).some((a) => a.id === acc.id) && isAccountVisible(acc)) out.push({ kind: 'plain', acc });
     }
-    /* 子号页扁平排序（2026-12-08）：拼装顺序是钻取时代遗留——按母号簇+插入序毫无意义。
-       扁平管理就该扁平排序：统一邮箱字母序，与归属/来源脱钩 */
+    /* 子号页扁平排序（2026-12-08 用户裁决）：按导入时间倒序——新导入的号最需要处理
+       （登录/检测漏斗在它们身上），置顶即所见。同批时间戳并列时邮箱字母序兜底 */
     const cmpE = (x, y) => String(x.acc.email || '').localeCompare(String(y.acc.email || ''));
-    out.sort((a, b) => cmpE(a, b));
+    out.sort((a, b) => (b.acc.createdAt || 0) - (a.acc.createdAt || 0) || cmpE(a, b));
   }
   return out;
 }
