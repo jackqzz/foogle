@@ -1831,8 +1831,8 @@ export class Runner {
          doCloudCheck 与容器人工流（runContainerStep）都已这么接，只有本函数此前漏了——
          于是母号/独立号点 Verify 后照样落 QR，而且降级后 selection 页仍是桌面 UA，
          压根没有 SMS 选项可点（这就是「武装成功也过不去」的真正断点）。 */
-      const { armMobileUaRoute, disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
-      await armMobileUaRoute(session.context, { log: (m) => logger.dim(m) }).catch(() => {});
+      /* 人工扫码模式：绝不武装移动 UA——服务端按首请求身份分发分支，
+         移动 UA 直发 SMS/selection 跳过 QR（本次事故根因），桌面 UA 才发 QR */
       const page = await this.workPage(session, !opened);
       await session.context.__mobileUaApply?.(page)?.catch?.(() => {});
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
@@ -1908,13 +1908,12 @@ export class Runner {
       logger.step('  Verify 已点，等挑战 tab…');
       const chPage = await waitChallengeTab(session.context, { excludePages: gatePages, timeoutMs: 30000 });
       if (!chPage) return { ok: false, state: 'unknown', detail: 'Verify 后未出现验证挑战页', keepOpen: keepAlive };
-      if (isQrChallengeUrl(chPage.url()) || /qrcode/i.test(await chPage.content().catch(() => ''))) {
-        const detail = 'QR 挑战页已就绪——降级已废弃，请在浏览器窗口手动扫码完成验证（页面保持常开）';
-        logger.warn(`  [${account.email}] ${detail}`);
-        await this.markShellState(account, 'manual_qr', detail, 'auto').catch(() => {});
-        await addHistory(account.id, { action: 'shellunlock', ok: false, detail });
-        return { ok: false, state: 'manual_qr', detail, keepOpen: true, manual: true };
-      }
+      await chPage.bringToFront().catch(() => {});
+      const detail = `验证挑战页已就绪（${isQrChallengeUrl(chPage.url()) ? 'QR 扫码页' : '其他形态'}）——请在浏览器窗口手动完成验证（页面保持常开）`;
+      logger.warn(`  [${account.email}] ${detail}`);
+      await this.markShellState(account, 'manual_qr', detail, 'auto').catch(() => {});
+      await addHistory(account.id, { action: 'shellunlock', ok: false, detail });
+      return { ok: false, state: 'manual_qr', detail, keepOpen: true, manual: true };
 
       // 原绑定手机号验证检测：此类账号无法通过接码过 GCP 验证，直接跳过
       const chBound = detectBoundPhoneChallenge(chPage.url(), await pageText(chPage).catch(() => ''));
