@@ -184,6 +184,24 @@ async function downgradeChallengePage(ch, log) {
 
 /** Verify 门点开后找新挑战 tab 并降级到 SMS 收码形态。excludePages=点门前快照，
  * 只认新开 tab（窗口常残留上次烧死的 QR 页，抓到即误操作死 dsh）。 */
+/** 纯等待挑战 tab，不做降级（2026-12-10 人工扫码模式）：
+ *  与 challengeToSms 同款新鲜判定——降级链废弃后 QR 页只等人扫。 */
+export async function waitChallengeTab(context, { excludePages, preTls, timeoutMs = 30000 } = {}) {
+  const isCh = (p) => /challenge\/iap|uplevelingstep/.test(p.url());
+  const tlOf = (p) => p.url().match(/[?&]TL=([^&]+)/)?.[1] || '';
+  const isFresh = (p) => isCh(p) && (
+    !(excludePages && excludePages.has(p))
+    || (preTls && tlOf(p) && !preTls.has(tlOf(p)))
+  );
+  let ch = null;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline && !ch) {
+    await sleep(1500);
+    ch = context.pages().find(isFresh) || null;
+  }
+  return ch;
+}
+
 export async function challengeToSms(context, { log = () => {}, excludePages, preTls } = {}) {
   const isCh = (p) => /challenge\/iap|uplevelingstep/.test(p.url());
   /* 新鲜判定：新开 tab，或复用 tab 但 TL 令牌变了（Verify 常复用僵尸 tab 重开挑战——

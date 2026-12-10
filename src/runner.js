@@ -20,7 +20,7 @@ import { downgradeQr, isQrChallengeUrl } from './google/qr-downgrade.js';
 import { runSmsVerification } from './google/sms-verify.js';
 import { planChain, applyPlanQueue, countsAsClosed, paymentsStatDecision } from './chain-plan.js';
 import { authorizeAntigravity } from './google/agauth.js';
-import { runContainerStep, classifyCloudShellPage, detectBoundPhoneChallenge, challengeToSms } from './container-workbench.js';
+import { runContainerStep, classifyCloudShellPage, detectBoundPhoneChallenge, challengeToSms, waitChallengeTab } from './container-workbench.js';
 export { classifyCloudShellPage, detectBoundPhoneChallenge } from './container-workbench.js';
 import { probeAntigravityBan, probeAntigravityUnlock } from './google/antigravity.js';
 
@@ -1902,10 +1902,19 @@ export class Runner {
         return { ok: false, state: 'unknown', detail: '未出现 Verify 门也未判定干净（provisioning 超时）', keepOpen: keepAlive };
       }
 
-      // 等挑战 tab 并降级到 SMS 收码形态（与容器人工流同一实现）
-      logger.step('  Verify 已点，等挑战 tab 并降级 SMS…');
-      const chPage = await challengeToSms(session.context, { log: (m) => logger.dim(m), excludePages: gatePages });
+      /* 人工扫码模式（2026-12-10 用户裁决）：降级链整体废弃——协议变异太快，
+         consent SPA 化后 rid 无公开提取面，自动化追不上。QR 页出现即停手，
+         用户手动扫码完成验证，浏览器保持常开。 */
+      logger.step('  Verify 已点，等挑战 tab…');
+      const chPage = await waitChallengeTab(session.context, { excludePages: gatePages, timeoutMs: 30000 });
       if (!chPage) return { ok: false, state: 'unknown', detail: 'Verify 后未出现验证挑战页', keepOpen: keepAlive };
+      if (isQrChallengeUrl(chPage.url()) || /qrcode/i.test(await chPage.content().catch(() => ''))) {
+        const detail = 'QR 挑战页已就绪——降级已废弃，请在浏览器窗口手动扫码完成验证（页面保持常开）';
+        logger.warn(`  [${account.email}] ${detail}`);
+        await this.markShellState(account, 'manual_qr', detail, 'auto').catch(() => {});
+        await addHistory(account.id, { action: 'shellunlock', ok: false, detail });
+        return { ok: false, state: 'manual_qr', detail, keepOpen: true, manual: true };
+      }
 
       // 原绑定手机号验证检测：此类账号无法通过接码过 GCP 验证，直接跳过
       const chBound = detectBoundPhoneChallenge(chPage.url(), await pageText(chPage).catch(() => ''));
