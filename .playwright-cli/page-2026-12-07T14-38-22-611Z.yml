@@ -1,0 +1,23 @@
+- generic [ref=f1e3]:
+  - generic [ref=f1e6]:
+    - link "G1" [ref=f1e7] [cursor=pointer]:
+      - /url: /home
+    - generic [ref=f1e8]:
+      - heading "一个密钥，接入 Claude 与 Gemini" [level=2] [ref=f1e9]
+      - paragraph [ref=f1e10]: 兼容 OpenAI、Claude、Gemini 三种协议，Claude Code、Cherry Studio 等客户端开箱即用。按量计费，用多少扣多少。
+    - generic [ref=f1e11]:
+      - generic [ref=f1e12]: © 2026 G1
+      - link "模型价格" [ref=f1e13] [cursor=pointer]:
+        - /url: /models
+      - link "密钥用量查询" [ref=f1e14] [cursor=pointer]:
+        - /url: /key-usage
+  - generic [ref=f1e15]:
+    - button "切换主题" [ref=f1e18]
+    - generic [ref=f1e25]:
+      - heading "欢迎回来" [level=1] [ref=f1e26]
+      - paragraph [ref=f1e27]: 登录你的账号
+      - generic [ref=f1e28]:
+        - textbox "用户名或邮箱" [ref=f1e33]: Flappykn1ght@qq.com
+        - textbox "密码" [ref=f1e38]: Flappykn1ght@qq.com
+        - button "登录" [ref=f1e39]
+      - generic [ref=f1e40]: 运维密钥登录

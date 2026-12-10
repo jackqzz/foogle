@@ -73,11 +73,51 @@ export function isQrChallengeUrl(url = '') {
   }
 }
 
-export function extractTokens(html = '') {
-  const at = html.match(/"SNlM0e":"([^"]+)"/)?.[1] || '';
-  const dsh = html.match(/"Qzxixc":"([^"]+)"/)?.[1] || '';
-  let tl = html.match(/key:\s*['"]ds:0['"][^}]*data:\["([^"]+)"\]/)?.[1] || '';
-  if (!tl) tl = html.match(/ADG-[A-Za-z0-9_-]+/)?.[0] || '';
+/* token 穷举提取（2026-12-08 移植上游 v2.4 Dgkncn/google-qr-sms-auto-helper）：
+   转义形态/URL参数/ds数据块全覆盖——上游实证这是降级链存活的决定性差异，
+   我方旧版只有 2 个 tl 模式，提不到就 null 混过去 = 慢性死亡 */
+export function extractTokens(html = '', pageUrl = '') {
+  let at = '', dsh = '', tl = '';
+  const atPats = [/"SNlM0e"\s*:\s*"([^"]+)"/, /SNlM0e\\x22:\\x22([^\\]+)/];
+  for (const p of atPats) { const m = html.match(p); if (m?.[1]) { at = m[1]; break; } }
+  if (!at) at = html.match(/"SNlM0e":"([^"]+)"/)?.[1] || '';
+
+  const dshPats = [/"Qzxixc"\s*:\s*"([^"]+)"/, /Qzxixc\\x22:\\x22([^\\]+)/, /dsh=([A-Za-z0-9_.-]{10,})/];
+  for (const p of dshPats) { const m = html.match(p); if (m?.[1]) { dsh = m[1]; break; } }
+  if (!dsh) dsh = html.match(/"Qzxixc":"([^"]+)"/)?.[1] || '';
+
+  const tlPats = [
+    /key:\s*['"]ds:0['"][^\}]*data:\s*\[\s*"([^"]+)"/,
+    /"tl"\s*:\s*"([^"]{5,})"/,
+    /tl\\x22:\\x22([^\\]{5,}?)\\x22/,
+    /ADG-[A-Za-z0-9_-]+/,
+    /AF_initDataCallback\(\{[^}]*key:\s*'ds:0'[^}]*data:\s*\[\s*"([^"]+)"/
+  ];
+  for (const p of tlPats) { const m = html.match(p); if (m) { tl = m[1] || m[0]; break; } }
+  if (!tl) {
+    const urls = html.match(/tl=([A-Za-z0-9_.-]{5,})/g);
+    if (urls?.length) tl = urls[0].replace('tl=', '');
+  }
+  if (!tl) {
+    const blocks = html.matchAll(/data:\s*\[\s*"([^"]{10,})"\s*\]/g);
+    for (const dm of blocks) {
+      if (dm[1] && !dm[1].includes(' ') && dm[1].length < 100) { tl = dm[1]; break; }
+    }
+  }
+  /* URL 补充提取（上游 handleDowngrade 语义）：begin 页 URL 自身的 tl/dsh 参数 +
+     挑战页 continue 参数里嵌套的 tl——旧版完全不看 URL，丢了一大半提取面 */
+  if ((!tl || !dsh) && pageUrl) {
+    try {
+      const u = new URL(pageUrl);
+      if (!tl) { const p = u.searchParams.get('tl'); if (p) tl = p; }
+      if (!dsh) { const p = u.searchParams.get('dsh'); if (p) dsh = p; }
+      if (!tl) {
+        const cont = u.searchParams.get('continue') || '';
+        const cm = cont.match(/[?&]tl=([^&]+)/);
+        if (cm) tl = decodeURIComponent(cm[1]);
+      }
+    } catch { /* URL 解析失败不影响 HTML 提取结果 */ }
+  }
   return { at, dsh, tl };
 }
 
@@ -201,7 +241,12 @@ export async function runDowngradeFlow({
 }) {
   if (!qrUrl && !qrHtml) throw new Error('需要 qrUrl 或 qrHtml');
   const cfg = rpcConf(rpc);
-  const { get, post } = makeHttpClient(request, origin, cfg, httpHeaders(ua, acceptLanguage));
+  /* UA 分轨（2026-12-08 移植上游 v2.4）：devicephoneverification/* 走 iPhone UA
+     （上游 DNR 规则实证 iPad 打 challenge/upleveling、iPhone 打 devicephoneverification），
+     begin 页属 devicephoneverification 域——整套 L0 全用 IPHONE_UA */
+  const { get, post } = makeHttpClient(
+    request, origin, cfg, httpHeaders(IPHONE_UA, acceptLanguage)
+  );
 
   let beginUrl = '';
   if (qrHtml && !/devicephoneverification\/begin/.test(qrHtml)) beginUrl = findBeginUrl(qrHtml, origin);
@@ -222,21 +267,28 @@ export async function runDowngradeFlow({
     }
   }
 
+  let beginFinalUrl = '';
   if (beginUrl) {
     log(`拉取 begin 页 ${beginUrl.slice(0, 80)}…`);
     const begin = await get(beginUrl);
     if (begin.status >= 400) throw new Error(`begin 页 HTTP ${begin.status}`);
     pageHtml = begin.text;
+    beginFinalUrl = typeof begin.url === 'function' ? begin.url() : (begin.url || '');
   }
 
-  // 2) 提 token
-  const { at, dsh, tl } = extractTokens(pageHtml);
+  // 2) 提 token——URL 也是提取面（上游 v2.4）：begin 页最终 URL 的 query 里常带 tl/dsh
+  const { at, dsh, tl } = extractTokens(pageHtml, beginFinalUrl || beginUrl);
   if (!at || !dsh) {
     throw new Error(
       `未能提取 SNlM0e/Qzxixc（at=${mask(at) || '空'} dsh=${mask(dsh) || '空'}），页面可能需要登录或被风控`
     );
   }
-  log(`token: at=${mask(at)} dsh=${mask(dsh)} tl=${mask(tl) || '（新版页面已不下发，按可选处理）'}`);
+  /* TL 必需化（上游 v2.4 实证语义）：旧版「新版页面不下发 tl 按可选处理」的判断已失效——
+     null tl 混进 payload 就是降级链静默死亡的根因。提取不到就硬失败，错误归因清晰 */
+  if (!tl) {
+    throw new Error('未能提取 TL（已穷举 HTML转义形态/URL参数/continue嵌套/ds数据块）——降级链必须有新鲜 TL');
+  }
+  log(`token: at=${mask(at)} dsh=${mask(dsh)} tl=${mask(tl)}`);
 
   // 3) initiate（payload 里 tl 缺失时传 null，服务端接受）
   const init = await post(
