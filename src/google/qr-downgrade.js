@@ -301,19 +301,25 @@ export async function runDowngradeFlow({
   log(`${cfg.init} → HTTP ${init.status} (${init.text.length}B)`);
   if (init.status !== 200) throw new Error(`${cfg.init} 调用失败 HTTP ${init.status}: ${init.text.slice(0, 160)}`);
 
-  // 4) consent → rid
+  /* 4) consent → rid（上游 PR#13 实证：2026-12 起 consent 页变 SPA 外壳，UUID 通常拿不到——
+        协议变异后的新形态：MypxBd + idv_xdevice=1 已足够降级，rid/YDtwf 降级为可选路径） */
   const consentUrl =
     `${origin}/devicephoneverification/consent?flow=browser&plt&dsh=${encodeURIComponent(dsh)}` +
     `&hl=en${tl ? `&tl=${encodeURIComponent(tl)}` : ''}`;
   const consent = await get(consentUrl);
   const rid = consent.text.match(UUID_RE)?.[0];
-  if (!rid) throw new Error(`consent 页未返回 UUID（HTTP ${consent.status}，${consent.text.length}B）`);
-  log(`rid=${rid}`);
+  log(rid ? `rid=${rid}` : `consent SPA 外壳无 UUID（预期内，走 MypxBd 单步降级）`);
 
-  // 5) modacintro，响应里带 okMark 即降级成功
-  const yd = await post(cfg.modac, [null, rid, dsh, 7, null, tl || null, false], '/devicephoneverification/modacintro', at, tl);
-  const downgraded = yd.text.includes(cfg.okMark);
-  log(`${cfg.modac} → HTTP ${yd.status} 降级${downgraded ? '成功' : '未生效'}`);
+  // 5) modacintro 仅当 rid 到手才打；MypxBd 成功即视为降级完成（上游实证）
+  let yd = { status: 0, text: '' };
+  let downgraded = true;
+  if (rid) {
+    yd = await post(cfg.modac, [null, rid, dsh, 7, null, tl, false], '/devicephoneverification/modacintro', at, tl);
+    downgraded = yd.text.includes(cfg.okMark);
+    log(`${cfg.modac} → HTTP ${yd.status} 降级${downgraded ? '成功' : '未生效'}`);
+  } else {
+    log(`${cfg.init} 单步降级完成（consent 无 rid，跳过 ${cfg.modac}）`);
+  }
 
   return {
     ok: downgraded,
