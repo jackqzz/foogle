@@ -1,19 +1,9 @@
 /**
- * Google QR SMS Auto - Main-world Navigator Spoofing v2.4
- * Based on: https://github.com/havenicec/google-qr-sms-helper (MIT, havenicec)
- * v2.4: Only spoof on verification paths, skip sign-in pages to avoid "browser unsafe"
+ * Google QR SMS Auto - Main-world Navigator Spoofing
+ * 借鉴自: https://github.com/havenicec/google-qr-sms-helper (MIT License, Copyright (c) 2026 havenicec)
  */
 (() => {
-  const path = location.pathname;
-  const needsSpoof =
-    path.includes("/challenge/") ||
-    path.includes("/uplevelingstep/") ||
-    path.includes("/devicephoneverification/") ||
-    path.includes("/IdvUplevelingUi/") ||
-    path.includes("/DevicePhoneVerificationUi/");
-
-  if (!needsSpoof) return;
-
+  // 在 accounts.google.com 保持 iPad Mini 的 navigator 环境，与 DNR 请求头完全对齐
   const IPAD_MINI_UA = "Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
   Object.defineProperty(navigator, 'userAgent', { get: () => IPAD_MINI_UA, configurable: true });
   Object.defineProperty(navigator, 'appVersion', { get: () => "5.0 (iPad; CPU OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1", configurable: true });

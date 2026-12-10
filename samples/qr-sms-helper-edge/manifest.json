@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Google 一键自动降级短信助手 (Auto Cloud Shell -> SMS)",
-  "version": "2.4.0",
-  "description": "点击插件图标自动导航至 Console、自动触发 Cloud Shell Verify、自动识别二维码注入 [3,null,4] 弹出短信手机号输入框。v2.4 修复TL提取-MAIN world+隐藏标签页解析g.co。",
+  "version": "2.1.0",
+  "description": "点击插件图标自动导航至 Console、自动触发 Cloud Shell Verify、自动识别二维码注入 [3,null,4] 弹出短信手机号输入框。v2.1 修复参数提取问题。",
   "permissions": [
     "declarativeNetRequest",
     "declarativeNetRequestWithHostAccess",
