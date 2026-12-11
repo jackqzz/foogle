@@ -578,6 +578,7 @@ function accountCell(acc, kind, group) {
     assocBadges,
     kind === 'child' ? inviteBadge(acc) : '',
     inspectBadges(acc),
+    qrButton(acc),
     acc.hasTotp ? '<span class="badge">2FA</span>' : '',
     acc.hasPassword === false ? '<span class="badge badge-warn">缺密码</span>' : '',
     // 反重力徽章：封=红「反重力封」 / 已拿 RT 或探测正常=绿「已授权」
@@ -743,6 +744,13 @@ function buildRows() {
 
 /** 母号侦察徽章：家庭组/付款资料状态一眼可见，tooltip 带细节。
  *  状态语义见 src/google/inspect.js——manager=家庭管理员, open=付款资料开启 */
+/* QR 查看按钮（人工扫码模式）：shell/manual_qr 状态时给行内看图入口 */
+function qrButton(acc) {
+  if (acc.agy?.shell?.state !== 'manual_qr') return '';
+  return `<a class="chip chip-inspect warn" href="/api/accounts/${acc.id}/qr.png?t=${Date.now()}" target="_blank"
+    title="QR 验证截图（每3分钟自动换新）——点击放大扫码" style="text-decoration:none;cursor:pointer">📱 QR码</a>`;
+}
+
 function inspectBadges(acc) {
   const ins = acc.inspect;
   if (!ins || acc.role !== 'master') return '';

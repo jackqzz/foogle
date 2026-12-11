@@ -1007,6 +1007,17 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, text: lines.join('\n'), count: lines.length });
     }
 
+    /* QR 截图端点（2026-12-10 人工扫码模式）：shellunlock 保鲜循环产物 */
+    const mQr = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr\.png$/);
+    if (mQr && method === 'GET') {
+      const fs = await import('node:fs');
+      const qrFile = `${process.cwd()}/data/qr/${mQr[1]}.png`;
+      if (!fs.existsSync(qrFile)) return sendJson(res, 404, { ok: false, error: '无 QR 截图' });
+      const buf = fs.readFileSync(qrFile);
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store', 'content-length': buf.length });
+      return res.end(buf);
+    }
+
     const mAcc = p.match(/^\/api\/accounts\/([0-9a-f]+)$/);
     if (mAcc && method === 'GET') {
       const acc = getAccount(mAcc[1]);

@@ -1908,12 +1908,63 @@ export class Runner {
       logger.step('  Verify 已点，等挑战 tab…');
       const chPage = await waitChallengeTab(session.context, { excludePages: gatePages, timeoutMs: 30000 });
       if (!chPage) return { ok: false, state: 'unknown', detail: 'Verify 后未出现验证挑战页', keepOpen: keepAlive };
+      /* QR 保鲜循环（2026-12-10 用户裁决）：截图存证 + 每 ~3min 重走 verify 拿新 QR。
+         关键纪律：不刷新 QR 页（无效——QR 绑定一次性挑战会话，刷新不出来新的），
+         要刷新 shell verify 页重新点 Verify 签发全新挑战。 */
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const qrDir = path.join(process.cwd(), 'data', 'qr');
+      fs.mkdirSync(qrDir, { recursive: true });
+      const qrPath = path.join(qrDir, `${account.id}.png`);
+      const shot = async (pg) => {
+        await pg.screenshot({ path: qrPath }).catch((e) => logger.dim(`  QR 截图失败: ${e.message}`));
+      };
       await chPage.bringToFront().catch(() => {});
-      const detail = `验证挑战页已就绪（${isQrChallengeUrl(chPage.url()) ? 'QR 扫码页' : '其他形态'}）——请在浏览器窗口手动完成验证（页面保持常开）`;
-      logger.warn(`  [${account.email}] ${detail}`);
-      await this.markShellState(account, 'manual_qr', detail, 'auto').catch(() => {});
+      await shot(chPage);
+      logger.warn(`  [${account.email}] QR 已截图，面板可见——请扫码；3 分钟保鲜循环启动`);
+      await this.markShellState(account, 'manual_qr', 'QR 挑战页已截图（面板可看），保鲜循环中', 'auto').catch(() => {});
+      const detail = 'QR 挑战页已截图——请在面板查看并扫码，每 3 分钟自动换新';
       await addHistory(account.id, { action: 'shellunlock', ok: false, detail });
-      return { ok: false, state: 'manual_qr', detail, keepOpen: true, manual: true };
+
+      /* 保鲜循环：最多 10 轮（~30min 人工窗口）。每轮刷新 shell 页重走 verify。
+         终止条件：shell 页变 clean（用户扫完码过了验证）或 verify 门消失。 */
+      const gatePage = page;
+      let curCh = chPage;
+      for (let round = 1; round <= 10; round++) {
+        await sleep(170000); // 略低于 3min 有效期，留签发余量
+        try {
+          if (curCh && !curCh.isClosed()) await curCh.close().catch(() => {});
+          await gatePage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+          await sleep(6000);
+          /* 用户扫完码 → shell 页变 clean → 收工 */
+          const txt = await pageText(gatePage).catch(() => '');
+          if (classifyCloudShellPage(gatePage.url(), txt) === 'clean') {
+            const okd = '扫码验证通过（保鲜循环检测到 shell 页转 clean）';
+            logger.step(`  [${account.email}] ${okd}`);
+            await this.markShellState(account, 'clean', okd, 'auto').catch(() => {});
+            await addHistory(account.id, { action: 'shellunlock', ok: true, detail: okd });
+            fs.unlink(qrPath, () => {});
+            return { ok: true, state: 'clean', detail: okd, keepOpen: true };
+          }
+          const vb = gatePage.locator('button:has-text("Verify"), [role="button"]:has-text("Verify"), a:has-text("Verify")').first();
+          if (!(await vb.isVisible().catch(() => false))) {
+            logger.dim('  verify 门未再现（可能已在验证中/已过期），停轮');
+            break;
+          }
+          const beforeTls = new Set(session.context.pages().map((p) => p.url().match(/[?&]TL=([^&]+)/)?.[1]).filter(Boolean));
+          await vb.click().catch(() => {});
+          const fresh = await waitChallengeTab(session.context, { preTls: beforeTls, timeoutMs: 20000 });
+          if (!fresh) { logger.dim(`  第${round}轮未拿到新挑战 tab，停轮`); break; }
+          curCh = fresh;
+          await curCh.bringToFront().catch(() => {});
+          await sleep(2500);
+          await shot(curCh);
+          logger.dim(`  第${round}轮 QR 已换新（${round + 1}/10）`);
+        } catch (e) {
+          logger.dim(`  保鲜第${round}轮异常: ${String(e.message || e).slice(0, 80)}`);
+        }
+      }
+      return { ok: false, state: 'manual_qr', detail: `${detail}（保鲜循环已结束，未完成扫码）`, keepOpen: true, manual: true };
 
       // 原绑定手机号验证检测：此类账号无法通过接码过 GCP 验证，直接跳过
       const chBound = detectBoundPhoneChallenge(chPage.url(), await pageText(chPage).catch(() => ''));
