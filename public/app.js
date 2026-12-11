@@ -747,6 +747,7 @@ function buildRows() {
 /* QR 查看按钮（人工扫码模式）：shell/manual_qr 状态时给行内看图入口 */
 function qrButton(acc) {
   if (acc.agy?.shell?.state !== 'manual_qr') return '';
+  if (!acc.hasQr) return '<span class="chip chip-inspect dim" title="QR 状态为旧流程残留（无截图）——重跑 shellunlock 即出新图">📱 待截图</span>';
   return `<a class="chip chip-inspect warn" href="/api/accounts/${acc.id}/qr.png?t=${Date.now()}" target="_blank"
     title="QR 验证截图（每3分钟自动换新）——点击放大扫码" style="text-decoration:none;cursor:pointer">📱 QR码</a>`
     + `<button class="chip chip-inspect ok" data-qr-resolve="done" data-id="${acc.id}" title="扫码已通过验证，点击确认完成" style="cursor:pointer;border:0">✓已扫完</button>`
