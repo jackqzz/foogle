@@ -748,7 +748,7 @@ function buildRows() {
 function qrButton(acc) {
   if (acc.agy?.shell?.state !== 'manual_qr') return '';
   if (!acc.hasQr) return '<span class="chip chip-inspect dim" title="QR 状态为旧流程残留（无截图）——重跑 shellunlock 即出新图">📱 待截图</span>';
-  return `<a class="chip chip-inspect warn" href="/api/accounts/${acc.id}/qr.png?t=${Date.now()}" target="_blank"
+  return `<a class="chip chip-inspect warn" href="/qr/${acc.id}" target="_blank"
     title="QR 验证截图（每3分钟自动换新）——点击放大扫码" style="text-decoration:none;cursor:pointer">📱 QR码</a>`
     + `<button class="chip chip-inspect ok" data-qr-resolve="done" data-id="${acc.id}" title="扫码已通过验证，点击确认完成" style="cursor:pointer;border:0">✓已扫完</button>`
     + `<button class="chip chip-inspect bad" data-qr-resolve="fail" data-id="${acc.id}" title="验证无法完成，终止标记失败" style="cursor:pointer;border:0">✗终止</button>`;

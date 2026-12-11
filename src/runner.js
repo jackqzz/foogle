@@ -1757,6 +1757,8 @@ export class Runner {
     const { session, opened } = await this.ensureSession(account, 'probe');
     let keepAlive = false;
     try {
+      /* RT 协议路径实证死亡（2026-12-11 校准）：公开 Cloud Shell API 要求 GCP 项目
+         启用服务，消费号无项目恒定 403——shell-probe.js 保留备查但不接线 */
       const target = this.resolveSessionTarget(account);
       let url = 'https://shell.cloud.google.com/?hl=en';
       if (target.container) {
@@ -1811,6 +1813,8 @@ export class Runner {
    * 验证门点了 Verify 会开新 tab 落在 challenge/iap/qrcode。
    */
   async doShellUnlock(account) {
+    /* 门禁已回滚（2026-12-11）：RT 协议复核实证死路（消费号无 GCP 项目，
+       公开 API 恒定 403）——授权前置失去依据，恢复任意时刻可跑 */
     const { session, opened } = await this.ensureSession(account, 'shellunlock');
     const keepAlive = true;
     try {

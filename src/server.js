@@ -1009,6 +1009,37 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, text: lines.join('\n'), count: lines.length });
     }
 
+    /* QR 查看页（2026-12-10 用户裁决）：独立页面而非列表内嵌——大图 + 保鲜倒计时 + 到期自动刷新 */
+    const mQrView = p.match(/^\/qr\/([0-9a-f]+)$/);
+    if (mQrView && method === 'GET') {
+      const acc = getAccount(mQrView[1]);
+      const qrFile = `${process.cwd()}/data/qr/${mQrView[1]}.png`;
+      if (!acc || !fs.existsSync(qrFile)) {
+        res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end('<meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:60px">暂无 QR 截图——先跑 shellunlock 出图</body>');
+      }
+      const mtime = fs.statSync(qrFile).mtimeMs;
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(`<!doctype html><meta charset="utf-8"><title>QR 验证 - ${acc.email}</title>
+<body style="margin:0;font-family:sans-serif;background:#0d1117;color:#e6edf3;display:flex;flex-direction:column;align-items:center;min-height:100vh;padding-top:36px">
+<h2 style="margin:0 0 6px">${acc.email}</h2>
+<div style="color:#8b949e;font-size:14px;margin-bottom:14px">GCP 验证 QR · 有效期 3 分钟 · 每 ~170s 自动换新</div>
+<div id="cd" style="font-size:30px;font-weight:700;margin-bottom:14px;font-variant-numeric:tabular-nums"></div>
+<img id="qr" src="/api/accounts/${mQrView[1]}/qr.png?t=${mtime}" style="width:min(88vw,560px);background:#fff;padding:12px;border-radius:10px">
+<div id="tip" style="color:#8b949e;font-size:13px;margin-top:14px">倒计时归零自动换新图 · 扫完回面板点「✓已扫完」</div>
+<script>
+var mtime=${mtime}, CYCLE=170000;
+function tick(){
+  var age=Date.now()-mtime, left=Math.max(0,CYCLE-age);
+  var s=Math.ceil(left/1000), m=Math.floor(s/60);
+  document.getElementById('cd').textContent = left>0 ? (m+':'+String(s%60).padStart(2,'0')) : '换新中…';
+  document.getElementById('cd').style.color = s<30&&left>0 ? '#f85149' : '#3fb950';
+  if(left<=0){ setTimeout(function(){ location.reload(); }, 3000); }
+}
+tick(); setInterval(tick, 1000);
+</script>`);
+    }
+
     /* QR 人工确认生命周期（2026-12-10）：done=扫码通过 / fail=终止失败 */
     const mQrResolve = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr-resolve$/);
     if (mQrResolve && method === 'POST') {

@@ -200,7 +200,7 @@ async function tunneledPost(host, path, headers, payload, proxies, timeoutMs = 1
   }
 }
 
-async function tunneledGet(host, path, headers, proxies, timeoutMs = 15000) {
+export async function tunneledGet(host, path, headers, proxies, timeoutMs = 15000) {
   let sock = null;
   try {
     sock = await chainTunnel(proxies.exit, proxies.upstream || null, host, 443, timeoutMs);
@@ -260,7 +260,7 @@ export async function verifyTokenEmail(accessToken, account, { timeoutMs = 12000
 }
 
 /** 账号的链式代理上下文：exit=账号绑定代理，upstream=全局一级出口 */
-function proxiesFor(account) {
+export function proxiesFor(account) {
   const upstream = config.proxy?.upstream ? parseProxy(config.proxy.upstream) : null;
   const exit = account?.proxy ? parseProxy(account.proxy) : null;
   return { exit, upstream };
