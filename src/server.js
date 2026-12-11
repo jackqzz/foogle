@@ -251,7 +251,7 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     password: acc.password || '',
     createdAt: acc.createdAt || 0,
     /* QR 截图存在性（2026-12-10）：manual_qr 但无图的残留状态别渲染死链接 */
-    hasQr: require('node:fs').existsSync(`${process.cwd()}/data/qr/${acc.id}.png`),
+    hasQr: fs.existsSync(`${process.cwd()}/data/qr/${acc.id}.png`),
     totp: secrets ? acc.totp : undefined,
     recovery: secrets ? acc.recovery : undefined,
     stats: acc.stats || {},
