@@ -748,7 +748,9 @@ function buildRows() {
 function qrButton(acc) {
   if (acc.agy?.shell?.state !== 'manual_qr') return '';
   return `<a class="chip chip-inspect warn" href="/api/accounts/${acc.id}/qr.png?t=${Date.now()}" target="_blank"
-    title="QR 验证截图（每3分钟自动换新）——点击放大扫码" style="text-decoration:none;cursor:pointer">📱 QR码</a>`;
+    title="QR 验证截图（每3分钟自动换新）——点击放大扫码" style="text-decoration:none;cursor:pointer">📱 QR码</a>`
+    + `<button class="chip chip-inspect ok" data-qr-resolve="done" data-id="${acc.id}" title="扫码已通过验证，点击确认完成" style="cursor:pointer;border:0">✓已扫完</button>`
+    + `<button class="chip chip-inspect bad" data-qr-resolve="fail" data-id="${acc.id}" title="验证无法完成，终止标记失败" style="cursor:pointer;border:0">✗终止</button>`;
 }
 
 function inspectBadges(acc) {
@@ -1253,6 +1255,17 @@ async function setAccountsDead(ids, dead = true) {
 
 /** 行与抽屉共用的动作分发：挂载/解绑/2FA/标死/数据动作统一走 data-* 契约 */
 function sharedActionClick(e) {
+  /* QR 人工确认生命周期（2026-12-10）：done/fail 闭环 */
+  const qrBtn = e.target.closest('[data-qr-resolve]');
+  if (qrBtn) {
+    e.stopPropagation();
+    const action = qrBtn.dataset.qrResolve;
+    if (!confirm(action === 'done' ? '确认扫码已通过？' : '确认终止并标记失败？')) return;
+    api(`/api/accounts/${qrBtn.dataset.id}/qr-resolve`, { method: 'POST', body: { action } })
+      .then(() => { toast(action === 'done' ? '已确认通过' : '已终止标记', 'ok'); loadAccounts(); })
+      .catch((err) => toast(`操作失败：${err.message}`, 'error'));
+    return;
+  }
   /* 通用文本复制（2026-12-07 行内凭据直显）：邮箱文本/密码钮都走这个契约 */
   const cpText = e.target.closest('[data-copytext]');
   if (cpText) {

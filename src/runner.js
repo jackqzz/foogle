@@ -1932,6 +1932,12 @@ export class Runner {
       let curCh = chPage;
       for (let round = 1; round <= 10; round++) {
         await sleep(170000); // 略低于 3min 有效期，留签发余量
+        /* 人工确认联动：面板点了「已扫完/终止」状态就不再是 manual_qr——停轮收工 */
+        const cur = getAccount(account.id);
+        if (cur?.agy?.shell?.state !== 'manual_qr') {
+          logger.dim('  人工已确认结果，保鲜循环收工');
+          return { ok: cur?.agy?.shell?.state === 'clean', state: cur?.agy?.shell?.state || 'manual_qr', detail: '人工确认闭环', keepOpen: true };
+        }
         try {
           if (curCh && !curCh.isClosed()) await curCh.close().catch(() => {});
           await gatePage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});

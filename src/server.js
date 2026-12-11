@@ -1007,6 +1007,29 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, text: lines.join('\n'), count: lines.length });
     }
 
+    /* QR 人工确认生命周期（2026-12-10）：done=扫码通过 / fail=终止失败 */
+    const mQrResolve = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr-resolve$/);
+    if (mQrResolve && method === 'POST') {
+      const body = await readBody(req);
+      const acc = getAccount(mQrResolve[1]);
+      if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
+      const action = String(body.action || '');
+      if (!['done', 'fail'].includes(action)) return sendJson(res, 400, { ok: false, error: 'action 需为 done/fail' });
+      const fs = await import('node:fs');
+      fs.unlink(`${process.cwd()}/data/qr/${acc.id}.png`, () => {});
+      const prev = acc.agy || {};
+      if (action === 'done') {
+        const detail = '人工确认：QR 扫码验证已通过';
+        await patchAccount(acc.id, { agy: { ...prev, shell: { state: 'clean', detail, checkedAt: Date.now() } } });
+        await addHistory(acc.id, { action: 'shellunlock', ok: true, detail });
+        return sendJson(res, 200, { ok: true, state: 'clean' });
+      }
+      const detail = '人工终止：QR 扫码验证未完成';
+      await patchAccount(acc.id, { agy: { ...prev, shell: { state: 'qr_failed', detail, checkedAt: Date.now() } } });
+      await addHistory(acc.id, { action: 'shellunlock', ok: false, detail });
+      return sendJson(res, 200, { ok: true, state: 'qr_failed' });
+    }
+
     /* QR 截图端点（2026-12-10 人工扫码模式）：shellunlock 保鲜循环产物 */
     const mQr = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr\.png$/);
     if (mQr && method === 'GET') {
