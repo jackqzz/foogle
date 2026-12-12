@@ -2384,70 +2384,80 @@ export class Runner {
       /* ToS/provisioning 阶段文案噪声大，等终态门出现。
          关键：welcome/ToS 页（I agree…Start Cloud Shell）与 provisioning（Cloud Shell is loading）
          都会被 classifyCloudShellPage 判成 clean——验证门只在 Start→provisioning 之后才出现，
-         必须先推进流程再等终态，绝不能在这些中间态上宣布「已解锁」。 */
-      let verified = false;
-      let gatePages = null;
-      let gateTls = null;
-      let pushedStart = false;
-      for (let i = 0; i < 14 && !verified; i++) {
-        await sleep(5000);
-        const txt = await pageText(page).catch(() => '');
-        // 1) Verify 门（最高优先，晚出现）
-        const vb = page.locator('button:has-text("Verify"), [role="button"]:has-text("Verify"), a:has-text("Verify")').first();
-        if (await vb.isVisible({ timeout: 1200 }).catch(() => false)) {
-          gatePages = new Set(session.context.pages());
-          gateTls = new Set(session.context.pages().map((p) => p.url().match(/[?&]TL=([^&]+)/)?.[1]).filter(Boolean));
-          await vb.click().catch(() => {});
-          verified = true;
-          break;
+         必须先推进流程再等终态，绝不能在这些中间态上宣布「已解锁」。
+         返回 {go:true,pages,tls}（Verify 已点+点击前快照）或终态 {state,detail}——
+         初次进入与「换一张」共用（2026-12-14 换码=关旧页重拉整流程裁决）。 */
+      const driveGateToVerify = async (pg) => {
+        let pushedStart = false;
+        for (let i = 0; i < 14; i++) {
+          await sleep(5000);
+          const txt = await pageText(pg).catch(() => '');
+          // 1) Verify 门（最高优先，晚出现）
+          const vb = pg.locator('button:has-text("Verify"), [role="button"]:has-text("Verify"), a:has-text("Verify")').first();
+          if (await vb.isVisible({ timeout: 1200 }).catch(() => false)) {
+            const pages = new Set(session.context.pages());
+            const tls = new Set(session.context.pages().map((p) => p.url().match(/[?&]TL=([^&]+)/)?.[1]).filter(Boolean));
+            await vb.click().catch(() => {});
+            return { go: true, pages, tls };
+          }
+          // 2) 终态负向：TOS 禁用
+          if (/has been disabled for your account|disabled due to|session was terminated|violation of (our|the) terms/i.test(txt)) {
+            return { state: 'disabled' };
+          }
+          // 3) 中间态推进：welcome/ToS → 勾同意框 → Start 点亮后点击；provisioning → 继续等
+          const startBtn = pg.locator('button:has-text("Start Cloud Shell"), [role="button"]:has-text("Start Cloud Shell")').first();
+          if (/I agree that my use|Start Cloud Shell/i.test(txt) && (await startBtn.isVisible({ timeout: 800 }).catch(() => false))) {
+            /* ToS 复选框未勾时 Start 是 disabled——盲点无效且永远不会推进。
+               顺序：勾同意框（原生 input 或 material 组件）→ 回读勾选态 → 等 Start 点亮 → 点击。
+               pushedStart 只在真正点出去时才置真，否则 loop 会把 disabled 点击当成功。 */
+            const agree = await pg.evaluate(() => {
+              const boxes = [...document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')].filter((el) => el.getClientRects().length);
+              const isOn = (el) => el.checked === true || el.getAttribute('aria-checked') === 'true' || el.classList.contains('mat-checkbox-checked') || el.closest('.mat-checkbox-checked');
+              const box = boxes.find((el) => !isOn(el)) || boxes[0];
+              if (!box) return { found: false, checked: true }; // 无框=不需要同意（旧版页）
+              if (isOn(box)) return { found: true, checked: true };
+              box.click();
+              if (isOn(box)) return { found: true, checked: true };
+              // input 被 material 遮盖：改点关联 label / 组件容器
+              const host = (box.id && document.querySelector(`label[for="${CSS.escape(box.id)}"]`)) || box.closest('label') || box.closest('mat-checkbox, .mat-checkbox, [class*="checkbox"]');
+              if (host) host.click();
+              return { found: true, checked: Boolean(isOn(box)) };
+            }).catch(() => ({ found: false, checked: false, error: true }));
+            if (!agree.checked) logger.dim(`  同意框勾选未果（found=${agree.found}），下轮重试`);
+            await sleep(900);
+            const enabled = await startBtn.isEnabled({ timeout: 3500 }).catch(() => false);
+            if (agree.checked && enabled) {
+              await startBtn.click().catch(() => {});
+              pushedStart = true;
+              logger.dim('  已勾选同意并点 Start Cloud Shell，等 provisioning/终态');
+            } else {
+              logger.dim(`  Start 未就绪（同意=${agree.checked} 按钮点亮=${enabled}），下轮重试`);
+            }
+            continue;
+          }
+          if (/cloud shell is loading|provisioning|正在加载/i.test(txt)) continue;
+          // 4) 过了 provisioning 且无门无欢迎文案 → 干净（要求已经点过 Start 或首轮即无 welcome）
+          if (/cloud shell/i.test(txt) && /shell\.cloud\.google\.com/i.test(pg.url())) {
+            return { state: 'clean', detail: pushedStart ? 'Start 后无验证门，已解锁' : '无需验证，已解锁' };
+          }
         }
-        // 2) 终态负向：TOS 禁用
-        if (/has been disabled for your account|disabled due to|session was terminated|violation of (our|the) terms/i.test(txt)) {
+        return { state: 'unknown', detail: '未出现 Verify 门也未判定干净（provisioning 超时）' };
+      };
+      const drv = await driveGateToVerify(page);
+      if (!drv.go) {
+        if (drv.state === 'disabled') {
           await this.markShellState(account, 'disabled', 'Google 云服务 TOS 禁用');
           return { ok: false, state: 'disabled', detail: '云服务已被 TOS 禁用', keepOpen: keepAlive };
         }
-        // 3) 中间态推进：welcome/ToS → 勾同意框 → Start 点亮后点击；provisioning → 继续等
-        const startBtn = page.locator('button:has-text("Start Cloud Shell"), [role="button"]:has-text("Start Cloud Shell")').first();
-        if (/I agree that my use|Start Cloud Shell/i.test(txt) && (await startBtn.isVisible({ timeout: 800 }).catch(() => false))) {
-          /* ToS 复选框未勾时 Start 是 disabled——盲点无效且永远不会推进。
-             顺序：勾同意框（原生 input 或 material 组件）→ 回读勾选态 → 等 Start 点亮 → 点击。
-             pushedStart 只在真正点出去时才置真，否则 loop 会把 disabled 点击当成功。 */
-          const agree = await page.evaluate(() => {
-            const boxes = [...document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')].filter((el) => el.getClientRects().length);
-            const isOn = (el) => el.checked === true || el.getAttribute('aria-checked') === 'true' || el.classList.contains('mat-checkbox-checked') || el.closest('.mat-checkbox-checked');
-            const box = boxes.find((el) => !isOn(el)) || boxes[0];
-            if (!box) return { found: false, checked: true }; // 无框=不需要同意（旧版页）
-            if (isOn(box)) return { found: true, checked: true };
-            box.click();
-            if (isOn(box)) return { found: true, checked: true };
-            // input 被 material 遮盖：改点关联 label / 组件容器
-            const host = (box.id && document.querySelector(`label[for="${CSS.escape(box.id)}"]`)) || box.closest('label') || box.closest('mat-checkbox, .mat-checkbox, [class*="checkbox"]');
-            if (host) host.click();
-            return { found: true, checked: Boolean(isOn(box)) };
-          }).catch(() => ({ found: false, checked: false, error: true }));
-          if (!agree.checked) logger.dim(`  同意框勾选未果（found=${agree.found}），下轮重试`);
-          await sleep(900);
-          const enabled = await startBtn.isEnabled({ timeout: 3500 }).catch(() => false);
-          if (agree.checked && enabled) {
-            await startBtn.click().catch(() => {});
-            pushedStart = true;
-            logger.dim('  已勾选同意并点 Start Cloud Shell，等 provisioning/终态');
-          } else {
-            logger.dim(`  Start 未就绪（同意=${agree.checked} 按钮点亮=${enabled}），下轮重试`);
-          }
-          continue;
-        }
-        if (/cloud shell is loading|provisioning|正在加载/i.test(txt)) continue;
-        // 4) 过了 provisioning 且无门无欢迎文案 → 干净（要求已经点过 Start 或首轮即无 welcome）
-        if (/cloud shell/i.test(txt) && /shell\.cloud\.google\.com/i.test(page.url())) {
+        if (drv.state === 'clean') {
           logger.dim('  shell 已过 provisioning 无验证门，判干净');
           await this.markShellState(account, 'clean', 'Cloud Shell 无验证门（provisioning 后直入）');
-          return { ok: true, state: 'clean', detail: pushedStart ? 'Start 后无验证门，已解锁' : '无需验证，已解锁', keepOpen: keepAlive };
+          return { ok: true, state: 'clean', detail: drv.detail, keepOpen: keepAlive };
         }
+        return { ok: false, state: 'unknown', detail: drv.detail || 'provisioning 超时', keepOpen: keepAlive };
       }
-      if (!verified) {
-        return { ok: false, state: 'unknown', detail: '未出现 Verify 门也未判定干净（provisioning 超时）', keepOpen: keepAlive };
-      }
+      const gatePages = drv.pages;
+      const gateTls = drv.tls;
 
       /* 人工扫码模式（2026-12-10 用户裁决）：降级链整体废弃——协议变异太快，
          consent SPA 化后 rid 无公开提取面，自动化追不上。QR 页出现即停手，
@@ -2566,46 +2576,41 @@ export class Runner {
         await closeChallenge();
         return { ok: false, state, detail, keepOpen: keepAlive, manual: true };
       };
-      /* 点 Verify 门拉新挑战页 + 抠新 QR + 回 manual_qr。换新统一出口：
-         手动「换一张」与扫码复核判失败共用（2026-12-12）。 */
+      /* 换码 = 全量重拉（2026-12-14 用户裁决）：不信旧 gate 的 Verify 态——
+         ① 先关旧挑战页 ② gate 页重导航回 shell 首页（等效关旧 gate 开新 gate，tab 数不增）
+         ③ 重走 provisioning→Verify→挑战页完整流程。终态直出 clean/disabled。 */
       const regenQr = async (reason) => {
-        const vb = gatePage.locator('button:has-text("Verify"), [role="button"]:has-text("Verify"), a:has-text("Verify")').first();
-        if (!(await vb.isVisible().catch(() => false))) {
-          return { ok: false, error: 'verify 门未再现，无法继续换新 QR' };
+        await closeChallenge();
+        await this.sweepStaleChallengeTabs(session.context, { keep: [session.page, gatePage] });
+        await gatePage.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        const drv = await driveGateToVerify(gatePage);
+        if (!drv.go) {
+          if (drv.state === 'clean') return { ok: false, state: 'clean', error: drv.detail };
+          if (drv.state === 'disabled') return { ok: false, state: 'disabled', error: 'Google 云服务 TOS 禁用' };
+          return { ok: false, error: `重拉未出 Verify 门：${drv.detail || drv.state}` };
         }
-        const beforeTls = new Set(session.context.pages().map((p) => p.url().match(/[?&]TL=([^&]+)/)?.[1]).filter(Boolean));
-        /* 快照现存挑战 tab：换新 waitChallengeTab 缺 excludePages 时会把仍开着的
-           旧 curCh（或池里别号的挑战页）当新鲜页秒返回，随后被 closeChallenge
-           关掉→对着死页抠图永不出新 QR（/qrc 卡片一直转圈，实证「点了换新没反应」）。 */
-        const staleTabs = new Set(session.context.pages().filter((p) => /challenge\/iap|uplevelingstep/.test(p.url())));
-        const beforeAll = new Set(session.context.pages());
-        await vb.click().catch(() => {});
-        const fresh = await waitChallengeTab(session.context, { excludePages: staleTabs, preTls: beforeTls, timeoutMs: 20000 });
+        const fresh = await waitChallengeTab(session.context, { excludePages: drv.pages, preTls: drv.tls, timeoutMs: 20000 });
         if (!fresh) return { ok: false, error: '未拿到新的验证挑战页' };
-        /* Verify 复用旧 tab 重开挑战时 fresh===curCh——别把自己关掉 */
-        const prevCh = curCh;
-        if (fresh !== curCh) await closeChallenge();
         curCh = fresh;
         this.claimChallenge(session.context, fresh, account.id);
-        /* 换码必收旧（2026-12-14）：除 fresh 外一切无主挑战 tab 都收——
-           staleTabs 快照里的历史孤儿 + 我们 gate/旧挑战页亲手开出的多开页（opener 血缘）+
-           30s+ 重启孤儿。旧 QR tab 不关，池窗 tab 无限涨。 */
-        await this.sweepStaleChallengeTabs(session.context, {
-          keep: [session.page, gatePage, fresh],
-          preExisting: staleTabs,
-          openers: [gatePage, prevCh]
-        });
         refreshCount += 1;
         await curCh.bringToFront().catch(() => {});
         const freshQr = await shot(curCh);
-        /* Verify 一次点击产 2 个新页（2026-12-14 用户实证）：QR 挑战页 + 一个
-           shell.console 中间页——后者不匹配挑战 URL、不认领不关就会每换码 +1。
-           shot() 抠图几拍后中间页也已落定：除 fresh 外按 opener 血缘收本次
-           点击开出的其余新生 tab；并发 job 的新 tab opener 是它的页，不误伤。 */
+        /* Verify 一次点击产 2 个新页（2026-12-14 用户实证）：QR 挑战页 + shell.console
+           中间页。drv.pages=点击前全量快照：除 fresh/gate 外按 opener 血缘收本次
+           点击开出的其余新生 tab；并发 job 的新 tab opener 是它家页，不误伤。 */
         for (const p of session.context.pages()) {
-          if (p === curCh || p.isClosed() || beforeAll.has(p)) continue;
+          if (p === curCh || p === gatePage || p.isClosed() || drv.pages.has(p)) continue;
           const op = await p.opener().catch(() => null);
-          if (op === gatePage || op === prevCh || op === curCh) await p.close().catch(() => {});
+          if (op === gatePage || op === curCh) await p.close().catch(() => {});
+        }
+        await this.sweepStaleChallengeTabs(session.context, { keep: [session.page, gatePage, curCh] });
+        /* 重拉途中被外部终止（操作员「终止」/stale 清扫已改终态）→ 别用 manual_qr
+           复活它，刚拉的新挑战页一起收掉退出 */
+        const curSt = getAccount(account.id)?.agy?.shell?.state || '';
+        if (curSt !== 'manual_qr' && curSt !== 'manual_checking') {
+          await closeChallenge();
+          return { ok: false, aborted: true, error: '换新途中已被外部终止' };
         }
         logger.dim(`  QR 已换新（${refreshCount}/${QR_REFRESH_LIMIT}）${reason ? ` ${reason}` : ''}`);
         await setManualQr(`QR 已换新 ${refreshCount}/${QR_REFRESH_LIMIT}——请继续扫码`, { qrUrl: freshQr.qrUrl, qrMime: freshQr.mime });
@@ -2698,7 +2703,12 @@ export class Runner {
           }
           fs.unlink(qrPath, () => {});
           const r = await regenQr(`${who}但 Verify 门仍在——判解锁失败`);
-          if (!r.ok) return finishFailed('qr_failed', `扫码复核后换新失败：${r.error}`);
+          if (!r.ok) {
+            if (r.aborted) return { ok: false, state: 'qr_failed', detail: r.error, keepOpen: keepAlive, manual: true };
+            if (r.state === 'clean') return finishClean('复核后重拉：验证门未再出现（已解锁）');
+            if (r.state === 'disabled') return finishFailed('disabled', '复核后重拉检出 TOS 禁用');
+            return finishFailed('qr_failed', `扫码复核后换新失败：${r.error}`);
+          }
           await addHistory(account.id, { action: 'shellunlock', ok: false, detail: `${who}复核：Verify 门仍在，解锁失败，已换新 QR` });
           return 'retry';
         }
@@ -2769,21 +2779,21 @@ export class Runner {
           return { ok: false, state: manualState, detail: `人工确认终止：${manualState}`, keepOpen: keepAlive, manual: true };
         }
 
-        /* 手动「换一张」（refresh_now）：先复核 shell 页是否其实已转 clean，再换新。
-           先删旧图——/qr 页立刻翻成转圈加载，不留旧码让人误扫。 */
+        /* 手动「换一张」（refresh_now）：全量重拉——regenQr 关旧挑战页 + gate 重导航
+           + 重走 Verify 门，clean/disabled 终态它自己检出。先删旧图——/qr 页立刻
+           翻成转圈加载，不留旧码让人误扫。 */
         fs.unlink(qrPath, () => {});
-        await gatePage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-        await sleep(6000);
-        const gateText = await pageText(gatePage).catch(() => '');
-        if (classifyCloudShellPage(gatePage.url(), gateText) === 'clean') {
-          return finishClean('扫码验证通过（换新前复核检出 shell 页转 clean）');
-        }
         if (refreshCount >= QR_REFRESH_LIMIT) {
           return finishFailed('qr_failed', `QR 已换新 ${QR_REFRESH_LIMIT} 次仍未确认扫码，已自动结束`);
         }
         try {
           const r = await regenQr('');
-          if (!r.ok) return finishFailed('qr_failed', `${r.error}，已自动结束`);
+          if (!r.ok) {
+            if (r.aborted) return { ok: false, state: 'qr_failed', detail: r.error, keepOpen: keepAlive, manual: true };
+            if (r.state === 'clean') return finishClean('换新重拉：验证门未再出现（已解锁）');
+            if (r.state === 'disabled') return finishFailed('disabled', '换新重拉检出 TOS 禁用');
+            return finishFailed('qr_failed', `${r.error}，已自动结束`);
+          }
         } catch (e) {
           const msg = String(e.message || e);
           const closed = /Target page, context or browser has been closed|has been closed|Target closed/i.test(msg);
