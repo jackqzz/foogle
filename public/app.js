@@ -1452,6 +1452,26 @@ function closeDrawer() {
   $('#drawer').hidden = true;
 }
 
+/** 撤回待处理邀请：二次确认后提交 familycancel（params.emails 精准撤单，协议 fijTGe 免重验证） */
+async function cancelInvitation(masterId, email, btn) {
+  if (!masterId || !email) return;
+  const ok = confirm(`确定撤回发给「${email}」的家庭邀请吗？\n\n撤回后该邮箱的待处理邀请即刻失效（可之后重新邀请）。`);
+  if (!ok) return;
+  try {
+    btn.disabled = true;
+    const r = await api(`/api/accounts/${masterId}/familycancel`, {
+      method: 'POST',
+      body: { params: { emails: [email] } }
+    });
+    toast(`已提交撤回「${email}」邀请任务`, 'ok');
+    appendLog({ ts: Date.now(), level: 'info', msg: `familycancel 已提交 → ${r.job?.id || ''}（目标 ${email}）` });
+    scheduleRefresh(200);
+  } catch (e) {
+    btn.disabled = false;
+    toast(`提交撤回失败：${e.message}`, 'error');
+  }
+}
+
 /** 踢出成员：二次确认后提交 familyremove 动作。destructive 操作，confirm 文案说清后果 */
 async function kickMember(masterId, name, href, btn) {
   if (!masterId) return;
@@ -1831,11 +1851,14 @@ function drawerInspect(acc) {
           .map((inv) => {
             const iEmail = String(inv.email || '').toLowerCase();
             const child = childByEmail.get(normEmail(inv.email));
-            const ops = child
+            const acceptBtn = child
               ? `<button class="btn mini" data-act="familyaccept" data-id="${esc(child.id)}" title="子号在池容器内自动接受邀请并加入家庭组（不重发邀请）">接受邀请</button>`
               : '<span class="role-tag dim">未纳管</span>';
+            const cancelBtn = iEmail
+              ? `<button class="btn mini danger" data-cancel-inv="${esc(iEmail)}" title="母号协议撤回该待处理邀请（fijTGe，免重验证）">取消</button>`
+              : '';
             const emailLine = iEmail ? `<div style="font-size:10px;color:var(--dim)">${esc(iEmail)}</div>` : '';
-            return `<div class="m"><span>${esc(inv.name || iEmail || `邀请 #${inv.id || '?'}`)}${emailLine}</span><span style="display:flex;align-items:center;gap:6px"><span class="role-tag" style="color:var(--warn)">待处理</span>${ops}</span></div>`;
+            return `<div class="m"><span>${esc(inv.name || iEmail || `邀请 #${inv.id || '?'}`)}${emailLine}</span><span style="display:flex;align-items:center;gap:6px"><span class="role-tag" style="color:var(--warn)">待处理</span>${acceptBtn}${cancelBtn}</span></div>`;
           })
           .join('')}</div>`
       : '';
@@ -3454,6 +3477,11 @@ function bind() {
     const kick = e.target.closest('button[data-kick-name]');
     if (kick) {
       kickMember(drawerState.id, kick.dataset.kickName, kick.dataset.kickHref || '', kick);
+      return;
+    }
+    const cancelInv = e.target.closest('button[data-cancel-inv]');
+    if (cancelInv) {
+      cancelInvitation(drawerState.id, cancelInv.dataset.cancelInv, cancelInv);
       return;
     }
     const pull = e.target.closest('button[data-pull-child]');

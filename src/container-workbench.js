@@ -198,9 +198,10 @@ export async function waitChallengeTab(context, { excludePages, preTls, timeoutM
   );
   let ch = null;
   const deadline = Date.now() + timeoutMs;
+  /* 先查后睡 + 600ms 粒度（2026-12-14 换码提速）：tab 常秒开，先睡 1500 是白等一拍 */
   while (Date.now() < deadline && !ch) {
-    await sleep(1500);
     ch = context.pages().find(isFresh) || null;
+    if (!ch) await sleep(600);
   }
   return ch;
 }

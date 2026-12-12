@@ -287,6 +287,9 @@ export class Runner {
     /* 待扫码 QR 队列：每产一张 QR 推一条 {accountId, at}（同号去重后置顶到队尾），
        /api/qr-queue 给扫码台页面消费；条目在账号离开 manual_qr 后懒清理。 */
     this.qrQueue = [];
+    /* QR 挑战 tab 归属表 Map<page, accountId>（2026-12-14 tab 泄漏治理）：
+       池窗共享 context，清扫只能关「无主的陈旧挑战页」，绝不动别家并发 job 正用的。 */
+    this.qrChallengeTabs = new Map();
     this.busy = new Set();
     this.busyContainers = new Set();
     this.manualSteps = new Map();
@@ -451,6 +454,54 @@ export class Runner {
     }
     this.qrQueue = keep;
     return out;
+  }
+
+  /* QR 挑战 tab 治理（2026-12-14）：进程重启/异常路径把 challenge/iap tab 留在窗口里
+     永不关闭，「换一张」和重跑越攒越多。
+     - births=每 context 的 page 出生时间（WeakMap；无记录=监听器挂上前的存量页→按老页处理）
+     - 清扫规则：挑战 URL ∧ 非 owns ∧ (无出生记录 或 出生>30s 宽限——保护并发 job 认领前夜) */
+  trackChallengeBirths(context) {
+    if (!context || context.__qrBirth) return;
+    context.__qrBirth = new WeakMap();
+    context.on('page', (p) => { try { context.__qrBirth.set(p, Date.now()); } catch { /* 忽略 */ } });
+  }
+  claimChallenge(context, page, accountId) {
+    if (!page) return;
+    this.trackChallengeBirths(context);
+    this.qrChallengeTabs.set(page, accountId || '');
+    page.once('close', () => this.qrChallengeTabs.delete(page));
+  }
+  async sweepStaleChallengeTabs(context, { keep = [], preExisting = null, openers = null } = {}) {
+    try {
+      this.trackChallengeBirths(context);
+      const born = context.__qrBirth;
+      const keepSet = new Set(keep);
+      const openSet = openers?.length ? new Set(openers) : null;
+      const hit = async () => {
+        const out = [];
+        for (const p of context.pages()) {
+          if (p.isClosed() || keepSet.has(p)) continue;
+          if (!/challenge\/iap|uplevelingstep/.test(p.url() || '')) continue;
+          if (this.qrChallengeTabs.has(p)) continue;
+          const b = born.get(p);
+          /* 三判据任一命中即收：①出生>30s或无记录的重启孤儿 ②点击前快照里的无主页
+             （preExisting=换码前已存在，绝非本次 Verify 产物）③opener 血缘=我们的
+             gate/挑战页亲手开出的多开页（无视年龄——换码双开事故专收） */
+          if (!b || Date.now() - b > 30_000 || (preExisting && preExisting.has(p))) { out.push(p); continue; }
+          if (openSet) {
+            const op = await p.opener().catch(() => null);
+            if (op && openSet.has(op)) out.push(p);
+          }
+        }
+        return out;
+      };
+      if (!(await hit()).length) return;
+      /* 二次确认：并发 job 可能刚点 Verify 开出 tab 尚未认领——等一拍再判 */
+      await sleep(1800);
+      const stale = await hit();
+      for (const p of stale) await p.close().catch(() => {});
+      if (stale.length) logger.dim(`  清扫遗留 QR 挑战 tab ×${stale.length}`);
+    } catch { /* 清扫失败不阻塞主流程 */ }
   }
 
   pump() {
@@ -2300,6 +2351,9 @@ export class Runner {
     const keepAlive = true;
     let gateTab = null;
     try {
+      /* 进场清扫（2026-12-14 tab 治理）：上次跑挂/重启遗留的 QR 挑战 tab 全是死页，
+         留着只会让窗口越攒越多——无主且过宽限期的一律关掉。 */
+      await this.sweepStaleChallengeTabs(session.context, { keep: [session.page] });
       const target = this.resolveSessionTarget(account);
       let url = 'https://shell.cloud.google.com/?hl=en';
       if (target.container) {
@@ -2401,6 +2455,7 @@ export class Runner {
       logger.step('  Verify 已点，等挑战 tab…');
       const chPage = await waitChallengeTab(session.context, { excludePages: gatePages, preTls: gateTls, timeoutMs: 30000 });
       if (!chPage) return { ok: false, state: 'unknown', detail: 'Verify 后未出现验证挑战页', keepOpen: keepAlive };
+      this.claimChallenge(session.context, chPage, account.id);
       /* QR 保鲜循环：截图存证 + 每 ~3min 重走 verify 拿新 QR。
          不刷新 QR 页（QR 绑定一次性挑战会话），最多换新 3 次；最后一次同样等满有效期。
          人工在独立 /qr/:id 页确认后，状态转 manual_confirmed，由 gcpunlock 立刻复核探测。 */
@@ -2419,7 +2474,8 @@ export class Runner {
            不留着旧码让人误扫。 */
         fs.unlink(qrPath, () => {});
         let grab = null;
-        for (let i = 0; i < 15; i++) {
+        /* 450ms×30 ≈ 原 15s 预算不变、粒度加倍（2026-12-14 换码提速） */
+        for (let i = 0; i < 30; i++) {
           grab = await pg.evaluate(async () => {
             const els = [...document.querySelectorAll('img, canvas')]
               .filter((el) => (el.clientWidth || el.width || 0) >= 80 && (el.clientHeight || el.height || 0) >= 80)
@@ -2464,7 +2520,7 @@ export class Runner {
             return { element: true, payload };
           }).catch(() => null);
           if (grab) break;
-          await sleep(1000);
+          await sleep(450);
         }
         if (grab?.data) {
           fs.writeFileSync(qrPath, Buffer.from(grab.data.split(',')[1] || '', 'base64'));
@@ -2493,6 +2549,7 @@ export class Runner {
       };
       const closeChallenge = async () => {
         if (curCh && !curCh.isClosed()) await curCh.close().catch(() => {});
+        if (curCh) this.qrChallengeTabs.delete(curCh);
       };
       const finishClean = async (detail) => {
         logger.step(`  [${account.email}] ${detail}`);
@@ -2521,15 +2578,35 @@ export class Runner {
            旧 curCh（或池里别号的挑战页）当新鲜页秒返回，随后被 closeChallenge
            关掉→对着死页抠图永不出新 QR（/qrc 卡片一直转圈，实证「点了换新没反应」）。 */
         const staleTabs = new Set(session.context.pages().filter((p) => /challenge\/iap|uplevelingstep/.test(p.url())));
+        const beforeAll = new Set(session.context.pages());
         await vb.click().catch(() => {});
         const fresh = await waitChallengeTab(session.context, { excludePages: staleTabs, preTls: beforeTls, timeoutMs: 20000 });
         if (!fresh) return { ok: false, error: '未拿到新的验证挑战页' };
         /* Verify 复用旧 tab 重开挑战时 fresh===curCh——别把自己关掉 */
+        const prevCh = curCh;
         if (fresh !== curCh) await closeChallenge();
         curCh = fresh;
+        this.claimChallenge(session.context, fresh, account.id);
+        /* 换码必收旧（2026-12-14）：除 fresh 外一切无主挑战 tab 都收——
+           staleTabs 快照里的历史孤儿 + 我们 gate/旧挑战页亲手开出的多开页（opener 血缘）+
+           30s+ 重启孤儿。旧 QR tab 不关，池窗 tab 无限涨。 */
+        await this.sweepStaleChallengeTabs(session.context, {
+          keep: [session.page, gatePage, fresh],
+          preExisting: staleTabs,
+          openers: [gatePage, prevCh]
+        });
         refreshCount += 1;
         await curCh.bringToFront().catch(() => {});
         const freshQr = await shot(curCh);
+        /* Verify 一次点击产 2 个新页（2026-12-14 用户实证）：QR 挑战页 + 一个
+           shell.console 中间页——后者不匹配挑战 URL、不认领不关就会每换码 +1。
+           shot() 抠图几拍后中间页也已落定：除 fresh 外按 opener 血缘收本次
+           点击开出的其余新生 tab；并发 job 的新 tab opener 是它的页，不误伤。 */
+        for (const p of session.context.pages()) {
+          if (p === curCh || p.isClosed() || beforeAll.has(p)) continue;
+          const op = await p.opener().catch(() => null);
+          if (op === gatePage || op === prevCh || op === curCh) await p.close().catch(() => {});
+        }
         logger.dim(`  QR 已换新（${refreshCount}/${QR_REFRESH_LIMIT}）${reason ? ` ${reason}` : ''}`);
         await setManualQr(`QR 已换新 ${refreshCount}/${QR_REFRESH_LIMIT}——请继续扫码`, { qrUrl: freshQr.qrUrl, qrMime: freshQr.mime });
         return { ok: true };
@@ -2551,10 +2628,12 @@ export class Runner {
             chBase = u;
             return 'scan_nav';
           }
+          /* 旗标先查（本地读零成本）再跑 pageText 重 evaluate——「换一张」拾取不吃
+             evaluate 耗时；tick 900ms（2026-12-14 换码提速，原 1500）。 */
+          if (sh.refreshRequested) return 'refresh_now';
           const ct = await pageText(curCh).catch(() => '');
           if (/unlocking/i.test(ct)) return 'scan_unlocking';
-          if (sh.refreshRequested) return 'refresh_now';
-          await sleep(1500);
+          await sleep(900);
         }
       };
       /* 扫码确认复核（2026-12-12 用户裁决）：任何确认信号（人工点击/页面自跳/unlocking/
@@ -2641,6 +2720,13 @@ export class Runner {
 
       await chPage.bringToFront().catch(() => {});
       const firstQr = await shot(chPage);
+      /* 首次 Verify 点击同样会产 shell.console 中间页（2026-12-14 用户实证）：
+         gatePages=点击前全量快照，除 chPage 外的新生 tab 按 opener 血缘收掉。 */
+      for (const p of session.context.pages()) {
+        if (p === chPage || p.isClosed() || gatePages.has(p)) continue;
+        const op = await p.opener().catch(() => null);
+        if (op === page || op === chPage) await p.close().catch(() => {});
+      }
       logger.warn(`  [${account.email}] QR 已抠取，独立页 /qr/${account.id} 可扫；无自动换新，码失效手动「换一张」（上限 ${QR_REFRESH_LIMIT} 次）${firstQr.qrUrl ? '（payload 已存）' : ''}`);
       /* 未决确认捎带：兜底 gcpunlock 重拉 QR 时，操作员可能已点过「已扫完」
          （state=manual_checking）——别被 setManualQr 冲回 manual_qr 吃掉复核信号。 */
@@ -2746,6 +2832,14 @@ export class Runner {
       await disarmMobileUaRoute(session.context).catch(() => {});
       // 池容器并行用的独立 gate tab：收尾关掉防 tab 堆积（共享 session.page 不关）
       if (gateTab && !gateTab.isClosed()) await gateTab.close().catch(() => {});
+      /* 挑战 tab 兜底（2026-12-14）：异常路径会跳过 closeChallenge——按归属表
+         关掉本号持有的一切挑战页，再清扫无主陈旧页，窗口不留孤儿 tab。 */
+      for (const [p, aid] of [...this.qrChallengeTabs]) {
+        if (aid !== account.id) continue;
+        this.qrChallengeTabs.delete(p);
+        if (!p.isClosed()) await p.close().catch(() => {});
+      }
+      await this.sweepStaleChallengeTabs(session.context, { keep: [session.page] });
       // 保持浏览器与子号容器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }

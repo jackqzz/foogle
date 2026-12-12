@@ -1099,6 +1099,7 @@ const server = http.createServer(async (req, res) => {
         checkedAt: sh.checkedAt || 0,
         refresh: Number(sh.refresh || 0),
         refreshLimit: QR_REFRESH_LIMIT,
+        refreshRequested: Boolean(sh.refreshRequested),
         hasQr: hasQr && mtime > 0,
         mtime,
         qrUrl: sh.qrUrl || '',
@@ -1429,10 +1430,20 @@ function renewMine(){
   });
 }
 /* 全手动刷新（2026-12-12 用户裁决）：页面不轮询不倒计时，操作员看手机反馈自行点「↻ 刷新」；
-   动作回调（claim/act/unlock）结束后仍顺手套一次 poll 刷新本页。 */
+   动作回调（claim/act/unlock）结束后仍顺手套一次 poll 刷新本页。
+   例外=转发态限定轮询（2026-12-14）：任一卡片在换新中/复核中/生成中时 2.5s 自动跟刷，
+   全部落定或超 ~120s 即停——换码落地免再点一次刷新，闲置时仍零请求。 */
+var transTimer=null,transUntil=0;
+function transientOn(it){return it.refreshRequested||it.state==='manual_checking'||(it.state==='manual_qr'&&!it.hasQr);}
 function poll(){
   fetch('/api/qr-queue?owner='+encodeURIComponent(owner),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
-    if(d.ok){serverNow=d.serverTime;localAt=Date.now();statsMap=d.stats||{};renderOwner();render(d.items||[]);renderDone(d.recent||[]);renderAccs(d.candidates||[]);renewMine();}
+    if(d.ok){
+      serverNow=d.serverTime;localAt=Date.now();statsMap=d.stats||{};renderOwner();render(d.items||[]);renderDone(d.recent||[]);renderAccs(d.candidates||[]);renewMine();
+      if((d.items||[]).some(transientOn)){
+        if(!transUntil)transUntil=Date.now()+120000;
+        if(Date.now()<transUntil&&!transTimer)transTimer=setTimeout(function(){transTimer=null;poll();},2500);
+      }else{transUntil=0;if(transTimer){clearTimeout(transTimer);transTimer=null;}}
+    }
   }).catch(function(){});
 }
 renderOwner();setInterval(renewMine,30000);poll();
@@ -1556,12 +1567,21 @@ function applyState(st){
   if(shellState==='clean' && reqState.ok) finished=true;
   el('probe').textContent=fmtReq(reqState);
 }
-/* 全手动刷新（2026-12-12）：不轮询不倒计时，操作员看手机反馈自行点「↻ 刷新状态」 */
+/* 全手动刷新（2026-12-12）：不轮询不倒计时，操作员看手机反馈自行点「↻ 刷新状态」；
+   例外=转发态限定轮询（2026-12-14）：换新中/复核中/已确认待探测/生成中期间 2.5s 自动跟刷，
+   落定或超 ~180s 即停——换码/复核链路免连点刷新，闲置时仍零请求。 */
+var transTimer=null,transUntil=0;
+function transientOn(st){return st.refreshRequested||st.state==='manual_checking'||st.state==='manual_confirmed'||(st.state==='manual_qr'&&!st.hasQr);}
 async function poll(){
   try{
     var r=await fetch(statusUrl,{cache:'no-store'});
     var st=await r.json();
-    if(st.ok){ applyState(st); renewMine(); }
+    if(st.ok){ applyState(st); renewMine();
+      if(transientOn(st)){
+        if(!transUntil)transUntil=Date.now()+180000;
+        if(Date.now()<transUntil&&!transTimer)transTimer=setTimeout(function(){transTimer=null;poll();},2500);
+      }else{transUntil=0;if(transTimer){clearTimeout(transTimer);transTimer=null;}}
+    }
   }catch(e){}
 }
 async function resolveQr(action){
@@ -1802,6 +1822,7 @@ setInterval(renewMine,30000); poll();
        - 无家庭归属 → removeAccountsEx 直接删（代理回池）。
        死号口径 = deadReasonOf：掉登录/人机验证码族/反重力封禁或掉授权。 */
     if (method === 'POST' && p === '/api/accounts/cleanup-dead') {
+      const body = await readBody(req).catch(() => ({}));
       const scope = String(body.scope || 'children');
       const targets = listAccounts({}).filter((a) => {
         if (a.role === 'master') return false;

@@ -385,8 +385,27 @@ ensureChildrenEnv 前置创建、childenv 动作全部废除（childenv 现在�
   `gcpunlock`（统一「解锁GCP」：先 agprobe，已通则直返；Verify/eligible 才走 Cloud Shell+QR；人工确认后最多 agprobe×3，首发成功即停）。
   QR 扫码走独立页 `/qr/:accountId` 或扫码台 `/qrc`，列表只渲染链接。
   **无倒计时无自动换新（2026-12-12 用户裁决）**：码失效由操作员看手机反馈手动「换一张」
-  （`refreshRequested` 旗标，runner waitForManual 1.5s 轮询即响应，仍计入 `QR_REFRESH_LIMIT`=3 上限）；
+  （`refreshRequested` 旗标，runner waitForManual 900ms 轮询即响应，仍计入 `QR_REFRESH_LIMIT`=3 上限）；
   页面也不轮询——`/qrc` 与 `/qr/:id` 全靠手动「↻ 刷新」，认领续租是唯一保留的静默后台请求。
+  **例外=转发态限定轮询（2026-12-14 换码提速）**：任一卡片/单码页处于 换新中(refreshRequested)/
+  复核中(manual_checking)/已确认待探测(manual_confirmed，仅 /qr/:id)/生成中(manual_qr 且无图)
+  时 2.5s 自动跟刷，全部落定或超时（台页 120s、单码页 180s）即停——闲置仍零请求。
+  换码链路提速：waitForManual tick 1500→900ms 且 refreshRequested 旗标先查后跑 pageText；
+  waitChallengeTab 先查后睡 600ms 粒度（原先睡 1500 白等一拍）；shot 抠码 450ms×30（预算不变粒度加倍）。
+  「换一张」端到端 ~3-8s 落地且页面自动跟出，免再点刷新。
+  **挑战 tab 治理（2026-12-14）**：曾无限制开 tab 永不关——异常路径跳过 closeChallenge、
+  重启遗留孤儿、regenQr 只关 curCh 一个。现 `runner.qrChallengeTabs` Map&lt;page,accountId&gt;
+  记归属 + 每 context `__qrBirth` WeakMap 记 page 出生时间；
+  清扫=挑战URL ∧ 无主 ∧ 三判据任一：①出生>30s 或无记录=重启孤儿 ②在点击前
+  快照 staleTabs 里=换码前已存在的死页（无视年龄）③`page.opener()` 血缘=我们的
+  gate/旧挑战页亲手开出的多开页（无视年龄——Verify 双开事故专收）。双拍（1.8s）确认后 close。
+  **Verify 一次点击产 2 个新页（2026-12-14 用户实证）**：QR 挑战页 + 一个 shell.console
+  中间页——后者不匹配挑战 URL 不进归属表，曾每次换码净 +1/+2（旧 gate 同留）。
+  修法：点击前存全量页面快照（beforeAll/gatePages），shot() 抠图落定后把「点击后新生、
+  非挑战页、opener=我方页」的多余 tab 全部 close——并发 job 的新生页 opener 是它家页不误伤。
+  挂点：进场先扫、chPage/fresh 即认领、**换码必收旧**（regenQr 除 fresh 外全收）、
+  finally 关本号全部+再扫。30s 宽限+归属表保护并发 job「Verify 刚开 tab 未认领」的
+  前夜——池窗共享 context，绝不能盲关。
   **成功判定 = 挑战页状态变化**：waitForManual 盯 `unlocking` 文案/URL 跳走/tab 被关，命中即视为已扫码，
   免人工点确认。任何确认信号（自动信号 + 人工「已扫完」）统一进 `confirmScanned` 复核：
   入口即置 `shell=manual_checking`（两页面据此显示「系统复核中…」——不置时自动信号复核
