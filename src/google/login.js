@@ -58,6 +58,17 @@ export function isLoginPageUrl(rawUrl) {
   return LOGIN_SIGNIN_PATH_RE.test(u.pathname) || LEGACY_SIGNIN_PATH_RE.test(u.pathname);
 }
 
+/* AddSession 撞 Google multi-sign-in 上限页（2026-12-14 实证）："You are already signed in
+   to the maximum number of accounts...sign out of all Google Accounts...Click Here"。
+   那页唯一出口是「签出全部账号」链接——绝不能点（会团灭容器内全部会话）。
+   检出后回 session_limit 交调度层标满+改派容器重试。 */
+const SESSION_LIMIT_RE = /maximum number of accounts|sign out of all google accounts|已达.{0,8}(?:账号|帳號|帳戶).{0,8}上限/i;
+
+async function isSessionLimitPage(page) {
+  const t = await pageText(page).catch(() => '');
+  return SESSION_LIMIT_RE.test(t);
+}
+
 const SEL = {
   // 真实属性 autocomplete="username" 来自实测；#identifierId / name="identifier" 为等价冗余
   emailInput: ['input[autocomplete="username"]', '#identifierId', 'input[name="identifier"]'],
@@ -1216,6 +1227,11 @@ async function loginGoogleInner(account, page, context, opts = {}) {
   } else {
     logger.warn(`  未落到 identifier 页，当前: ${String(page.url()).slice(0, 120)}`);
   }
+  /* 上限页必须先于 rowContainerLogin 落点门禁判——它的 URL 不是 identifier/chooser，
+     会被门禁当成「被拒页」误报成 verification 而漏掉真因（容器会话已满）。 */
+  if (addSession && (await isSessionLimitPage(page))) {
+    return { state: 'session_limit', ok: false, detail: '容器已达 Google 最大登录账号数（会话上限）' };
+  }
   if (rowContainerLogin && (parseUrl(page.url())?.origin !== 'https://accounts.google.com' ||
       (!isLoginPageUrl(page.url()) && !isAccountChooser(page.url())))) return unconfirmedSession('verification');
   await dismissPrompts(page, 1);
@@ -1233,6 +1249,10 @@ async function loginGoogleInner(account, page, context, opts = {}) {
       { timeout: 7000, label: '使用其他账号' }
     );
     await sleep(1000);
+    /* 「使用其他账号」入口翻页后才亮上限页的情形（选择器内嵌上限提示） */
+    if (await isSessionLimitPage(page)) {
+      return { state: 'session_limit', ok: false, detail: '容器已达 Google 最大登录账号数（会话上限）' };
+    }
   }
 
   // 1) 邮箱步骤

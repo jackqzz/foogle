@@ -38,8 +38,8 @@ function check(name, fn) {
   }
 }
 
-const REQUIRED = ['login', 'chain', 'family', 'familyremove', 'familycancel', 'familyaccept', 'familysetup', 'payments', 'qrdowngrade', 'agauth', 'agprobe', 'precheck', 'cloudcheck', 'shellunlock'];
-const READONLY = ['launch', 'close', 'verify', 'probe', 'warmup', 'watchlogin', 'childenv', 'containerscan'];
+const REQUIRED = ['login', 'chain', 'family', 'familyremove', 'familycancel', 'familyaccept', 'familysetup', 'payments', 'qrdowngrade', 'agauth', 'agprobe', 'agyquota', 'gcpunlock', 'precheck', 'cloudcheck', 'shellunlock'];
+const READONLY = ['launch', 'close', 'verify', 'probe', 'warmup', 'watchlogin', 'childenv', 'containerscan', 'familysync'];
 const ENABLED = { proxy: { requireForLogin: true } };
 const DISABLED = { proxy: { requireForLogin: false } };
 
@@ -47,10 +47,10 @@ const DISABLED = { proxy: { requireForLogin: false } };
  * 1. 表本身：清单内容就是契约
  * ================================================================== */
 console.log('=== 动作清单 ===');
-check('PROXY_REQUIRED_ACTIONS 恰好是九个必检动作', () => {
+check('PROXY_REQUIRED_ACTIONS 恰好是十六个必检动作', () => {
   assert.deepStrictEqual([...PROXY_REQUIRED_ACTIONS].sort(), [...REQUIRED].sort());
 });
-check('PROXY_OPTIONAL_ACTIONS 恰好是六个只读/本地动作', () => {
+check('PROXY_OPTIONAL_ACTIONS 恰好是九个只读/本地动作', () => {
   assert.deepStrictEqual([...PROXY_OPTIONAL_ACTIONS].sort(), [...READONLY].sort());
 });
 check('两份清单没有交集', () => {
@@ -59,7 +59,7 @@ check('两份清单没有交集', () => {
 });
 
 /* ================================================================== *
- * 2. 九个必检动作：默认 requireProxy: true
+ * 2. 必检动作：默认 requireProxy: true
  * ================================================================== */
 console.log('\n=== 必检动作（默认要求代理） ===');
 for (const action of REQUIRED) {
@@ -73,7 +73,7 @@ for (const action of REQUIRED) {
 }
 
 /* ================================================================== *
- * 3. 六个只读/本地动作：不强制代理（这次修的核心）
+ * 3. 只读/本地动作：不强制代理（这次修的核心）
  * ================================================================== */
 console.log('\n=== 只读/本地动作（不强制代理） ===');
 for (const action of READONLY) {
@@ -127,7 +127,7 @@ check('动作名归一：Probe → probe 且放行', () => {
  * 5. 全局限定：只有显式 false 才关掉必检
  * ================================================================== */
 console.log('\n=== config.proxy.requireForLogin 全局开关 ===');
-check('requireForLogin === false → 九个必检动作全部变 false', () => {
+check('requireForLogin === false → 必检动作全部变 false', () => {
   for (const action of REQUIRED) {
     const p = proxyPolicyFor(action, DISABLED);
     assert.strictEqual(p.requireProxy, false, `${action} 在全局限定下应当放行`);
@@ -229,7 +229,7 @@ check('结果形状固定：恰好 action / requireProxy / reason 三个字段',
  * 8. 与 runner 的映射对齐：runner 用到的 action 都在表里
  * ================================================================== */
 console.log('\n=== 与 runner 动作集对齐 ===');
-check('runner 全部动作都有明确判定（九个必检 + 六个只读）', () => {
+check('runner 全部动作都有明确判定（必检 + 只读）', () => {
   // 直接以 runner 的 ACTIONS 导出为准——新增动作漏登记策略表会立刻在这里炸出来
   const runnerActions = ACTIONS;
   const table = [...PROXY_REQUIRED_ACTIONS, ...PROXY_OPTIONAL_ACTIONS].sort();

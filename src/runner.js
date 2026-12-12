@@ -5,8 +5,8 @@ import { config } from './config.js';
 import { logger } from './util/log.js';
 import { sleep } from './util/fsx.js';
 import { getAccount, setStatus, patchAccount, addHistory, bumpStat, listAccounts, sessionKeyOf, importAccounts, idForEmail } from './store.js';
-import { getPoolContainer } from './store.js';
-import { poolPseudoAccount } from './pool.js';
+import { getPoolContainer, effectiveProxyOf, deadReasonOf, removeAccountsEx, recordQrScan, poolOccupancy } from './store.js';
+import { poolPseudoAccount, assignChildToPool, markPoolFull } from './pool.js';
 import { openProfile, getSession, closeSession, closeAllSessions, isSessionAlive, focusSession, liveSessions, ensureChildrenEnv } from './browser.js';
 import { proxyPolicyFor, describePolicy, PROXY_REQUIRED_ACTIONS } from './proxy-policy.js';
 import { probeLogin, saveStorageState, readSignedInEmails, listBrowserAccountsProto } from './google/session.js';
@@ -22,7 +22,7 @@ import { planChain, applyPlanQueue, countsAsClosed, paymentsStatDecision } from 
 import { authorizeAntigravity } from './google/agauth.js';
 import { runContainerStep, classifyCloudShellPage, detectBoundPhoneChallenge, challengeToSms, waitChallengeTab } from './container-workbench.js';
 export { classifyCloudShellPage, detectBoundPhoneChallenge } from './container-workbench.js';
-import { probeAntigravityBan, probeAntigravityUnlock } from './google/antigravity.js';
+import { probeAntigravityRequest, probeAntigravityUnlock } from './google/antigravity.js';
 
 // 纯判定层从 runner 再导出，调用方/测试都能 `import { planChain } from './runner.js'`
 export { planChain, applyPlanQueue, countsAsClosed, paymentsStatDecision } from './chain-plan.js';
@@ -49,13 +49,21 @@ export const ACTIONS = [
   'chain',
   'agauth',
   'agprobe',
+  'agyquota',
+  'gcpunlock',
   'cloudcheck',
   'shellunlock',
   'childenv',
   'containerscan',
   'precheck',
   'familycancel',
+  'familysync',
 ];
+
+export const QR_REFRESH_LIMIT = 3;
+/* QR 陈旧判定阈值：无活动任务且 QR 图超过此龄 → qr-status 兜底清 qr_failed。
+   2026-12-12 用户裁决取消倒计时/自动换新（全程手动「换一张」），本值只剩残留清理语义。 */
+export const QR_REFRESH_INTERVAL_MS = 300_000;
 
 /* ------------------------------------------------------------------ *
  * 复用实例的代理升级判定（纯函数，可独立测试）
@@ -186,6 +194,7 @@ const STATUS_FROM_LOGIN = {
   qr_challenge: 'qr_challenge', // 二维码挑战（降级已试过仍回到二维码页，classify 原样透传）
   bad_password: 'bad_password',
   blocked: 'blocked',
+  session_limit: 'error', // 容器撞 Google 会话上限且改派/重试失败——号是活的，错在池满
   logged_out: 'logged_out', // 跳出登录流 = 未登录；缺这键会被 `|| 'error'` 兜成面板上的「错误」
   suspended: 'suspended',
   no_account: 'bad_password',
@@ -213,7 +222,28 @@ const SCREEN_DEAD_STATES = new Set([
   'no_account'
 ]);
 // 死号禁止的动作：一切会提交凭据/依赖登录态的浏览器动作
-const DEAD_GATE = new Set(['login', 'familyaccept', 'familysetup', 'payments', 'chain', 'watchlogin', 'qrdowngrade', 'agauth', 'cloudcheck', 'shellunlock']);
+const DEAD_GATE = new Set(['login', 'familyaccept', 'familysetup', 'payments', 'chain', 'watchlogin', 'qrdowngrade', 'agauth', 'gcpunlock', 'cloudcheck', 'shellunlock']);
+/* 轻量并行动作池（2026-12-10 用户裁决）：agauth/gcpunlock/shellunlock 各占容器窗内独立 tab，
+   多 tab 不互踩；agprobe 纯 Node 链式调用连窗都不用——均不占 busyContainers、
+   不挤全局 max 槽位，共享 config.parallelConcurrency（默认 8，12-11 加入 agprobe）。
+   前提：doShellUnlock 在池容器里必须用独立 gate tab（见函数内注释），回落 session.page 会互踩导航。
+   已知边角：cloudcheck 的 context 级移动 UA 武装是串行动作里的共享副作用，
+   与并行的 shellunlock 同窗时会短暂影响其请求——cloudcheck 属低频手动操作，暂接受。 */
+const PARALLEL_ACTIONS = new Set(['agauth', 'agprobe', 'agyquota', 'gcpunlock', 'shellunlock', 'familyaccept']);
+
+/** 被母号踢出家庭的子号 = 死号（2026-12-12 用户裁决）：统一经本函数打标，
+ *  deadReasonOf 命中 → 清理死号/周期自动清理会捞走。幂等可重复打。 */
+async function markChildFamilyKicked(childAcc, masterEmail) {
+  if (!childAcc) return;
+  const prev = getAccount(childAcc.id)?.screen || {};
+  await patchAccount(childAcc.id, {
+    inviteState: 'none',
+    lastCheckAt: Date.now(),
+    screen: { ...prev, state: 'dead', reason: 'family_kicked', detail: `已被母号 ${masterEmail} 踢出家庭组`, checkedAt: Date.now() },
+    status: 'dead',
+    statusDetail: `已被 ${masterEmail} 踢出家庭组`
+  });
+}
 
 /** 写 screen 档案（仅子号）；dead 同步 status='dead'。返回 state */
 async function writeScreen(account, state, reason, detail) {
@@ -253,6 +283,10 @@ export class Runner {
     this.jobs = new Map();
     this.queue = [];
     this.active = 0;
+    this.activeParallel = 0;
+    /* 待扫码 QR 队列：每产一张 QR 推一条 {accountId, at}（同号去重后置顶到队尾），
+       /api/qr-queue 给扫码台页面消费；条目在账号离开 manual_qr 后懒清理。 */
+    this.qrQueue = [];
     this.busy = new Set();
     this.busyContainers = new Set();
     this.manualSteps = new Map();
@@ -279,6 +313,7 @@ export class Runner {
     return {
       queued: this.queue.length,
       active: this.active,
+      activeParallel: this.activeParallel,
       done: all.filter((j) => j.state === 'done').length,
       review: all.filter((j) => j.state === 'review').length,
       failed: all.filter((j) => j.state === 'failed').length
@@ -395,9 +430,33 @@ export class Runner {
     this.emit('jobs', this.jobList());
   }
 
+  /* 待扫码 QR 队列：每产一张 QR 推一条（同号去重后置于队尾=最新生产顺序）。 */
+  qrPush(accountId) {
+    this.qrQueue = this.qrQueue.filter((e) => e.accountId !== accountId);
+    this.qrQueue.push({ accountId, at: Date.now() });
+    if (this.qrQueue.length > 200) this.qrQueue.shift();
+    this.emit('jobs', this.jobList());
+  }
+
+  /** 队列视图：只保留仍在 manual_qr/manual_checking 的条目（懒清理），附最新 shell 状态供扫码台渲染。 */
+  qrQueueList() {
+    const keep = [];
+    const out = [];
+    for (const e of this.qrQueue) {
+      const acc = getAccount(e.accountId);
+      const sh = acc?.agy?.shell || {};
+      if (sh.state !== 'manual_qr' && sh.state !== 'manual_checking') continue;
+      keep.push(e);
+      out.push({ accountId: e.accountId, at: e.at, email: acc?.email || '', shell: sh });
+    }
+    this.qrQueue = keep;
+    return out;
+  }
+
   pump() {
     const max = Math.max(1, Number(config.maxConcurrentInstances || 3));
-    if (!this.queue.length || this.active >= max) return;
+    const parMax = Math.max(1, Number(config.parallelConcurrency || 8));
+    if (!this.queue.length) return;
     // Resolve at dispatch, not submission: a child can be released/reparented while queued.
     const accounts = new Map(listAccounts().map(a => [a.id, a]));
     /* 串行键（2026-12-07 池化补）：池子号无论有没有母号归属都按池容器串行——
@@ -415,14 +474,20 @@ export class Runner {
       if (a.role !== 'master') return 'pool:unassigned';
       return '';
     };
-    while (this.queue.length && this.active < max) {
-      const idx = this.queue.findIndex((j) => !this.busy.has(j.accountId) && !this.busyContainers.has(containerOf(j)));
+    while (this.queue.length) {
+      const idx = this.queue.findIndex((j) => {
+        if (this.busy.has(j.accountId)) return false;
+        if (PARALLEL_ACTIONS.has(j.action)) return this.activeParallel < parMax;
+        if (this.active >= max) return false;
+        return !this.busyContainers.has(containerOf(j));
+      });
       if (idx === -1) break;
       const [job] = this.queue.splice(idx, 1);
-      const container = containerOf(job);
+      const isPar = PARALLEL_ACTIONS.has(job.action);
+      const container = isPar ? '' : containerOf(job);
       if (container) this.busyContainers.add(container);
       this.busy.add(job.accountId);
-      this.active++;
+      if (isPar) this.activeParallel++; else this.active++;
       this.execute(job)
         .catch((e) => logger.error(`job ${job.id} 未捕获异常: ${e.message}`))
         .finally(async () => {
@@ -441,7 +506,7 @@ export class Runner {
               });
             }
           }
-          this.active--;
+          if (isPar) this.activeParallel--; else this.active--;
           this.busy.delete(job.accountId);
           if (container) this.busyContainers.delete(container);
           this.cancelled.delete(job.accountId);
@@ -488,6 +553,45 @@ export class Runner {
       }
     } finally {
       job.endedAt = Date.now();
+      /* autoClean（周期探测带的钩子，server.js autoProbeSweep 排入）：
+         任务跑完按死号统一口径重查账号——命中即自动删除。
+         母号永不自动删（删母号会孤儿整组子号）。 */
+      if (job.params?.autoClean) {
+        try {
+          /* familyremove 任务的死号是踢出目标子号（job 本体是母号）——
+             members[].childId/email 解析成账号一起进死号判定 */
+          const ids = new Set([job.accountId]);
+          for (const m of job.params?.members || []) {
+            if (m?.childId) ids.add(m.childId);
+            else if (m?.email) {
+              const c = listAccounts().find((a) => a.role !== 'master' && sameGoogleAccount(a.email, m.email));
+              if (c) ids.add(c.id);
+            }
+          }
+          for (const id of ids) {
+            const fresh = getAccount(id);
+            const reason = deadReasonOf(fresh);
+            if (!fresh || fresh.role === 'master' || !reason) continue;
+            /* 死子号仍在母号家庭组内：非 familyremove 任务触发的先排踢出
+               （防删系统账号留 Google 家庭幽灵成员）；familyremove 任务本身
+               的成员已被踢出——直接删终结。 */
+            if (fresh.parentId && getAccount(fresh.parentId) && job.action !== 'familyremove') {
+              try {
+                this.submit({
+                  accountId: fresh.parentId, action: 'familyremove',
+                  params: { members: [{ email: fresh.email, childId: fresh.id, name: fresh.label || '' }], auto: true, autoClean: true }
+                });
+                logger.info(`自动清理死号: ${fresh.email}（${reason}）→ 排入母号 ${getAccount(fresh.parentId)?.email} 踢出家庭`);
+              } catch { /* 该母号已有踢出任务在跑 */ }
+              continue;
+            }
+            await removeAccountsEx([fresh.id], {});
+            logger.info(`自动清理死号: ${fresh.email}（${reason}）· 触发任务 ${job.action}`);
+          }
+        } catch (e) {
+          logger.warn(`自动清理判定异常: ${String(e.message || e).slice(0, 120)}`);
+        }
+      }
       this.emit('job', job);
       this.emit('accounts', listAccounts());
     }
@@ -662,6 +766,8 @@ export class Runner {
         return this.doFamilySetup(account);
       case 'familycancel':
         return this.doFamilyCancel(account, job);
+      case 'familysync':
+        return this.doFamilySync(account, job);
       case 'payments':
         return this.doPayments(account);
       case 'probe':
@@ -674,6 +780,10 @@ export class Runner {
         return this.doAgAuth(account);
       case 'agprobe':
         return this.doAgProbe(account);
+      case 'agyquota':
+        return this.doAgQuota(account);
+      case 'gcpunlock':
+        return this.doGcpUnlock(account);
       case 'cloudcheck':
         return this.doCloudCheck(account);
       case 'shellunlock':
@@ -926,7 +1036,7 @@ export class Runner {
     }
   }
 
-  async doLogin(account) {
+  async doLogin(account, { poolRetry = 0 } = {}) {
     const target = this.resolveSessionTarget(account);
     if (account.parentId && !target.container) return unconfirmedSession('wrong_container');
     const { session, opened } = await this.ensureSession(account, 'login', { publishLaunching: !target.container });
@@ -956,6 +1066,11 @@ export class Runner {
         if (proof.ok) {
           r = { ...proof, reused: true, detail: `容器内已登录（已复核目标邮箱${proof.authuser != null ? ` authuser=${proof.authuser}` : ''}，无需重登）` };
         } else if (proof.reason === 'signed_out') {
+          /* 池已标满（此前实证撞过 Google 会话上限）→ 跳过注定失败的 AddSession，直接走改派转移 */
+          const poolRec = target.pool ? getPoolContainer(String(target.owner.id).replace(/^pool:/, '')) : null;
+          if (poolRec?.full) {
+            r = { ok: false, state: 'session_limit', detail: '容器已标满（Google 会话上限），跳过撞墙直接改派' };
+          } else {
           // Only a normal identifier/chooser can start a fresh attempt. Never
           // navigate the operator's default page, even on first attach or tab failure.
           const page = await session.context.newPage().catch(() => null);
@@ -969,8 +1084,40 @@ export class Runner {
               await page.close().catch(() => {});
             }
           }
+          }
         } else {
           r = proof; // The verification page, an ambiguous account or an unavailable tab is not a login failure.
+        }
+        /* 会话上限故障转移（2026-12-14 用户裁决）：AddSession 撞 "maximum number of accounts"
+           = 该容器真实会话已满——POOL_CAPACITY 记的是分配数≠会话数（幽灵会话/历史登录残留
+           也占 multi-sign-in 槽位）。标池满（后续分配跳过）→ 子号改派别池（无则新开）
+           → 本任务在新容器内重试。上限页唯一的 "Click Here" 是签出全部会话，永不点击。 */
+        if (r?.state === 'session_limit' && target.pool && poolRetry < 2) {
+          const oldPoolId = String(target.owner.id).replace(/^pool:/, '');
+          const seen = fastProto?.accounts?.length;
+          await markPoolFull(oldPoolId, `撞上限：实际会话 ${seen ?? '?'}，分配占用 ${poolOccupancy(oldPoolId)}/${getPoolContainer(oldPoolId)?.capacity || '?'}`);
+          await patchAccount(account.id, { poolContainerId: '' });
+          const mv = await assignChildToPool(account.id);
+          const failOut = async (detail) => {
+            await setStatus(account.id, 'error', detail);
+            await bumpStat(account.id, 'loginFail');
+            await addHistory(account.id, { action: 'login', ok: false, detail });
+            return { ok: false, state: 'session_limit', keepOpen: this.keepOnError(), detail };
+          };
+          if (!mv.ok) return failOut(`会话上限且改派失败：${mv.detail || '无可用容器'}`);
+          logger.warn(`[${account.email}] 容器会话上限，已改派 ${mv.poolName}，新容器内重试登录`);
+          /* 新容器串行锁：本任务持的是旧池 busyContainers 键，改派后在新池登录
+             必须占住新池键，否则与已排队的同池任务互踩加号槽位。 */
+          const newKey = `pool:${mv.poolId}`;
+          const dl = Date.now() + 120_000;
+          while (this.busyContainers.has(newKey) && Date.now() < dl) await sleep(1500);
+          if (this.busyContainers.has(newKey)) return failOut(`已改派 ${mv.poolName} 但容器繁忙，稍后重试`);
+          this.busyContainers.add(newKey);
+          try {
+            return await this.doLogin(getAccount(account.id) || { ...account, poolContainerId: mv.poolId }, { poolRetry: poolRetry + 1 });
+          } finally {
+            this.busyContainers.delete(newKey);
+          }
         }
         if (!stillOwned()) return unconfirmedSession('wrong_container');
         if (r.state === 'session_unconfirmed') {
@@ -1212,19 +1359,35 @@ export class Runner {
       await sleep(1500);
       const serverEntries = await listFamilyEntries(session.page, { authuser: 0 }).catch(() => ({ entries: [] }));
       const pendingOnServer = (serverEntries.entries || []).filter((e) => e.kind === 'invitation' && e.email).map((e) => e.email);
+      const memberOnServer = (serverEntries.entries || []).filter((e) => e.kind === 'member' && e.email).map((e) => e.email);
       const results = [];
       for (const email of invitees) {
+        /* 额度保护（2026-12-11 用户裁决）：Google 对邀请有频率额度，重复发会烧额度。
+           发送前先查本母号 details——已有该邮箱待处理邀请 → 跳过发送直接进接受环节；
+           已是成员 → 也跳过。发出去但服务端尚未落 SSR 的，由 inviteViaRpc 内 ~23s 复核兜底。 */
+        if (memberOnServer.some((em) => sameGoogleAccount(em, email))) {
+          results.push({ ok: true, invitee: email, state: 'member', detail: '已在家庭组' });
+          logger.info(`[${account.email}] ${email} 已是家庭成员，跳过`);
+          continue;
+        }
+        if (pendingOnServer.some((em) => sameGoogleAccount(em, email))) {
+          results.push({ ok: true, invitee: email, state: 'pending', detail: '已有待处理邀请，跳过发送' });
+          logger.info(`[${account.email}] ${email} 已有待处理邀请，跳过发送（省邀请额度），直接进接受环节`);
+          continue;
+        }
         const r = await inviteViaRpc(session.page, email, { authuser: 0, log: (m) => logger.dim(`[${account.email}] ${m}`) });
         const state = r.ok ? 'sent' : 'error';
         results.push({ ok: Boolean(r.ok), invitee: email, state, detail: (r.errCode ? `RPC[${r.errCode}]` : r.error || r.snippet || '').slice(0, 120) });
         logger[r.ok ? 'info' : 'warn'](`[${account.email}] 协议邀请 ${email}: ${r.ok ? '已发出' : `失败 ${r.errCode || r.error || r.snippet || ''}`.slice(0, 90)}`);
         await sleep(1800); // 协议很快，节奏上别太机枪
       }
-      const sent = results.filter((r) => r.ok).length;
-      // 邀请发出成功的子号立即标 sent
+      const sent = results.filter((r) => r.state === 'sent').length;
+      const pendingCount = results.filter((r) => r.state === 'pending').length;
+      const memberCount = results.filter((r) => r.state === 'member').length;
+      // 邀请发出成功/已有待处理邀请的子号立即标 sent；已入组标 joined
       for (const r of results.filter((x) => x.ok)) {
         const child = listAccounts().find((a) => sameGoogleAccount(a.email, r.invitee) && a.parentId === account.id);
-        if (child) await patchAccount(child.id, { inviteState: 'sent', lastCheckAt: Date.now() });
+        if (child) await patchAccount(child.id, { inviteState: r.state === 'member' ? 'joined' : 'sent', lastCheckAt: Date.now() });
       }
       // 母号链路里由 doChainMaster 逐个成功子号 +1，这里不重复计（countStat:false）
       if (sent && job?.params?.countStat !== false) await bumpStat(account.id, 'familySent', sent);
@@ -1233,6 +1396,7 @@ export class Runner {
       const queuedAccept = [];
       if (job?.params?.autoAccept !== false) {
         for (const r of results) {
+          if (r.state === 'member') continue; // 已在组，无需再排接受
           const child = listAccounts().find((a) => sameGoogleAccount(a.email, r.invitee) && a.parentId === account.id);
           if (!child || child.screen?.state === 'dead') continue;
           const alreadyPending =
@@ -1258,10 +1422,14 @@ export class Runner {
         }
       }
 
-      const ok = sent > 0 || queuedAccept.length > 0;
-      const summary = queuedAccept.length
-        ? `邀请 ${sent}/${results.length} 成功 · 已排入 ${queuedAccept.length} 个子号加入`
-        : `邀请 ${sent}/${results.length} 成功`;
+      const ok = sent > 0 || queuedAccept.length > 0 || memberCount > 0;
+      const parts = [`新发邀请 ${sent}`];
+      if (pendingCount) parts.push(`已有邀请 ${pendingCount}`);
+      if (memberCount) parts.push(`已入组 ${memberCount}`);
+      const failed = results.length - sent - pendingCount - memberCount;
+      if (failed) parts.push(`失败 ${failed}`);
+      if (queuedAccept.length) parts.push(`已排入 ${queuedAccept.length} 个子号加入`);
+      const summary = parts.join(' · ');
       await patchAccount(account.id, {
         status: ok ? 'logged_in' : account.status === 'logged_in' ? 'logged_in' : account.status,
         statusDetail: summary,
@@ -1317,6 +1485,127 @@ export class Runner {
     }
   }
 
+  /** 同步家庭成员（2026-12-12 独立动作）：只刷新 inspect.family（家庭态 + 成员名单 + 待处理邀请），
+   *  不跑 payments/subscription 侦察，不重登。母号/无归属独立号专属。
+   *
+   *  权威口径 = **渲染态 DOM**（listFamilyEntries）：SSR fetch 的 memberRefs 是彩票——
+   *  details 成员行客户端取数渲染，任意窗口期可为 0 行（fyv3827 假踢出同族坑）。
+   *  proto 探测仍跑（拿 state/sharing/detail），但成员存在性以 DOM 名单为准：
+   *  DOM 有 proto 无 → 按 DOM 重建；DOM 无 proto 有 → 判僵尸档案剔除；
+   *  邮箱/真名统一由 probeFamilyFast 内渲染态补抓（SSR 邮箱正则=全错配案已删）。 */
+  async doFamilySync(account, job) {
+    /* 池内账号无独立窗：family/details 恒按 authuser=0 读，会拿到同池别人的家庭——
+       只允许母号/独立窗独立号（一窗一号，authuser=0 必为本人）。 */
+    if (account.parentId || account.role === 'child' || account.poolContainerId) {
+      return { ok: false, detail: '同步家庭成员只能由母号（或独立窗的独立号）执行——池内账号无独立窗' };
+    }
+    const { session } = await this.ensureSession(account, 'familysync');
+    try {
+      const auth = await this.ensureLoggedIn(account, session);
+      if (!auth.ok) {
+        return { ok: false, detail: `登录失败，未同步: ${auth.login?.detail || ''}`, keepOpen: this.keepOnError() };
+      }
+      const { listFamilyEntries, probeMemberEmailsRpc } = await import('./google/family-proto.js');
+      const { probeFamilyFast } = await import('./google/inspect.js');
+
+      // 1) 渲染态 DOM 名单（成员 + 待处理邀请）：必须真在 family/details 页（同 doFamilyRemove 教训）
+      if (!/myaccount\.google\.com\/.*family/.test(session.page.url())) {
+        await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+        await sleep(800);
+      }
+      let listed = await listFamilyEntries(session.page, { authuser: 0 });
+      let rows = Array.isArray(listed?.entries) ? listed.entries : [];
+      let hasAuth = Boolean(listed?.hasAuth);
+      for (let scanRetry = 0; scanRetry < 2 && hasAuth && !rows.length; scanRetry++) {
+        if (/family\/details/.test(session.page.url())) {
+          await session.page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+        } else {
+          await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+        }
+        await sleep(2500);
+        listed = await listFamilyEntries(session.page, { authuser: 0 });
+        rows = Array.isArray(listed?.entries) ? listed.entries : [];
+        hasAuth = hasAuth || Boolean(listed?.hasAuth);
+      }
+
+      // 2) proto 探测（state/memberCount/sharing/detail + SSR 邮箱）
+      const fresh = await probeFamilyFast(session.page, { accountEmail: account.email });
+      fresh.checkedAt = Date.now();
+
+      // 3) DOM 复核成员存在性（仅管理员态有成员名单可校）
+      let domVerified = false;
+      if (fresh?.state === 'manager' && rows.length) {
+        const isManagerEntry = (e) => /manager|管理员/i.test(String(e.role || ''));
+        const domMembers = rows.filter((e) => e.kind === 'member' && !isManagerEntry(e));
+        const domInvites = rows.filter((e) => e.kind === 'invitation');
+        fresh.invitations = domInvites.map((e) => ({ id: String(e.id), name: e.name || '', email: e.email || '' }));
+
+        const ssrRefs = Array.isArray(fresh.memberRefs) ? fresh.memberRefs : [];
+        const ssrById = new Map(ssrRefs.map((r) => [/\/g\/(-?\d+)/.exec(r.href || '')?.[1] || '', r]));
+        const missingEmailIds = [];
+        fresh.memberRefs = domMembers.map((e) => {
+          const id = String(e.id);
+          const ssr = ssrById.get(id)
+            || ssrRefs.find((r) => (e.email && r.email && sameGoogleAccount(r.email, e.email)) || (e.name && r.name && r.name === e.name));
+          const email = String(e.email || ssr?.email || '').toLowerCase();
+          /* 占位名「Member」也算缺信息——详情行抓不到真名时，成员页渲染态补抓顺带捞真名 */
+          const namePh = /^(member|成员)$/i.test(String(e.name || ssr?.name || '').trim());
+          const name = e.name || ssr?.name || '';
+          if (!email || !name || namePh) missingEmailIds.push(id);
+          return { name, href: `https://myaccount.google.com/family/member/g/${id}`, email };
+        });
+        if (missingEmailIds.length) {
+          const emMap = await probeMemberEmailsRpc(session.page, missingEmailIds, { authuser: 0 }).catch(() => ({}));
+          for (const ref of fresh.memberRefs) {
+            const id = /\/g\/(-?\d+)/.exec(ref.href)?.[1] || '';
+            const info = emMap?.[id];
+            if (!info) continue;
+            if (!ref.email) ref.email = (info.emails || []).find((em) => !sameGoogleAccount(em, account.email)) || '';
+            if ((!ref.name || /^(member|成员)$/i.test(ref.name)) && info.name) ref.name = info.name;
+          }
+        }
+        fresh.members = fresh.memberRefs.map((r) => r.name || r.email).filter(Boolean);
+        fresh.memberCount = fresh.memberRefs.length;
+        fresh.full = fresh.memberCount + 1 >= 6;
+        const invNote = fresh.invitations.length ? `，待处理邀请 ${fresh.invitations.length}` : '';
+        fresh.detail = `家庭管理员，成员 ${fresh.memberCount}/5${fresh.full ? '（已满员）' : ''}${fresh.sharing === 'on' ? '，共享已开' : ''}${invNote}`;
+        domVerified = true;
+      } else if (fresh?.state === 'manager') {
+        logger.warn(`[${account.email}] details DOM 复核拿不到名单（hasAuth=${hasAuth}），memberRefs 采用探测原值——可能不完整`);
+      }
+      fresh.domVerified = domVerified;
+
+      /* 订阅复核（可选参数 withSubscription，2026-12-14 用户裁决）：拉子号入组后的自动
+         同步会带上——子号行「共享·X」徽章读母号 inspect.subscription + family.sharing，
+         加入即刷新，不等下次母号登录侦察。 */
+      let freshSub = null;
+      if (job?.params?.withSubscription) {
+        const { probeSubscription } = await import('./google/inspect.js');
+        const { probeSubscriptionProto } = await import('./google/probe-proto.js');
+        freshSub = (await probeSubscriptionProto(session.page).catch(() => null))
+          || (await probeSubscription(session.page).catch(() => null));
+      }
+
+      // 4) 合并写回（保留 payments/subscription 旧结果）
+      const merged = { ...(getAccount(account.id)?.inspect || {}), family: fresh };
+      if (freshSub) merged.subscription = freshSub;
+      const detail = fresh.state === 'manager'
+        ? `成员同步完成：${fresh.memberCount ?? '?'} 名成员${(fresh.invitations || []).length ? ` + ${fresh.invitations.length} 条待处理邀请` : ''}`
+        : `同步完成：${fresh.detail || fresh.state || '未知'}`;
+      const detailFull = freshSub ? `${detail}；订阅=${freshSub.state}` : detail;
+      await patchAccount(account.id, { inspect: merged, statusDetail: detailFull, lastCheckAt: Date.now() });
+      await addHistory(account.id, { action: 'familysync', ok: true, detail: detailFull });
+      return {
+        ok: true, detail: detailFull, state: fresh.state,
+        memberCount: fresh.memberCount, members: fresh.memberRefs || [],
+        invitations: fresh.invitations || [], domVerified,
+        keepOpen: true
+      };
+    } finally {
+      // 母号窗永不自动关：用户要实时盯操作纠错，只认显式 close
+    }
+  }
+
   /** 移除家庭成员（支持单个 memberName/memberHref 或批量 params.members 子号列表）：母号专属。
    *  - 已进家庭成员：协议优先 removeMemberRpc（Csu7b），失败回落 UI 流程，写踢出台账 + 子号 inviteState 复位 none
    *  - 待接受邀请子号：自动走 cancelInvitationRpc（fijTGe）取消邀请 + 子号 inviteState 复位 none
@@ -1358,13 +1647,33 @@ export class Runner {
       let entries = [];
       let hasFamilyAuth = false;
       if (!dryRun) {
-        if (!session.page.url().includes('myaccount.google.com')) {
+        /* 必须在 family/details 页面上：停在 myaccount 其他页时 listFamilyEntries 不会
+           自行导航，原地扫描必得 0 行（它只认 url 含 myaccount.google.com）。 */
+        if (!/myaccount\.google\.com\/.*family/.test(session.page.url())) {
           await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
           await sleep(800);
         }
         const listed = await listFamilyEntries(session.page, { authuser: 0 });
         entries = Array.isArray(listed?.entries) ? listed.entries : [];
         hasFamilyAuth = Boolean(listed?.hasAuth);
+        /* 渲染彩票防护（2026-12-12 fyv3827 假移除案）：details 成员行是客户端取数渲染，
+           任意窗口期可为 0 行；hasAuth 靠 SNlM0e 令牌判定与成员行无关。
+           有鉴权却 0 行时必须重扫再信——否则空 entries 会让下面"实况否决"/not_in_family
+           分支把还在家庭里的成员误判成"已不在"假成功（RPC 根本没发）。 */
+        for (let scanRetry = 0; scanRetry < 2 && hasFamilyAuth && !entries.length; scanRetry++) {
+          if (/family\/details/.test(session.page.url())) {
+            await session.page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+          } else {
+            await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+          }
+          await sleep(2500);
+          const rel = await listFamilyEntries(session.page, { authuser: 0 });
+          entries = Array.isArray(rel?.entries) ? rel.entries : [];
+          hasFamilyAuth = hasFamilyAuth || Boolean(rel?.hasAuth);
+        }
+        if (hasFamilyAuth && !entries.length) {
+          logger.warn(`[${account.email}] family/details 重扫后仍 0 行成员条目——按空名单继续，若家庭实有成员请复核渲染`);
+        }
       }
 
       let memberEmailsMap = null;
@@ -1417,7 +1726,7 @@ export class Runner {
           if (memberEmailsMap) {
             const byPage = entries.find((e) =>
               e.kind === 'member' && !isManagerEntry(e) &&
-              (memberEmailsMap[e.id] || []).some((em) => !sameGoogleAccount(em, account.email) && sameGoogleAccount(em, targetEmail))
+              (memberEmailsMap[e.id]?.emails || []).some((em) => !sameGoogleAccount(em, account.email) && sameGoogleAccount(em, targetEmail))
             );
             if (byPage) {
               memberId = byPage.id;
@@ -1436,9 +1745,7 @@ export class Runner {
             (t.name && e.name === t.name)
           ));
           if (!stillMember) {
-            if (childAcc && childAcc.inviteState && childAcc.inviteState !== 'none') {
-              await patchAccount(childAcc.id, { inviteState: 'none', lastCheckAt: Date.now() });
-            }
+            if (childAcc) await markChildFamilyKicked(childAcc, account.email);
             logger.info(`[${account.email}] ${label} 已不在家庭组（实况扫描无此成员，状态已同步）`);
             results.push({ target: label, ok: true, state: 'not_in_family', detail: `${label} 已不在家庭组（状态已同步）`, method: 'noop' });
             continue;
@@ -1455,7 +1762,7 @@ export class Runner {
             const cr = await cancelInvitationRpc(session.page, invHit.id, { authuser: 0 });
             if (cr.ok) {
               changedServer = true;
-              if (childAcc) await patchAccount(childAcc.id, { inviteState: 'none', lastCheckAt: Date.now() });
+              if (childAcc) await markChildFamilyKicked(childAcc, account.email);
               logger.ok(`[${account.email}] 取消待处理邀请 ${label}: 已取消`);
               results.push({ target: label, ok: true, state: 'cancelled_invite', detail: `已取消待处理邀请 ${label}`, method: 'protocol' });
             } else {
@@ -1469,9 +1776,7 @@ export class Runner {
 
           // 批量踢子号场景：服务端家庭页已鉴权且既无该成员也无待处理邀请 → 幂等同步子号状态
           if (isBatch && hasFamilyAuth) {
-            if (childAcc && childAcc.inviteState && childAcc.inviteState !== 'none') {
-              await patchAccount(childAcc.id, { inviteState: 'none', lastCheckAt: Date.now() });
-            }
+            if (childAcc) await markChildFamilyKicked(childAcc, account.email);
             logger.info(`[${account.email}] ${label} 当前不在家庭组内（已同步状态）`);
             results.push({ target: label, ok: true, state: 'not_in_family', detail: `${label} 不在家庭组内（状态已同步）`, method: 'noop' });
             continue;
@@ -1519,15 +1824,13 @@ export class Runner {
             ? listAccounts().find((a) => a.parentId === account.id && sameGoogleAccount(a.email, entryEmail))
             : null);
           if (matchedChild) {
-            await patchAccount(matchedChild.id, { inviteState: 'none', lastCheckAt: Date.now() });
+            await markChildFamilyKicked(matchedChild, account.email);
           }
         }
         /* not_found 幂等转化：成员已不在家庭 = 移除目标本身就成立（死 member URL 回退页实证）。
            按 not_in_family 记成功并顺手同步子号邀请态，绝不能当失败吓人。 */
         if (r && !r.ok && r.state === 'not_found') {
-          if (childAcc && childAcc.inviteState && childAcc.inviteState !== 'none') {
-            await patchAccount(childAcc.id, { inviteState: 'none', lastCheckAt: Date.now() });
-          }
+          if (childAcc) await markChildFamilyKicked(childAcc, account.email);
           r = { ...r, ok: true, state: 'not_in_family', detail: `${label} 已不在家庭组（无需移除，状态已同步）` };
         }
         results.push({ target: label, ok: Boolean(r?.ok), state: r?.state || 'unknown', detail: r?.detail || '', method: r?.method || '' });
@@ -1676,8 +1979,8 @@ export class Runner {
         }
       }
 
-      const owner = account.parentId ? getAccount(account.parentId) : null;
-      const effAccount = !account.proxy && owner?.proxy ? { ...account, proxy: owner.proxy } : account;
+      const effProxy = effectiveProxyOf(account);
+      const effAccount = !account.proxy && effProxy ? { ...account, proxy: effProxy } : account;
       const authPage = tempPage || session.page;
       let r = await authorizeAntigravity(effAccount, authPage, { authuser });
       // 若快检误判（旧 cookie 已失效落回输号页），自动补登并重跑一次
@@ -1698,7 +2001,8 @@ export class Runner {
             ...prev,
             refreshToken: r.refreshToken,
             authorizedAt: Date.now(),
-            state: prev.state || 'unknown',
+            /* 重新授权成功：清掉「掉授权」标记（探测状态交下次 agprobe 落定） */
+            state: prev.state === 'unauthorized' ? 'unknown' : prev.state || 'unknown',
             lastAuthStats: r.telemetry || null
           }
         });
@@ -1719,30 +2023,207 @@ export class Runner {
     }
   }
 
-  /** 反重力封禁探测：纯 HTTP（refresh→access→最小推理请求），不开浏览器 */
+  /** 反重力探测：授权账号专属；refresh→access→最小推理请求 + loadCodeAssist，原文捕捉 HTTP/网络错误。 */
   async doAgProbe(account) {
-    // 子号容器模型：全家同 IP——子号没带代理时回退母号的代理（探测与浏览器共用同一出口）
-    const owner = account.parentId ? getAccount(account.parentId) : null;
-    const effAccount = !account.proxy && owner?.proxy ? { ...account, proxy: owner.proxy } : account;
+    if (!account?.agy?.refreshToken) {
+      return { ok: false, detail: '未授权：先跑 agauth 拿 refresh token' };
+    }
+    // 池化后与浏览器同出口：个人代理 → 池容器代理 → 旧母号代理（仅无池归属兼容）
+    const effProxy = effectiveProxyOf(account);
+    const effAccount = !account.proxy && effProxy ? { ...account, proxy: effProxy } : account;
     if (!effAccount.proxy && !(config.proxy?.upstream)) {
       return { ok: false, detail: '账号无代理且无一级出口——探测会走直连，请先绑代理' };
     }
-    const r = await probeAntigravityBan(effAccount);
-    // 解锁（onboarding）状态——控制面端点，封禁号也能查；失败不拖累封禁结论
-    const un = await probeAntigravityUnlock(effAccount).catch((e) => ({ state: 'unknown', detail: String(e.message || e).slice(0, 80) }));
+    /* 一次 refresh 喂两个探针——同任务内 access token 复用，省一发 ~3s 的链式隧道往返 */
+    const { refreshAccessToken, isRtRevokedError } = await import('./google/antigravity.js');
+    const tok = await refreshAccessToken(account.agy.refreshToken, effAccount).catch((e) => ({ ok: false, detail: String(e.message || e).slice(0, 160) }));
+    const at = tok?.ok ? tok.accessToken : '';
+    const un = await probeAntigravityUnlock(effAccount, { accessToken: at }).catch((e) => ({ state: 'unknown', detail: String(e.message || e).slice(0, 160) }));
+    const r = await probeAntigravityRequest(effAccount, { project: un.project || '', accessToken: at });
     const prev = getAccount(account.id)?.agy || {};
+    /* RT 被吊销 = 掉授权：打 agy.state='unauthorized'（伪状态 agy_unauthorized 可筛），
+       需重跑授权恢复；与 banned/clean 区分——这是凭证层失效不是封号 */
+    const rtDead = Boolean(tok?.rtRevoked) || isRtRevokedError(`${tok?.detail || ''} ${r.error || ''} ${r.detail || ''} ${un.detail || ''}`);
+    const verifyFail = /verify your account|validation_required|further action is required|verify=/i.test(`${r.error || ''} ${r.detail || ''}`);
+    const verified = Boolean(r.ok) || (un.state === 'unlocked' && !verifyFail);
+    const unEff = r.ok
+      ? { ...un, state: 'unlocked', detail: un.detail || 'generateContent 成功（视为已解锁）' }
+      : verifyFail
+        ? { ...un, state: 'eligible', detail: `请求仍要求验证: ${r.error || r.detail}` }
+        : un;
     await patchAccount(account.id, {
       agy: {
         ...prev,
-        state: r.state,
-        detail: r.detail,
+        state: rtDead ? 'unauthorized' : r.state || 'unknown',
+        detail: rtDead ? '授权已失效（refresh_token 被 Google 吊销）——需重新跑授权' : r.detail,
         checkedAt: r.checkedAt,
-        unlock: { state: un.state, tier: un.tier || '', project: un.project || '', region: un.region || '', detail: un.detail, checkedAt: un.checkedAt || Date.now() }
+        requestProbe: r,
+        shell: verified
+          ? { state: 'clean', detail: '反重力已解锁（云验证视为通过）', checkedAt: Date.now() }
+          : prev.shell,
+        unlock: { state: unEff.state || 'unknown', tier: unEff.tier || '', project: unEff.project || '', region: unEff.region || '', detail: unEff.detail || '', checkedAt: unEff.checkedAt || Date.now() }
       }
     });
-    await addHistory(account.id, { action: 'agprobe', ok: r.state !== 'unknown', detail: `${r.state}: ${r.detail} | 解锁=${un.state}: ${un.detail}` });
-    // 探测结论本身就有信息量：unknown 也视为"执行成功"（不是动作失败，是证据不足）
-    return { ok: true, state: r.state, unlock: un.state, detail: r.detail, unlockDetail: un.detail };
+    await addHistory(account.id, { action: 'agprobe', ok: r.ok, detail: `${r.state || 'unknown'}: ${r.detail} | 解锁=${unEff.state || 'unknown'}: ${unEff.detail || ''}` });
+    return { ok: r.ok, state: r.state || 'unknown', unlock: unEff.state || 'unknown', detail: r.detail, unlockDetail: unEff.detail || '', probe: r };
+  }
+
+  /** 反重力额度查询：retrieveUserQuotaSummary（分组 5h/周窗口）+ retrieveUserQuota（按模型）。
+      纯 Node 链式调用，进并行池；落盘 agy.quota 供行内提示与抽屉明细。 */
+  async doAgQuota(account) {
+    if (!account?.agy?.refreshToken) {
+      return { ok: false, detail: '未授权：先跑 agauth 拿 refresh token' };
+    }
+    const effProxy = effectiveProxyOf(account);
+    const effAccount = !account.proxy && effProxy ? { ...account, proxy: effProxy } : account;
+    if (!effAccount.proxy && !(config.proxy?.upstream)) {
+      return { ok: false, detail: '账号无代理且无一级出口——探测会走直连，请先绑代理' };
+    }
+    const { probeAntigravityQuota, isRtRevokedError } = await import('./google/antigravity.js');
+    const r = await probeAntigravityQuota(effAccount);
+    const prev = getAccount(account.id)?.agy || {};
+    const rtDead = isRtRevokedError(r.detail);
+    await patchAccount(account.id, {
+      agy: {
+        ...prev,
+        quota: r,
+        ...(rtDead ? { state: 'unauthorized', detail: '授权已失效（refresh_token 被 Google 吊销）——需重新跑授权' } : {})
+      }
+    });
+    await addHistory(account.id, { action: 'agyquota', ok: r.ok, detail: r.detail });
+    return { ok: r.ok, detail: r.detail, quota: r };
+  }
+
+  /** 解锁GCP：必须先有反重力 RT；先探测，只有验证门/未解锁才走 Cloud Shell/QR；人工确认后最多复核探测 3 次。 */
+  async doGcpUnlock(account) {
+    if (!account?.agy?.refreshToken) {
+      return { ok: false, detail: '未授权：先跑反重力授权（agauth）拿 refresh token' };
+    }
+    /* 已解锁快跳（2026-12-10 用户裁决）：批量勾选混进已解锁号时直接返回成功，
+       不打探测、不开窗。但处于验证流程中的状态（qr_failed/probe_failed 等）不跳——
+       那说明上次没走完，允许重跑复核。 */
+    const agy = account.agy || {};
+    const shellSt = agy.shell?.state || '';
+    const inVerifyFlow = ['verify', 'manual_qr', 'manual_checking', 'manual_confirmed', 'qr_failed', 'probe_failed', 'sms_failed'].includes(shellSt);
+    const proven = agy.unlock?.state === 'unlocked' || agy.requestProbe?.ok === true;
+    if (proven && !inVerifyFlow) {
+      const detail = `已解锁，跳过（unlock=${agy.unlock?.state || '-'}${agy.requestProbe?.ok ? ' · 最近探测成功' : ''}）`;
+      await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
+      return { ok: true, state: 'clean', detail, keepOpen: false };
+    }
+    const initialShellState = getAccount(account.id)?.agy?.shell?.state || '';
+    const first = initialShellState === 'manual_confirmed' ? null : await this.doAgProbe(account);
+    if (first?.ok) {
+      const detail = `无需解锁：${first.detail} | 解锁=${first.unlock || 'unknown'}: ${first.unlockDetail || ''}`;
+      await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
+      return { ok: true, state: first.state || 'clean', detail, probe: first, keepOpen: false };
+    }
+    const evidence = `${first?.detail || ''} ${first?.probe?.error || ''}`.toLowerCase();
+    const shellState = getAccount(account.id)?.agy?.shell?.state || '';
+    const needsVerify =
+      /verify your account|validation_required|further action is required|verify=/.test(evidence) ||
+      first?.unlock === 'eligible' ||
+      ['verify', 'manual_qr', 'manual_checking', 'manual_confirmed', 'qr_failed', 'sms_failed'].includes(shellState);
+    if (!needsVerify) {
+      const detail = `探测失败但未见验证门（${first?.detail || '未知错误'}） | 解锁=${first?.unlock || 'unknown'}: ${first?.unlockDetail || ''}`;
+      await addHistory(account.id, { action: 'gcpunlock', ok: false, detail });
+      return { ok: false, state: first?.state || 'unknown', detail, probe: first, keepOpen: false };
+    }
+
+    const shell = shellState === 'manual_confirmed'
+      ? { ok: false, state: 'manual_confirmed', detail: '沿用人工确认结果，直接复核探测', keepOpen: true, manual: true }
+      : await this.doShellUnlock(account);
+    const confirmed = Boolean(shell?.ok) || ['clean', 'manual_confirmed'].includes(shell?.state);
+    if (!confirmed) {
+      const detail = shell?.detail || 'Cloud Shell 未执行';
+      await addHistory(account.id, { action: 'gcpunlock', ok: false, detail });
+      return {
+        ok: false,
+        state: shell?.state || 'unknown',
+        detail,
+        keepOpen: shell?.keepOpen !== false,
+        manual: Boolean(shell?.manual),
+        shell,
+        probe: first
+      };
+    }
+
+    const probes = [];
+    let probe = null;
+    // 验证刚过 Google 侧生效有延迟：首探测前等 5s，每次失败后也等 5s 再探
+    await sleep(5000);
+    for (let i = 1; i <= 3; i++) {
+      probe = await this.doAgProbe(account);
+      probes.push(probe);
+      if (probe?.ok) break;
+      if (i < 3) await sleep(5000);
+    }
+    if (!probe?.ok) {
+      const probeError = probe?.detail || probe?.probe?.error || '未知错误';
+      /* 最终复核（2026-12-11 用户裁决）：3 连探测失败≠锁定——探测面本身会误报。
+         重拉一次 gcp 验证门做权威判定：shell 页不再弹 Verify（判 clean）= 已解锁；
+         再弹 QR = 真锁（操作者可在扫码台当场再扫一轮）。 */
+      const retry = await this.doShellUnlock(account);
+      if (retry?.ok || retry?.state === 'clean') {
+        const detail = `复核探测 3 连败，重拉验证门未再弹 QR（shell 转 clean）→ 判已解锁 | ${retry?.detail || ''}`;
+        await this.markShellState(account, 'clean', detail, 'auto').catch(() => {});
+        await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
+        return {
+          ok: true, state: 'clean', detail,
+          keepOpen: retry?.keepOpen !== false,
+          shell: retry, probe, probeAttempts: probes
+        };
+      }
+      if (retry?.state === 'manual_confirmed') {
+        /* 兜底门又弹了 QR 且操作者已扫完——不判负，回 manual_confirmed 交下次复核 */
+        const detail = `复核探测 3 连败，重拉验证仍弹 QR——人工已再次确认扫码，待复核`;
+        await addHistory(account.id, { action: 'gcpunlock', ok: false, detail });
+        return {
+          ok: false, state: 'manual_confirmed', detail,
+          keepOpen: retry?.keepOpen !== false,
+          manual: true, shell: retry, probe, probeAttempts: probes
+        };
+      }
+      const retryState = retry?.state || 'unknown';
+      const detail = `复核探测 3 连败，重拉验证${retryState === 'qr_failed' ? '再弹 QR 仍未通过' : `未通过（${retryState}）`}：${retry?.detail || probeError}`;
+      const prev = getAccount(account.id)?.agy || {};
+      await patchAccount(account.id, {
+        agy: {
+          ...prev,
+          shell: {
+            /* TOS 禁用按真身落盘，其余终局负向统一 probe_failed */
+            state: retryState === 'disabled' ? 'disabled' : 'probe_failed',
+            detail,
+            checkedAt: Date.now(),
+            source: 'auto'
+          }
+        }
+      });
+      await addHistory(account.id, { action: 'gcpunlock', ok: false, detail });
+      return {
+        ok: false,
+        state: retryState === 'disabled' ? 'disabled' : 'probe_failed',
+        detail,
+        keepOpen: retry?.keepOpen !== false,
+        manual: Boolean(retry?.manual),
+        shell: retry,
+        probe,
+        probeAttempts: probes
+      };
+    }
+
+    const detail = `${shell?.detail || '验证已确认'} | 复核探测通过（${probes.length}/3）：${probe?.detail || '请求成功'}${probe?.unlockDetail ? ` | 解锁=${probe.unlock || 'unknown'}: ${probe.unlockDetail}` : ''}`;
+    await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
+    return {
+      ok: true,
+      state: probe?.state || shell?.state || 'clean',
+      detail,
+      keepOpen: shell?.keepOpen !== false,
+      manual: Boolean(shell?.manual),
+      shell,
+      probe,
+      probeAttempts: probes
+    };
   }
 
   /**
@@ -1750,7 +2231,7 @@ export class Runner {
    * shell.cloud.google.com 判三态——disabled(Google 云服务级 TOS 封禁)
    * / verify(风控待验证，即"未解锁"的弹验证门) / clean(正常)。
    * 与反重力封禁是不同旗标但强相关（TOS 旗标常覆盖多个消费者云服务）；
-   * 判不出 onboarding 状态——那是 loadCodeAssist 的职权（agprobe）。
+   * 判不出 onboarding 状态——loadCodeAssist 有独立探针函数但当前动作未挂 UI。
    * 子号走容器窗 + authuser 寻址；母号/独立号走自己的窗。
    */
   async doCloudCheck(account) {
@@ -1817,6 +2298,7 @@ export class Runner {
        公开 API 恒定 403）——授权前置失去依据，恢复任意时刻可跑 */
     const { session, opened } = await this.ensureSession(account, 'shellunlock');
     const keepAlive = true;
+    let gateTab = null;
     try {
       const target = this.resolveSessionTarget(account);
       let url = 'https://shell.cloud.google.com/?hl=en';
@@ -1837,7 +2319,12 @@ export class Runner {
          压根没有 SMS 选项可点（这就是「武装成功也过不去」的真正断点）。 */
       /* 人工扫码模式：绝不武装移动 UA——服务端按首请求身份分发分支，
          移动 UA 直发 SMS/selection 跳过 QR（本次事故根因），桌面 UA 才发 QR */
-      const page = await this.workPage(session, !opened);
+      /* 池容器并行（2026-12-10）：同池多号并发 shellunlock 各拿独立 gate tab——
+         workPage 在窗口已开时会回落到共享 session.page，多号同导航互踩。 */
+      const page = target.container
+        ? await session.context.newPage().catch(() => session.page)
+        : await this.workPage(session, !opened);
+      gateTab = target.container && page !== session.page ? page : null;
       await session.context.__mobileUaApply?.(page)?.catch?.(() => {});
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
       /* ToS/provisioning 阶段文案噪声大，等终态门出现。
@@ -1846,6 +2333,7 @@ export class Runner {
          必须先推进流程再等终态，绝不能在这些中间态上宣布「已解锁」。 */
       let verified = false;
       let gatePages = null;
+      let gateTls = null;
       let pushedStart = false;
       for (let i = 0; i < 14 && !verified; i++) {
         await sleep(5000);
@@ -1854,6 +2342,7 @@ export class Runner {
         const vb = page.locator('button:has-text("Verify"), [role="button"]:has-text("Verify"), a:has-text("Verify")').first();
         if (await vb.isVisible({ timeout: 1200 }).catch(() => false)) {
           gatePages = new Set(session.context.pages());
+          gateTls = new Set(session.context.pages().map((p) => p.url().match(/[?&]TL=([^&]+)/)?.[1]).filter(Boolean));
           await vb.click().catch(() => {});
           verified = true;
           break;
@@ -1910,71 +2399,313 @@ export class Runner {
          consent SPA 化后 rid 无公开提取面，自动化追不上。QR 页出现即停手，
          用户手动扫码完成验证，浏览器保持常开。 */
       logger.step('  Verify 已点，等挑战 tab…');
-      const chPage = await waitChallengeTab(session.context, { excludePages: gatePages, timeoutMs: 30000 });
+      const chPage = await waitChallengeTab(session.context, { excludePages: gatePages, preTls: gateTls, timeoutMs: 30000 });
       if (!chPage) return { ok: false, state: 'unknown', detail: 'Verify 后未出现验证挑战页', keepOpen: keepAlive };
-      /* QR 保鲜循环（2026-12-10 用户裁决）：截图存证 + 每 ~3min 重走 verify 拿新 QR。
-         关键纪律：不刷新 QR 页（无效——QR 绑定一次性挑战会话，刷新不出来新的），
-         要刷新 shell verify 页重新点 Verify 签发全新挑战。 */
+      /* QR 保鲜循环：截图存证 + 每 ~3min 重走 verify 拿新 QR。
+         不刷新 QR 页（QR 绑定一次性挑战会话），最多换新 3 次；最后一次同样等满有效期。
+         人工在独立 /qr/:id 页确认后，状态转 manual_confirmed，由 gcpunlock 立刻复核探测。 */
       const fs = await import('node:fs');
       const path = await import('node:path');
       const qrDir = path.join(process.cwd(), 'data', 'qr');
       fs.mkdirSync(qrDir, { recursive: true });
       const qrPath = path.join(qrDir, `${account.id}.png`);
+      /* 抠 QR 元素，不做整页截图（2026-12-11 白图事故）：挑战 tab 刚弹出时页面还在渲染，
+         整页截图抓到 984×905 纯白 PNG。先等 ≥80px 的 img/canvas 出现、优先取
+         BarcodeDetector 能解出 payload 的那张，然后直接「抠」：canvas→toDataURL /
+         img→data: 或页内 fetch 原图；拿不到原图就元素截图，最后才退回整页截图。
+         payload（g.co/verify 链接）顺带返回——手机打不开图时直接开链接等效扫码。 */
       const shot = async (pg) => {
-        await pg.screenshot({ path: qrPath }).catch((e) => logger.dim(`  QR 截图失败: ${e.message}`));
+        /* 先删旧图：换新期间 qr-status 报 hasQr=false，/qr 页翻成转圈加载，
+           不留着旧码让人误扫。 */
+        fs.unlink(qrPath, () => {});
+        let grab = null;
+        for (let i = 0; i < 15; i++) {
+          grab = await pg.evaluate(async () => {
+            const els = [...document.querySelectorAll('img, canvas')]
+              .filter((el) => (el.clientWidth || el.width || 0) >= 80 && (el.clientHeight || el.height || 0) >= 80)
+              .sort((a, b) => (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight));
+            if (!els.length) return null;
+            let best = els[0];
+            let payload = '';
+            if ('BarcodeDetector' in window) {
+              try {
+                const det = new BarcodeDetector({ formats: ['qr_code'] });
+                for (const el of els.slice(0, 5)) {
+                  try {
+                    const c = document.createElement('canvas');
+                    c.width = el.naturalWidth || el.width || el.clientWidth || 300;
+                    c.height = el.naturalHeight || el.height || el.clientHeight || 300;
+                    const x = c.getContext('2d');
+                    x.fillStyle = '#fff';
+                    x.fillRect(0, 0, c.width, c.height);
+                    x.drawImage(el, 0, 0, c.width, c.height);
+                    const codes = await det.detect(c);
+                    if (codes?.length && codes[0].rawValue) { best = el; payload = codes[0].rawValue; break; }
+                  } catch { /* 单元素失败继续 */ }
+                }
+              } catch { /* BarcodeDetector 不可用 */ }
+            }
+            best.setAttribute('data-foogle-qr', '1');
+            if (best.tagName === 'CANVAS') {
+              try { return { data: best.toDataURL('image/png'), mime: 'image/png', payload }; } catch { /* 继续走 src/元素截图 */ }
+            }
+            const src = best.currentSrc || best.src || '';
+            if (src.startsWith('data:image')) return { data: src, mime: (src.match(/^data:([^;]+)/) || [])[1] || 'image/png', payload };
+            if (/^(https?:|blob:)/.test(src)) {
+              try {
+                const r = await fetch(src, { credentials: 'include' });
+                const b = await r.blob();
+                const u8 = new Uint8Array(await b.arrayBuffer());
+                let bin = '';
+                for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+                return { data: `data:${b.type || 'image/png'};base64,${btoa(bin)}`, mime: b.type || 'image/png', payload };
+              } catch { /* 原图 fetch 失败走元素截图 */ }
+            }
+            return { element: true, payload };
+          }).catch(() => null);
+          if (grab) break;
+          await sleep(1000);
+        }
+        if (grab?.data) {
+          fs.writeFileSync(qrPath, Buffer.from(grab.data.split(',')[1] || '', 'base64'));
+        } else {
+          const el = await pg.$('[data-foogle-qr="1"]').catch(() => null);
+          if (el) await el.screenshot({ path: qrPath }).catch((e) => logger.dim(`  QR 元素截图失败: ${e.message}`));
+          else await pg.screenshot({ path: qrPath }).catch((e) => logger.dim(`  QR 截图失败: ${e.message}`));
+        }
+        return { qrUrl: grab?.payload || '', mime: grab?.mime || 'image/png' };
       };
-      await chPage.bringToFront().catch(() => {});
-      await shot(chPage);
-      logger.warn(`  [${account.email}] QR 已截图，面板可见——请扫码；3 分钟保鲜循环启动`);
-      await this.markShellState(account, 'manual_qr', 'QR 挑战页已截图（面板可看），保鲜循环中', 'auto').catch(() => {});
-      const detail = 'QR 挑战页已截图——请在面板查看并扫码，每 3 分钟自动换新';
-      await addHistory(account.id, { action: 'shellunlock', ok: false, detail });
-
-      /* 保鲜循环：最多 10 轮（~30min 人工窗口）。每轮刷新 shell 页重走 verify。
-         终止条件：shell 页变 clean（用户扫完码过了验证）或 verify 门消失。 */
       const gatePage = page;
       let curCh = chPage;
-      for (let round = 1; round <= 10; round++) {
-        await sleep(170000); // 略低于 3min 有效期，留签发余量
-        /* 人工确认联动：面板点了「已扫完/终止」状态就不再是 manual_qr——停轮收工 */
-        const cur = getAccount(account.id);
-        if (cur?.agy?.shell?.state !== 'manual_qr') {
-          logger.dim('  人工已确认结果，保鲜循环收工');
-          return { ok: cur?.agy?.shell?.state === 'clean', state: cur?.agy?.shell?.state || 'manual_qr', detail: '人工确认闭环', keepOpen: true };
+      let refreshCount = 0;
+      const setManualQr = async (detail, extra = {}) => {
+        /* markShellState 重建 shell 对象会丢 scanOwner——扫码归属是认领者写进库里的，
+           换新 QR 不能把它冲掉（复核通过时靠它记 qrStats）。 */
+        const prevSh = getAccount(account.id)?.agy?.shell || {};
+        await this.markShellState(account, 'manual_qr', detail, 'auto', {
+          refresh: refreshCount,
+          refreshLimit: QR_REFRESH_LIMIT,
+          ...(prevSh.scanOwner ? { scanOwner: prevSh.scanOwner } : {}),
+          ...extra
+        }).catch(() => {});
+        // 产码即入队：扫码台页面据 /api/qr-queue 消费
+        this.qrPush(account.id);
+      };
+      const closeChallenge = async () => {
+        if (curCh && !curCh.isClosed()) await curCh.close().catch(() => {});
+      };
+      const finishClean = async (detail) => {
+        logger.step(`  [${account.email}] ${detail}`);
+        await this.markShellState(account, 'clean', detail, 'auto').catch(() => {});
+        await addHistory(account.id, { action: 'shellunlock', ok: true, detail });
+        fs.unlink(qrPath, () => {});
+        await closeChallenge();
+        return { ok: true, state: 'clean', detail, keepOpen: keepAlive };
+      };
+      const finishFailed = async (state, detail) => {
+        await this.markShellState(account, state, detail, 'auto').catch(() => {});
+        await addHistory(account.id, { action: 'shellunlock', ok: false, detail });
+        fs.unlink(qrPath, () => {});
+        await closeChallenge();
+        return { ok: false, state, detail, keepOpen: keepAlive, manual: true };
+      };
+      /* 点 Verify 门拉新挑战页 + 抠新 QR + 回 manual_qr。换新统一出口：
+         手动「换一张」与扫码复核判失败共用（2026-12-12）。 */
+      const regenQr = async (reason) => {
+        const vb = gatePage.locator('button:has-text("Verify"), [role="button"]:has-text("Verify"), a:has-text("Verify")').first();
+        if (!(await vb.isVisible().catch(() => false))) {
+          return { ok: false, error: 'verify 门未再现，无法继续换新 QR' };
         }
-        try {
-          if (curCh && !curCh.isClosed()) await curCh.close().catch(() => {});
+        const beforeTls = new Set(session.context.pages().map((p) => p.url().match(/[?&]TL=([^&]+)/)?.[1]).filter(Boolean));
+        /* 快照现存挑战 tab：换新 waitChallengeTab 缺 excludePages 时会把仍开着的
+           旧 curCh（或池里别号的挑战页）当新鲜页秒返回，随后被 closeChallenge
+           关掉→对着死页抠图永不出新 QR（/qrc 卡片一直转圈，实证「点了换新没反应」）。 */
+        const staleTabs = new Set(session.context.pages().filter((p) => /challenge\/iap|uplevelingstep/.test(p.url())));
+        await vb.click().catch(() => {});
+        const fresh = await waitChallengeTab(session.context, { excludePages: staleTabs, preTls: beforeTls, timeoutMs: 20000 });
+        if (!fresh) return { ok: false, error: '未拿到新的验证挑战页' };
+        /* Verify 复用旧 tab 重开挑战时 fresh===curCh——别把自己关掉 */
+        if (fresh !== curCh) await closeChallenge();
+        curCh = fresh;
+        refreshCount += 1;
+        await curCh.bringToFront().catch(() => {});
+        const freshQr = await shot(curCh);
+        logger.dim(`  QR 已换新（${refreshCount}/${QR_REFRESH_LIMIT}）${reason ? ` ${reason}` : ''}`);
+        await setManualQr(`QR 已换新 ${refreshCount}/${QR_REFRESH_LIMIT}——请继续扫码`, { qrUrl: freshQr.qrUrl, qrMime: freshQr.mime });
+        return { ok: true };
+      };
+      /* 扫码信号判定（2026-12-12 用户裁决）：成功判断以挑战页状态变化为准。
+         unlock 文案 "unlocking" = 手机侧已扫成功，免人工确认。 */
+      const waitForManual = async () => {
+        /* 无倒计时、无自动换新——手动「换一张」打 refreshRequested 旗标立即响应，
+           其余时间一直等到页面信号或人工动作为止。 */
+        let chBase = '';
+        while (true) {
+          const sh = getAccount(account.id)?.agy?.shell || {};
+          if (sh.state !== 'manual_qr') return sh.state || '';
+          if (gatePage?.isClosed?.()) return 'browser_closed';
+          if (curCh?.isClosed?.()) return 'scan_closed';
+          const u = curCh.url();
+          if (!chBase) chBase = u;
+          else if (u && u !== chBase && !u.startsWith('about:')) {
+            chBase = u;
+            return 'scan_nav';
+          }
+          const ct = await pageText(curCh).catch(() => '');
+          if (/unlocking/i.test(ct)) return 'scan_unlocking';
+          if (sh.refreshRequested) return 'refresh_now';
+          await sleep(1500);
+        }
+      };
+      /* 扫码确认复核（2026-12-12 用户裁决）：任何确认信号（人工点击/页面自跳/unlocking/
+         挑战页被关）都不直达 manual_confirmed——先复核挑战页+gate 页：
+           ① 人工确认(manual_checking)：等 ~10s 看挑战页变化（跳走/关闭/unlocking）；
+              无变化 → 主动重新拉起 gcp QR 页（重载 gate）
+           ② 终判看 gate 的 Verify 按钮：Verify 再现 = 解锁失败 → 顺手刷新新 QR 回 manual_qr；
+              Verify 不再现 = gcp shell 已解锁 → 记扫码归属 → manual_confirmed → 探测复核接力
+         返回 'confirmed' | 'retry' | 'aborted' | {state,...}（finishFailed 终态结果） */
+      const confirmScanned = async (origin) => {
+        const who = origin === 'manual_checking' ? '人工确认扫码' : `扫码信号(${origin === 'scan_unlocking' ? 'unlocking 文案' : origin === 'scan_closed' ? '验证页关闭' : '验证页跳转'})`;
+        /* 复核态即刻落库——/qrc 卡片与 /qr/:id 页靠 manual_checking 给出「系统正在复核」反馈；
+           否则自动信号复核的 ~20s 窗口里扫码侧仍是陈旧「等待扫码」（2026-12-14 反馈断点修复）。 */
+        const prevSh = getAccount(account.id)?.agy?.shell || {};
+        await this.markShellState(account, 'manual_checking', `${who}：复核挑战页与验证门…`, origin === 'manual_checking' ? 'manual' : 'auto', {
+          refresh: refreshCount,
+          refreshLimit: QR_REFRESH_LIMIT,
+          ...(prevSh.scanOwner ? { scanOwner: prevSh.scanOwner } : {})
+        }).catch(() => {});
+        /* ① 观察窗：人工点击给 ~10s 看挑战页推进；自动信号本身即变化免等 */
+        if (origin === 'manual_checking') {
+          const dl = Date.now() + 10_000;
+          const base = curCh && !curCh.isClosed() ? curCh.url() : '';
+          let observed = false;
+          while (Date.now() < dl && !observed) {
+            const st = getAccount(account.id)?.agy?.shell?.state || '';
+            if (st !== 'manual_checking' && st !== 'manual_qr') return 'aborted';
+            if (curCh?.isClosed?.()) { observed = true; break; }
+            const u = curCh?.url() || '';
+            if (base && u && u !== base && !u.startsWith('about:')) { observed = true; break; }
+            const ct = await pageText(curCh).catch(() => '');
+            if (/unlocking/i.test(ct)) { observed = true; break; }
+            await sleep(1200);
+          }
+        }
+        /* gate 重载拿实况——「无变化主动重拉 gcp QR 页」与「有变化读终态」都走这一步 */
+        if (!gatePage?.isClosed?.()) {
           await gatePage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-          await sleep(6000);
-          /* 用户扫完码 → shell 页变 clean → 收工 */
-          const txt = await pageText(gatePage).catch(() => '');
-          if (classifyCloudShellPage(gatePage.url(), txt) === 'clean') {
-            const okd = '扫码验证通过（保鲜循环检测到 shell 页转 clean）';
-            logger.step(`  [${account.email}] ${okd}`);
-            await this.markShellState(account, 'clean', okd, 'auto').catch(() => {});
-            await addHistory(account.id, { action: 'shellunlock', ok: true, detail: okd });
-            fs.unlink(qrPath, () => {});
-            return { ok: true, state: 'clean', detail: okd, keepOpen: true };
+          await sleep(4000);
+        }
+        /* ② 终判：Verify 按钮（页面过渡给 ~12s 缓冲） */
+        let verifySeen = false;
+        for (let i = 0; i < 4 && !verifySeen; i++) {
+          /* 复核途中被外部改态（终止/超时清扫）→ 放弃复核交给外层终态分支 */
+          const st = getAccount(account.id)?.agy?.shell?.state || '';
+          if (st !== 'manual_checking' && st !== 'manual_qr') return 'aborted';
+          if (gatePage?.isClosed?.()) {
+            return finishFailed('qr_failed', '浏览器或验证页面已被关闭，QR 流程结束');
           }
           const vb = gatePage.locator('button:has-text("Verify"), [role="button"]:has-text("Verify"), a:has-text("Verify")').first();
-          if (!(await vb.isVisible().catch(() => false))) {
-            logger.dim('  verify 门未再现（可能已在验证中/已过期），停轮');
-            break;
+          verifySeen = await vb.isVisible().catch(() => false);
+          if (verifySeen) break;
+          const cls = classifyCloudShellPage(gatePage.url(), await pageText(gatePage).catch(() => ''));
+          if (cls === 'disabled') return finishFailed('disabled', 'Google 云服务 TOS 禁用（扫码复核时检出）');
+          if (cls === 'clean') break;
+          await sleep(3000);
+        }
+        if (verifySeen) {
+          /* Verify 还在 = 解锁失败：顺手刷新出新 QR 回等待位 */
+          if (refreshCount >= QR_REFRESH_LIMIT) {
+            return finishFailed('qr_failed', `扫码后 Verify 门仍在（已换新 ${QR_REFRESH_LIMIT} 次），自动结束`);
           }
-          const beforeTls = new Set(session.context.pages().map((p) => p.url().match(/[?&]TL=([^&]+)/)?.[1]).filter(Boolean));
-          await vb.click().catch(() => {});
-          const fresh = await waitChallengeTab(session.context, { preTls: beforeTls, timeoutMs: 20000 });
-          if (!fresh) { logger.dim(`  第${round}轮未拿到新挑战 tab，停轮`); break; }
-          curCh = fresh;
-          await curCh.bringToFront().catch(() => {});
-          await sleep(2500);
-          await shot(curCh);
-          logger.dim(`  第${round}轮 QR 已换新（${round + 1}/10）`);
+          fs.unlink(qrPath, () => {});
+          const r = await regenQr(`${who}但 Verify 门仍在——判解锁失败`);
+          if (!r.ok) return finishFailed('qr_failed', `扫码复核后换新失败：${r.error}`);
+          await addHistory(account.id, { action: 'shellunlock', ok: false, detail: `${who}复核：Verify 门仍在，解锁失败，已换新 QR` });
+          return 'retry';
+        }
+        /* Verify 不再现 = 已解锁 → 记扫码归属 → manual_confirmed → 探测复核接力 */
+        const owner = String(getAccount(account.id)?.agy?.shell?.scanOwner || '').slice(0, 64);
+        if (owner) await recordQrScan(owner, { accountId: account.id, email: account.email }).catch(() => {});
+        const detail = `${who}：复核通过（Verify 门未再现）${owner ? ` · 操作员 ${owner}` : ''}，等待探测复核`;
+        await this.markShellState(account, 'manual_confirmed', detail, 'auto').catch(() => {});
+        await addHistory(account.id, { action: 'shellunlock', ok: true, detail });
+        fs.unlink(qrPath, () => {});
+        await closeChallenge();
+        try {
+          this.submit({ accountId: account.id, action: 'gcpunlock' });
         } catch (e) {
-          logger.dim(`  保鲜第${round}轮异常: ${String(e.message || e).slice(0, 80)}`);
+          if (e?.code !== 'DUPLICATE_JOB') throw e;
+        }
+        return 'confirmed';
+      };
+
+      await chPage.bringToFront().catch(() => {});
+      const firstQr = await shot(chPage);
+      logger.warn(`  [${account.email}] QR 已抠取，独立页 /qr/${account.id} 可扫；无自动换新，码失效手动「换一张」（上限 ${QR_REFRESH_LIMIT} 次）${firstQr.qrUrl ? '（payload 已存）' : ''}`);
+      /* 未决确认捎带：兜底 gcpunlock 重拉 QR 时，操作员可能已点过「已扫完」
+         （state=manual_checking）——别被 setManualQr 冲回 manual_qr 吃掉复核信号。 */
+      const pendingCheck = getAccount(account.id)?.agy?.shell?.state === 'manual_checking';
+      await setManualQr(`QR 挑战页已出图——打开 /qr/${account.id} 扫码，码失效点「换一张」`, { qrUrl: firstQr.qrUrl, qrMime: firstQr.mime });
+      if (pendingCheck) {
+        await this.markShellState(account, 'manual_checking', '已确认扫码，系统复核挑战页与验证门…', 'manual', {
+          refresh: refreshCount, refreshLimit: QR_REFRESH_LIMIT, qrUrl: firstQr.qrUrl, qrMime: firstQr.mime
+        }).catch(() => {});
+      }
+      await addHistory(account.id, { action: 'shellunlock', ok: false, detail: 'QR 已出图，等待人工扫码（手动换新）' });
+
+      while (true) {
+        const manualState = await waitForManual();
+        if (manualState === 'manual_confirmed') {
+          fs.unlink(qrPath, () => {});
+          await closeChallenge();
+          return { ok: false, state: 'manual_confirmed', detail: '人工已确认扫码，等待探测复核', keepOpen: keepAlive, manual: true };
+        }
+        if (manualState === 'clean') {
+          fs.unlink(qrPath, () => {});
+          await closeChallenge();
+          return { ok: true, state: 'clean', detail: '扫码验证通过', keepOpen: keepAlive };
+        }
+        if (manualState === 'browser_closed') {
+          return finishFailed('qr_failed', '浏览器或验证页面已被关闭，QR 流程结束');
+        }
+        /* 确认信号（人工/自动）一律先复核再判——unlocking/跳页/关tab/手动点击同路径 */
+        if (['manual_checking', 'scan_nav', 'scan_closed', 'scan_unlocking'].includes(manualState)) {
+          const verdict = await confirmScanned(manualState);
+          if (verdict === 'aborted' || verdict === 'retry') continue;
+          if (verdict === 'confirmed') {
+            return { ok: false, state: 'manual_confirmed', detail: '扫码复核通过，等待探测复核', keepOpen: keepAlive, manual: true };
+          }
+          return verdict; // finishFailed 终态结果
+        }
+        if (manualState && manualState !== 'refresh_now') {
+          fs.unlink(qrPath, () => {});
+          await closeChallenge();
+          return { ok: false, state: manualState, detail: `人工确认终止：${manualState}`, keepOpen: keepAlive, manual: true };
+        }
+
+        /* 手动「换一张」（refresh_now）：先复核 shell 页是否其实已转 clean，再换新。
+           先删旧图——/qr 页立刻翻成转圈加载，不留旧码让人误扫。 */
+        fs.unlink(qrPath, () => {});
+        await gatePage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+        await sleep(6000);
+        const gateText = await pageText(gatePage).catch(() => '');
+        if (classifyCloudShellPage(gatePage.url(), gateText) === 'clean') {
+          return finishClean('扫码验证通过（换新前复核检出 shell 页转 clean）');
+        }
+        if (refreshCount >= QR_REFRESH_LIMIT) {
+          return finishFailed('qr_failed', `QR 已换新 ${QR_REFRESH_LIMIT} 次仍未确认扫码，已自动结束`);
+        }
+        try {
+          const r = await regenQr('');
+          if (!r.ok) return finishFailed('qr_failed', `${r.error}，已自动结束`);
+        } catch (e) {
+          const msg = String(e.message || e);
+          const closed = /Target page, context or browser has been closed|has been closed|Target closed/i.test(msg);
+          return finishFailed('qr_failed', closed
+            ? '浏览器或验证页面已被关闭，QR 流程结束'
+            : `QR 换新异常：${msg.slice(0, 120)}`);
         }
       }
-      return { ok: false, state: 'manual_qr', detail: `${detail}（保鲜循环已结束，未完成扫码）`, keepOpen: true, manual: true };
 
       // 原绑定手机号验证检测：此类账号无法通过接码过 GCP 验证，直接跳过
       const chBound = detectBoundPhoneChallenge(chPage.url(), await pageText(chPage).catch(() => ''));
@@ -2013,15 +2744,17 @@ export class Runner {
     } finally {
       const { disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
       await disarmMobileUaRoute(session.context).catch(() => {});
+      // 池容器并行用的独立 gate tab：收尾关掉防 tab 堆积（共享 session.page 不关）
+      if (gateTab && !gateTab.isClosed()) await gateTab.close().catch(() => {});
       // 保持浏览器与子号容器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }
 
-  async markShellState(account, state, detail, source) {
+  async markShellState(account, state, detail, source, extra = {}) {
     const prev = getAccount(account.id)?.agy || {};
     await patchAccount(account.id, {
       ...(state === 'clean' ? { status: 'logged_in', statusDetail: detail, lastCheckAt: Date.now() } : {}),
-      agy: { ...prev, shell: { state, detail, checkedAt: Date.now(), ...(source ? { source } : {}) } }
+      agy: { ...prev, shell: { state, detail, checkedAt: Date.now(), ...(source ? { source } : {}), ...extra } }
     });
   }
 
@@ -2506,8 +3239,11 @@ export class Runner {
         }
       }
 
-      // 协议注入优先（2026-12-03 抓包逆向 SZ903d，gabouerfritz 实证进组）；失败回落 UI 驱动
-      const wp = await this.workPage(session, !opened);
+      // 协议注入优先（2026-12-03 抓包逆向 SZ903d，gabouerfritz 实证进组）；失败回落 UI 驱动。
+      // 池容器并行：容器目标一律开独立 tab——workPage 窗口已开时回落共享 session.page，多号同导航互踩
+      const wp = target.container
+        ? await session.context.newPage().catch(() => session.page)
+        : await this.workPage(session, !opened);
       if (wp && wp !== session.page) tempTab = wp;
       const au = authuser ?? 0;
       await wp.goto(`https://myaccount.google.com/u/${au}/family/pendinginvitations?hl=en`, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
@@ -2525,6 +3261,12 @@ export class Runner {
         inviteState = 'joined';
         await patchAccount(account.id, { inviteState, lastCheckAt: Date.now() });
         await setStatus(account.id, 'logged_in', `家庭邀请: ${r.detail}`);
+        /* 拉入即同步（2026-12-14 用户裁决）：子号进组后自动给母号跑 familysync+订阅复核，
+           成员名单/共享态/订阅立即新鲜——子号「共享·X」徽章不等下次母号登录侦察。
+           队列已有本母号 familysync 就跳过（批量接受会连发）。 */
+        if (masterId && !this.queue.some((j) => j.accountId === masterId && j.action === 'familysync')) {
+          this.submit({ accountId: masterId, action: 'familysync', params: { withSubscription: true } });
+        }
       } else if (r.state === 'rejected') {
         inviteState = 'rejected';
         await patchAccount(account.id, { inviteState, lastCheckAt: Date.now() });

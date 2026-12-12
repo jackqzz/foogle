@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import tls from 'node:tls';
 import { config } from '../config.js';
 import { parseProxy, chainTunnel } from '../proxy.js';
+import { effectiveProxyOf } from '../store.js';
 
 /* ---------------- OAuth 常量（官方 Antigravity 客户端，公开值） ---------------- */
 export const AGY_CLIENT_ID = ['1071006060591', 'tmhssin2h21lcre235vtolojh4g403ep'].join('-') + '.apps.googleusercontent.com';
@@ -37,9 +38,10 @@ const BAN_PROBE_ENDPOINTS = [
   'https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent',
   'https://cloudcode-pa.googleapis.com/v1internal:generateContent'
 ];
+const REQUEST_PROBE_ENDPOINTS = BAN_PROBE_ENDPOINTS;
 // 解锁检测：控制面端点（封禁号也回 200，可独立于封禁态查 onboarding）
 const UNLOCK_BASE = 'https://daily-cloudcode-pa.googleapis.com/v1internal:';
-const PROBE_MODEL = 'gemini-3.8-flash-low';
+const PROBE_MODEL = 'gemini-4h';
 // 官方 Antigravity Hub UA（2.36.0 / CL 1031268331，与 CPA 默认出口一致）
 const AGY_UA = 'antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64; cl=1031268331)';
 const X_GOOG_API_CLIENT = 'gl-go/1.25.3';
@@ -175,11 +177,20 @@ function bodyJson(head, body) {
   }
 }
 
+/** 无账号级 exit 时用一级 upstream 作单跳出口；两者都没有就明确报错，
+ * 不把 null 送进 chainTunnel 让它炸成难懂的 host 读取异常。 */
+function tunnelPlan(proxies) {
+  if (proxies?.exit) return { exit: proxies.exit, upstream: proxies.upstream || null };
+  if (proxies?.upstream) return { exit: proxies.upstream, upstream: null };
+  throw new Error('未配置可用代理出口');
+}
+
 /** 链式隧道发 JSON POST。proxies = {exit, upstream}（exit=账号二级代理，upstream=一级出口） */
 async function tunneledPost(host, path, headers, payload, proxies, timeoutMs = 15000) {
   let sock = null;
   try {
-    sock = await chainTunnel(proxies.exit, proxies.upstream || null, host, 443, timeoutMs);
+    const plan = tunnelPlan(proxies);
+    sock = await chainTunnel(plan.exit, plan.upstream, host, 443, timeoutMs);
     const stream = await new Promise((resolve, reject) => {
       const t = tls.connect({ socket: sock, servername: host }, () => resolve(t));
       t.once('error', (e) => reject(new Error(`TLS 失败: ${e.message}`)));
@@ -203,7 +214,8 @@ async function tunneledPost(host, path, headers, payload, proxies, timeoutMs = 1
 export async function tunneledGet(host, path, headers, proxies, timeoutMs = 15000) {
   let sock = null;
   try {
-    sock = await chainTunnel(proxies.exit, proxies.upstream || null, host, 443, timeoutMs);
+    const plan = tunnelPlan(proxies);
+    sock = await chainTunnel(plan.exit, plan.upstream, host, 443, timeoutMs);
     const stream = await new Promise((resolve, reject) => {
       const t = tls.connect({ socket: sock, servername: host }, () => resolve(t));
       t.once('error', (e) => reject(new Error(`TLS 失败: ${e.message}`)));
@@ -259,10 +271,11 @@ export async function verifyTokenEmail(accessToken, account, { timeoutMs = 12000
   return { ok: Boolean(email), status: r.status, email, error: r.error || null, ms: Date.now() - t0 };
 }
 
-/** 账号的链式代理上下文：exit=账号绑定代理，upstream=全局一级出口 */
+/** 账号的链式代理上下文：exit=实际账号出口（个人代理/池容器代理/旧母号代理），upstream=全局一级出口 */
 export function proxiesFor(account) {
   const upstream = config.proxy?.upstream ? parseProxy(config.proxy.upstream) : null;
-  const exit = account?.proxy ? parseProxy(account.proxy) : null;
+  const rawExit = effectiveProxyOf(account);
+  const exit = rawExit ? parseProxy(rawExit) : null;
   return { exit, upstream };
 }
 
@@ -299,6 +312,13 @@ export async function exchangeCode(code, account, { timeoutMs = 15000 } = {}) {
   };
 }
 
+/** refresh 响应里的「RT 已被吊销」信号——invalid_grant / unauthorized_client / revoked。
+ *  出现即代表 OAuth 授权整体失效（掉授权），不是瞬时网络错：调用方应给账号打
+ *  agy.state='unauthorized' 标记，需重跑授权才能恢复。 */
+export function isRtRevokedError(text) {
+  return /invalid_grant|unauthorized_client|token has been (expired|revoked)|revoked/i.test(String(text || ''));
+}
+
 export async function refreshAccessToken(refreshToken, account, { timeoutMs = 15000 } = {}) {
   const form = new URLSearchParams({
     client_id: AGY_CLIENT_ID,
@@ -316,9 +336,10 @@ export async function refreshAccessToken(refreshToken, account, { timeoutMs = 15
     timeoutMs
   );
   if (r.status !== 200 || !r.json?.access_token) {
-    return { ok: false, detail: `refresh 失败 HTTP ${r.status}: ${(r.text || r.body || '').slice(0, 160)}` };
+    const detail = `refresh 失败 HTTP ${r.status}: ${(r.text || r.body || '').slice(0, 500)}`;
+    return { ok: false, status: r.status, detail, rtRevoked: isRtRevokedError(r.text || r.body || '') };
   }
-  return { ok: true, accessToken: r.json.access_token, expiresIn: r.json.expires_in || 3600 };
+  return { ok: true, status: r.status, accessToken: r.json.access_token, expiresIn: r.json.expires_in || 3600 };
 }
 
 /* ---------------- 封禁探针 ---------------- */
@@ -348,6 +369,8 @@ export function classifyProbeResponse(status, body) {
   if (status >= 200 && status < 300) {
     return body.includes('"candidates"') ? 'clean' : 'unknown';
   }
+  // 429 限流/配额耗尽 = 请求过了鉴权到达数据面——链路本身是通的，非封禁/未验证
+  if (status === 429) return 'clean';
   if (status !== 403) return 'unknown';
   const t = String(body || '').toLowerCase();
   // 验证挑战不是封禁（待用户补验证）
@@ -384,7 +407,7 @@ export async function probeAntigravityBan(account, { timeoutMs = 18000 } = {}) {
       const r = await tunneledPost(u.hostname, u.pathname, headers, payload, proxiesFor(account), timeoutMs);
       const state = classifyProbeResponse(r.status, r.text || r.body || '');
       if (state === 'clean') {
-        return { state: 'clean', detail: `推理端点 2xx（${u.hostname}），未被 TOS 封禁`, checkedAt: Date.now() };
+        return { state: 'clean', detail: `推理端点 ${r.status === 429 ? '429 配额耗尽' : '2xx'}（${u.hostname}），未被 TOS 封禁`, checkedAt: Date.now() };
       }
       if (state === 'banned') {
         const snippet = (r.json?.error?.message || r.text || r.body || '').slice(0, 140);
@@ -396,6 +419,125 @@ export async function probeAntigravityBan(account, { timeoutMs = 18000 } = {}) {
     }
   }
   return { state: 'unknown', detail: `两个端点都无结论: ${lastDetail}`, checkedAt: Date.now() };
+}
+
+/* ---------------- 请求连通探测（授权账号专属） ---------------- */
+function apiErrorMessage(json, text) {
+  const raw = json?.error?.message || json?.error?.status || json?.message || text || '';
+  return String(raw).replace(/\s+/g, ' ').trim().slice(0, 500);
+}
+
+/** refresh → access → 最小推理请求；ok=请求真正打通，state 保留 clean/banned/unknown 分类。
+ *  返回 {ok,state,stage,status,ms,error,detail,attempts,checkedAt}；attempts 保留逐步证据。 */
+export async function probeAntigravityRequest(account, { timeoutMs = 18000, project = '', accessToken = '', refresh = refreshAccessToken, post = tunneledPost } = {}) {
+  const checkedAt = Date.now();
+  const rt = account?.agy?.refreshToken;
+  if (!rt && !accessToken) {
+    return {
+      ok: false,
+      stage: 'auth',
+      status: 0,
+      ms: 0,
+      error: '未授权：先跑 agauth 拿 refresh token',
+      detail: '未授权：先跑 agauth 拿 refresh token',
+      attempts: [],
+      checkedAt
+    };
+  }
+
+  const t0 = Date.now();
+  const attempts = [];
+  const tRefresh = Date.now();
+  let tok;
+  try {
+    tok = accessToken ? { ok: true, accessToken } : await refresh(rt, account, { timeoutMs });
+  } catch (e) {
+    const error = String(e.message || e).slice(0, 240);
+    attempts.push({ step: 'refresh', status: 0, ms: Date.now() - tRefresh, ok: false, error });
+    return {
+      ok: false,
+      stage: 'refresh',
+      status: 0,
+      ms: Date.now() - t0,
+      error,
+      detail: `refresh 连接异常: ${error}`,
+      attempts,
+      checkedAt
+    };
+  }
+  attempts.push({
+    step: 'refresh',
+    status: tok?.status || (tok?.ok ? 200 : 0),
+    ms: Date.now() - tRefresh,
+    ok: Boolean(tok?.ok),
+    error: tok?.ok ? '' : String(tok?.detail || 'refresh 失败').slice(0, 240)
+  });
+  if (!tok?.ok) {
+    const error = attempts[0].error || 'refresh 失败';
+    return {
+      ok: false,
+      stage: 'refresh',
+      status: attempts[0].status || 0,
+      ms: Date.now() - t0,
+      error,
+      detail: `refresh 失败: ${error}`,
+      attempts,
+      checkedAt
+    };
+  }
+
+  const headers = {
+    Authorization: `Bearer ${tok.accessToken}`,
+    'Content-Type': 'application/json',
+    'User-Agent': AGY_UA,
+    'X-Goog-Api-Client': X_GOOG_API_CLIENT
+  };
+  const payload = buildProbePayload();
+  if (project) payload.project = String(project);
+  for (const ep of REQUEST_PROBE_ENDPOINTS) {
+    const u = new URL(ep);
+    const started = Date.now();
+    let rec;
+    try {
+      const r = await post(u.hostname, u.pathname, headers, payload, proxiesFor(account), timeoutMs);
+      const body = r.text || r.body || '';
+      const classification = classifyProbeResponse(r.status, body);
+      const ok = classification === 'clean';
+      const error = ok
+        ? ''
+        : `HTTP ${r.status}${apiErrorMessage(r.json, body) ? `: ${apiErrorMessage(r.json, body)}` : ''}`;
+      rec = { step: 'generateContent', endpoint: u.hostname, status: r.status, ms: Date.now() - started, ok, classification, error };
+    } catch (e) {
+      rec = { step: 'generateContent', endpoint: u.hostname, status: 0, ms: Date.now() - started, ok: false, classification: 'unknown', error: String(e.message || e).slice(0, 240) };
+    }
+    attempts.push(rec);
+    if (rec.ok) {
+      return {
+        ok: true,
+        state: 'clean',
+        stage: 'generateContent',
+        status: rec.status,
+        ms: Date.now() - t0,
+        error: '',
+        detail: `请求成功（${rec.endpoint} HTTP ${rec.status}${rec.status === 429 ? ' 配额耗尽' : ''} · ${rec.ms}ms）`,
+        attempts,
+        checkedAt
+      };
+    }
+  }
+  const last = attempts[attempts.length - 1] || {};
+  const state = attempts.some((x) => x.classification === 'banned') ? 'banned' : 'unknown';
+  return {
+    ok: false,
+    state,
+    stage: 'generateContent',
+    status: last.status || 0,
+    ms: Date.now() - t0,
+    error: last.error || '未知错误',
+    detail: `请求失败: ${last.error || '未知错误'}`,
+    attempts,
+    checkedAt
+  };
 }
 
 /* ---------------- 解锁（onboarding）状态检测 ---------------- */
@@ -428,6 +570,95 @@ function ineligibleReasons(list) {
     })
     .filter(Boolean)
     .join('; ');
+}
+
+/**
+ * 反重力额度探针：refresh → retrieveUserQuotaSummary（IDE 同款分组额度：
+ * 每模型组 5h + 周双窗口，remainingFraction 剩余比例）+ retrieveUserQuota（按模型细分）。
+ * 关键：必须打 daily- 主机——普通 cloudcode-pa 主机恒回 remainingFraction=1 的假满额
+ * （社区逆向实证：2026-11 起只有 daily- 报真实用量）。
+ * 返回 {ok, groups:[{name,buckets:[{id,window,remaining,resetTime,resetInMs,description}]}],
+ *        models:[{modelId,tokenType,remaining,resetTime}], detail, checkedAt}
+ */
+export async function probeAntigravityQuota(account, { timeoutMs = 15000, accessToken = '', project = '' } = {}) {
+  let tok = accessToken ? { ok: true, accessToken } : null;
+  if (!tok) {
+    const rt = account?.agy?.refreshToken;
+    if (!rt) return { ok: false, detail: '未授权：先跑 agauth 拿 refresh token', checkedAt: Date.now() };
+    tok = await refreshAccessToken(rt, account, { timeoutMs });
+    if (!tok.ok) return { ok: false, detail: `刷新 access token 失败: ${tok.detail}`, checkedAt: Date.now() };
+  }
+  const headers = {
+    Authorization: `Bearer ${tok.accessToken}`,
+    'Content-Type': 'application/json',
+    'User-Agent': AGY_UA,
+    'X-Goog-Api-Client': X_GOOG_API_CLIENT
+  };
+  const proj = String(project || account?.agy?.unlock?.project || '');
+  const payload = proj ? { project: proj } : {};
+  const call = (method) => {
+    const u = new URL(`${UNLOCK_BASE}${method}`);
+    return tunneledPost(u.hostname, u.pathname, headers, payload, proxiesFor(account), timeoutMs);
+  };
+
+  const pct = (f) => (typeof f === 'number' ? Math.round(f * 1000) / 10 : null);
+  /* retrieveUserQuotaSummary：groups[].buckets[] = 分窗口额度表 */
+  let groups = [];
+  let sumErr = '';
+  try {
+    const r = await call('retrieveUserQuotaSummary');
+    const resp = r.json?.response || r.json || {};
+    const gs = Array.isArray(resp.groups) ? resp.groups : [];
+    groups = gs.map((g) => ({
+      name: g.displayName || g.display_name || g.name || '',
+      buckets: (Array.isArray(g.buckets) ? g.buckets : []).map((b) => {
+        const remaining = typeof b.remainingFraction === 'number' ? b.remainingFraction : null;
+        const resetMs = b.resetTime ? Date.parse(b.resetTime) : null;
+        return {
+          id: b.bucketId || b.bucket_id || '',
+          name: b.displayName || '',
+          window: b.window || '',
+          remaining,
+          remainingPct: pct(remaining),
+          resetTime: b.resetTime || '',
+          resetInMs: Number.isFinite(resetMs) ? Math.max(0, resetMs - Date.now()) : null,
+          description: b.description || '',
+          disabled: Boolean(b.disabled)
+        };
+      })
+    })).filter((g) => g.buckets.length || g.name);
+    if (!groups.length && !r.json) sumErr = `HTTP ${r.status}: ${apiErrorMessage(r.json, r.text || '') || (r.text || '').slice(0, 120)}`;
+    else if (!groups.length) sumErr = '响应无 groups 字段';
+  } catch (e) {
+    sumErr = String(e.message || e).slice(0, 160);
+  }
+  /* retrieveUserQuota：按模型细分（tokenType=REQUESTS 的请求配额） */
+  let models = [];
+  try {
+    const r = await call('retrieveUserQuota');
+    const resp = r.json?.response || r.json || {};
+    const bs = Array.isArray(resp.buckets) ? resp.buckets : [];
+    models = bs.map((b) => {
+      const remaining = typeof b.remainingFraction === 'number' ? b.remainingFraction : null;
+      return { modelId: b.modelId || b.model_id || '', tokenType: b.tokenType || b.token_type || '', remaining, remainingPct: pct(remaining), resetTime: b.resetTime || '' };
+    }).filter((m) => m.modelId);
+  } catch { /* 细分拿不到不阻塞汇总 */ }
+
+  if (!groups.length && !models.length) {
+    return { ok: false, detail: `额度查询失败: ${sumErr || '两个端点均无数据'}`, checkedAt: Date.now() };
+  }
+  /* 概览行：每组拼「5h xx% · 周 xx%」 */
+  const winName = (w) => (/week/i.test(w) ? '周' : /day|24/i.test(w) ? '日' : w || '?');
+  const parts = groups.map((g) => {
+    const bs = g.buckets
+      .filter((b) => b.remainingPct != null)
+      .map((b) => `${winName(b.window)} ${b.remainingPct}%`)
+      .join(' · ');
+    return bs ? `${g.name || '额度'} ${bs}` : '';
+  }).filter(Boolean);
+  const modelMin = models.length ? Math.min(...models.map((m) => (m.remainingPct ?? 100))) : null;
+  const detail = parts.join(' | ') + (modelMin != null ? ` | 模型最低 ${modelMin}%` : '');
+  return { ok: true, groups, models, detail: detail || '额度响应已收（无窗口数据）', checkedAt: Date.now() };
 }
 
 /**

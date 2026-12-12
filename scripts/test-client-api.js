@@ -135,6 +135,20 @@ ok('server.js: 有 GET/DELETE /api/accounts/:id/profile 路由', server.includes
 ok('server.js: 有 POST /api/accounts/:id/profile/reset 路由', server.includes('profile\\/reset$') && server.includes('mProfileReset'));
 ok('server.js: import 了 deleteProfile', /import\s*\{[^}]*deleteProfile[^}]*\}\s*from\s*'\.\/browser\.js'/.test(server));
 
+// 6a) 独立 QR 页契约：/status 轮询 + 页内确认 + 人工确认先 manual_confirmed（探测成功才 clean）
+ok(
+  'server.js: QR 独立页与状态端点存在',
+  server.includes('/qr-status') && server.includes('/qr-resolve') && server.includes('const mQrView')
+);
+ok(
+  'server.js: QR 确认先置 manual_checking（runner 复核后才转 manual_confirmed，不直接判 clean）',
+  server.includes("state: 'manual_checking'") && server.includes('qr-resolve')
+);
+ok(
+  'server.js: QR 换新上限复用 runner QR_REFRESH_LIMIT',
+  /import\s*\{[^}]*QR_REFRESH_LIMIT[^}]*\}\s*from\s*'\.\/runner\.js'/.test(server)
+);
+
 // 6b) live 徽标判活（回归：已退出的实例不能再显示「有窗口」）
 //     旧代码是 Boolean(liveSessions.get(acc.id))，只问 Map 有没有 key，
 //     浏览器退出后记录还在，徽标就常亮 —— 用户看到的「点了没反应」。

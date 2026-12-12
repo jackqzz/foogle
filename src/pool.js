@@ -49,9 +49,26 @@ async function bindProxyForPool(poolId) {
 export async function ensurePoolSlot() {
   const pools = listPoolContainers();
   for (const p of pools) {
+    /* full=实证撞过 Google 会话上限——分配数≠真实会话数（幽灵会话/历史登录残留
+       也占 multi-sign-in 槽位），标满的容器永久跳过分配，既有会话仍可用。 */
+    if (p.full) continue;
     if (poolOccupancy(p.id) < (p.capacity || POOL_CAPACITY)) return { ok: true, pool: p, created: false };
   }
   return createPoolContainer();
+}
+
+/** 容器实证撞 Google 会话上限 → 标满。此后不再接纳新分配（既有子号会话不受影响）。 */
+export async function markPoolFull(poolId, note = '') {
+  const pool = await upsertPoolContainer(poolId, { full: true, fullAt: Date.now(), fullNote: note });
+  logger.warn(`[pool] ${pool?.name || poolId} 标记已满（Google 会话上限）${note ? `：${note}` : ''}`);
+  return pool;
+}
+
+/** 解除标满（会话自然衰减后想重新启用时手动用；full 旗标复位）。 */
+export async function clearPoolFull(poolId) {
+  const pool = await upsertPoolContainer(poolId, { full: false, fullAt: 0, fullNote: '' });
+  logger.info(`[pool] ${pool?.name || poolId} 解除已满标记，恢复接纳分配`);
+  return pool;
 }
 
 /** 新建池容器：Roxy 建窗 + 独占代理 + 注册。 */
@@ -156,6 +173,7 @@ export function poolView() {
       dirId: p.dirId,
       proxyMasked: p.proxy ? p.proxy.replace(/\/\/([^:]+):[^@]+@/, '//$1:***@') : '',
       capacity: p.capacity || POOL_CAPACITY,
+      full: Boolean(p.full),
       occupancy: members.length - deadCount,
       assigned: members.length,
       deadCount,

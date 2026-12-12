@@ -7,3 +7,5 @@ trace-*.zip
 QQ_*.png
 .playwright-cli/
 Gemini.md
+
+*.zip

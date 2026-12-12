@@ -189,8 +189,11 @@ async function downgradeChallengePage(ch, log) {
 export async function waitChallengeTab(context, { excludePages, preTls, timeoutMs = 30000 } = {}) {
   const isCh = (p) => /challenge\/iap|uplevelingstep/.test(p.url());
   const tlOf = (p) => p.url().match(/[?&]TL=([^&]+)/)?.[1] || '';
+  /* 新鲜判定：在 excludePages 之外的新 tab，或（excludePages 内的旧 tab）TL 令牌变了。
+     关键：excludePages 缺省时「新 tab」判据不能恒真——否则第一拍就把仍开着的
+     旧挑战页（甚至池容器里别号的挑战页）当新鲜页返回，换新链路抓死页出不了图。 */
   const isFresh = (p) => isCh(p) && (
-    !(excludePages && excludePages.has(p))
+    (excludePages ? !excludePages.has(p) : false)
     || (preTls && tlOf(p) && !preTls.has(tlOf(p)))
   );
   let ch = null;
@@ -208,7 +211,7 @@ export async function challengeToSms(context, { log = () => {}, excludePages, pr
      TL 是挑战会话身份证，变了就是新会话，复活过来的僵尸页可以安全用）。 */
   const tlOf = (p) => p.url().match(/[?&]TL=([^&]+)/)?.[1] || '';
   const isFresh = (p) => isCh(p) && (
-    !(excludePages && excludePages.has(p))
+    (excludePages ? !excludePages.has(p) : false)
     || (preTls && tlOf(p) && !preTls.has(tlOf(p)))
   );
   let ch = null;

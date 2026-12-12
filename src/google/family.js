@@ -51,6 +51,7 @@ const FAIL = ['无法邀请', '无法发送邀请', '邀请失败', 'can\'t invi
 
 /** 「接受邀请 / 加入家庭」入口：详情页按钮、邀请卡片、弹窗里的按钮都算 */
 const JOIN_TRIGGER = [
+  'a[href*="join/promo"]', /* 2026-12-11 实证：待处理邀请就是 promo 直链，href 选最准 */
   'button:has-text("接受家庭邀请")',
   'button:has-text("接受邀请")',
   'a:has-text("接受邀请")',
@@ -69,8 +70,14 @@ const JOIN_TRIGGER = [
   'div[role="button"]:has-text("Accept invitation")'
 ];
 
-/** 二次确认弹窗：接受按钮经常在 dialog 里再来一次 */
+/** 二次确认：join/t 确认页的「加入这个家人群组」非弹窗按钮 + dialog 兜底（2026-12-11 实证文案） */
 const JOIN_CONFIRM = [
+  'button:has-text("加入这个家人群组")',
+  'button:has-text("加入这个家庭群组")',
+  'button:has-text("加入家人群组")',
+  'button:has-text("Join this family group")',
+  'button:has-text("Join the family group")',
+  'button:has-text("Join family group")',
   'div[role="dialog"] button:has-text("接受邀请")',
   'div[role="dialog"] button:has-text("接受")',
   'div[role="dialog"] button:has-text("加入")',
@@ -378,6 +385,17 @@ export async function acceptFamilyInvite(account, page, opts = {}) {
   while (Date.now() < deadline) {
     await sleep(800);
 
+    /* URL 判定优先于文案（2026-12-11 实证）：join/success = 进了，join/error = 被拒 */
+    const cur = page.url();
+    if (cur.includes('family/join/success')) {
+      result = { ok: true, state: 'joined', detail: '已接受邀请，加入家庭群组（join/success）' };
+      break;
+    }
+    if (cur.includes('family/join/error')) {
+      const errTxt = await pageText(page, 300);
+      result = { ok: false, state: 'rejected', detail: `加入被拒（join/error）: ${errTxt.slice(0, 160)}` };
+      break;
+    }
     if (await hasText(page, NEEDLE.captcha)) {
       result = { ok: false, state: 'captcha', detail: '接受邀请时触发人机验证' };
       break;

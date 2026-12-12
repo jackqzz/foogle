@@ -131,6 +131,9 @@ input[type="checkbox"] {
 .btn.danger:hover { background: var(--err-bg); border-color: rgba(248, 81, 73, 0.35); color: var(--err); }
 .btn.danger.ghost { border-color: transparent; }
 .btn.danger.ghost:hover { background: var(--err-bg); border-color: transparent; }
+.btn.ok { color: var(--ok); border-color: rgba(63, 185, 80, 0.32); background: var(--ok-bg); }
+.btn.ok:hover { border-color: rgba(63, 185, 80, 0.42); background: var(--ok-bg); color: var(--ok); }
+.btn.ok:disabled { opacity: 0.9; cursor: not-allowed; }
 .btn.sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
 .btn.mini { padding: 3px 8px; font-size: 11.5px; border-radius: 6px; }
 .btn.icon-btn {
@@ -193,6 +196,9 @@ input[type="checkbox"] {
 }
 .tb-batch { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
 .tb-sep { width: 1px; height: 14px; background: var(--line-strong); margin: 0 4px; flex: none; }
+.fmt-sel { appearance: none; -webkit-appearance: none; background: transparent; border: 1px solid var(--line-strong); color: var(--txt-2); border-radius: 6px; font-size: 12px; padding: 5px 22px 5px 8px; margin: 0 4px 0 0; cursor: pointer; flex: none; background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%); background-position: calc(100% - 13px) 55%, calc(100% - 8px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
+.fmt-sel:hover { border-color: var(--dim); color: var(--txt); }
+.fmt-sel option { background: var(--bg-elev); color: var(--txt); }
 .spacer { flex: 1; min-width: 8px; }
 .scope-pill {
   font-size: 11px; color: var(--dim); padding: 3px 8px; border-radius: 6px;

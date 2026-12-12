@@ -130,9 +130,47 @@
 内层 per-email 结果码形如 `[null,null,[["email",[39]]]]`——`[39]`=拒绝码，
 邀请根本没产生。旧判定只查 200+非空，曾把拒绝判成已发出并误标子号 inviteState=sent。
 
-`inviteViaRpc` 双重判定：① 解 wrb.fr 双重编码载荷提 per-email 结果码（报错详情用）；
-② **权威复核**——发后短轮询 details SSR 找该邮箱的 kind=i 锚点，出现了才算真发出。
-复核协议：`listFamilyEntries` 同模式扫 `family/member/i/<id>` 锚点内的邮箱。
+`inviteViaRpc` 双重判定：① 解 wrb.fr 双重编码载荷提 per-email 结果码（报错详情用；
+已知码位 `39`=拒绝、`6`=邀请前置状态不满足——**12-12 结案：根因是未打 B3vhdd 预热**。
+UI 进 invitemembers 页先打 `B3vhdd`（`[null,null,["v2",18,null,["googleaccount"]]]`）在服务端
+登记邀请会话；冷发 xN05r 对**任何邮箱**（含不存在的假地址）一律码 6，曾误诊为邀请方限流。
+inviteViaRpc 现发前先打 B3vhdd（同载荷即刻返回真邀请记录）；码 6 另覆盖真去重（重发已挂
+邀请的邮箱同码）。`17`=SZ903d 非受邀账号兑换（promo token 兑换侧锁被邀请人，
+「借链接入组」方案已证死）；② **权威复核 = 渲染态 DOM**——
+发后轮询 details 页 `a[href*="family/member/"]` 锚点（含 i=待处理 / g=已入组）找该邮箱。
+
+**family/details 的 SSR 是彩票，别信（2026-12-11 fyv3827 实证结案）**：邀请条目由客户端
+取数渲染进 DOM，**SSR HTML 时有时无**——同一时刻 `fetch(details)` 文本 0 条 i 锚点、
+渲染 DOM 2 条；发送后 0.9s×3→~23s 任意窗口都可能没有 →「真发出」被判「未生效」→
+重试烧邀请额度。`inviteViaRpc` 复核、`listFamilyEntries`（doFamily 发送前 pending/member
+检查、familycancel、familyremove 名单）已全部改走渲染态 DOM；xN05r 非 0 结果码只给
+2 拍短窗（6=已邀请去重，条目本就在），无码给 8 拍 ~30s。
+
+## 家庭接受/邀请复核实证（2026-12-11 dwedssd4→q4ckww/dwf9u7xg 抓包结案）
+
+**xN05r 邀请复核窗口**：条目落进母号 details SSR 要十几秒——0.9s×3 曾把真发出的邀请
+误判「未生效」→ 重发 → 子号挂 N 份重复邀请。现 ~23s 轮询；显式拒绝码（errCode/非 0
+per-email resultCode）短路不白等。`doFamily` 发送前先用 `listFamilyEntries` 查
+pending/member——已有邀请/已入组跳过不发（邀请有频率额度，省额度）。
+
+**SZ903d 接受 wrb.fr 双形状**：
+- 成功 `[[["<rwd>",300]]]`（嵌套数组带回执）
+- 拒绝 `[null,null,<code>]`，`code=7` = **子号当前 IP 国 ≠ 邀请人账号国**
+  （"您与邀请人似乎不在同一个国家/地区"，join/error 页有本地化原因，可 fetch 取证）
+- 复核只认**本 token** 的 promo 消失（多邀请并存时别的链接还在不算没生效）
+- UI 流实证：pending 页 `a[href*="join/promo"]` → join/t 确认页点「加入这个家人群组」
+  → `family/join/success|error` URL 即权威结果（先于文案判定）
+
+**国家检查 = 子号请求 IP 国 vs 邀请人账号国**（单边比对）：全窗 SG 直连时母号(US 账号)
+邀请子号全部 code=7 拒；池窗换美国出口后同 token 同载荷一发进组。**教训：迁移部署
+必须带代理池**——Roxy env `protocol:noproxy` = 走宿主机 WAN（本项目即 SG AWS），
+账号国(US)与出口国(SG)不匹配会在家庭组/风控上连环翻车。
+
+**代理分配铁律：绑窗不绑子号**。role=child 永不直分代理——一个池容器装多号但只有一个
+出口，子号出口=所在容器出口。母号/独立号一人一绑（maxPerProxy 可复用），池容器
+`bindProxyToPool` 独占 1:1；`autoAssignChecked` 对 child 全量排除+存量回收。
+抓包脚本：`scripts/capture-family-accept.mjs <email> [--accept --idx=N]`（CDP 录
+batchexecute+promo 点击链），`scripts/probe-family-state.mjs`（家庭实况探针）。
 ## 家庭成员移除 familyremove（2026-12-03 协议化）
 
 **协议优先**（`family-proto.js#removeMemberRpc`）：rpcids=`Csu7b`，inner=
@@ -141,6 +179,25 @@
 （kutvjtcqvwzn4 服务端复核真消失）。**免 rapt**——新鲜登录态本身即强认证（抓包 URL 里的
 rapt 参数是 UI 重验证门产物，非必需）；协议失败回落 UI 流程（自动过密码+TOTP 门）。
 memberId 解析：href 末段优先，缺 href 用 listFamilyEntries 按名字/邮箱匹配。
+
+**Csu7b 假成功坑（2026-12-12 fyv3827 实证，已修）**：`200 + wrb.fr 非空载荷 ≠ 移除成功`——
+与 xN05r 邀请同病，服务端拒绝/未生效也回非空载荷，旧判定只看 hasResult 就报"已移除"，
+子号被误标踢出但服务端成员纹丝不动。现 `removeMemberRpc`/`cancelInvitationRpc` 与邀请同规：
+发后**渲染态 DOM 复核**轮询 details 页 `family/member/g|i/<id>` 锚点消失才认成功
+（0 个成员锚点=名单未渲染不算证据，至少 1 个锚点才可判消失；`[null,null,<code>]` 拒绝形短路）。
+另：`doFamilyRemove` 入口 `listFamilyEntries` 空名单会喂给"实况否决"/`not_in_family` 幂等分支
+造成假成功（RPC 根本没发）——有鉴权却 0 行时现重扫 2 次再信，仍空只 warn 继续。
+
+## 同步家庭成员 familysync（2026-12-12 独立动作）
+
+从 inspectMaster 综合侦察拆出的单件动作：只刷新 `inspect.family`（家庭态+成员名单+待处理邀请），
+不跑 payments/subscription、不重登。**成员存在性权威 = 渲染态 DOM**（listFamilyEntries，含
+重扫兜底）；proto 探测只取 state/sharing/detail/SSR 邮箱——DOM 有 proto 无按 DOM 重建、
+DOM 无 proto 有判僵尸剔除、缺邮箱走 probeMemberEmailsRpc 成员页补抓。
+产出 `family.domVerified`（DOM 复核通过与否）+ `family.invitations`（待处理邀请名单）。
+只允许母号/独立窗独立号：池内账号无独立窗，details 恒按 authuser=0 会读成同池别人的家庭。
+入口：母号信息卡「同步成员」+ 抽屉家庭组区「同步成员」（data-act=familysync）；
+代理策略归只读档（PROXY_OPTIONAL）。
 
 ### 旧 UI 流程（兜底路径，2026-12-02 实证校准）
 
@@ -162,6 +219,22 @@ memberId 解析：href 末段优先，缺 href 用 listFamilyEntries 按名字/�
 - 防御：目标是母号拒绝降级；已挂别的母号拒绝抢；母号自己拒绝登记
 - probeFamily 邮箱富化：manager 态逐个访问成员详情页抓邮箱进 memberRefs[].email
   （顺序+全容错，~4s/成员，仅登录后侦察跑一次）。**这是成员↔子号对账的关联键**
+- **成员邮箱 SSR 正则 = 全错配（2026-12-14 结案）**：成员详情页 SSR HTML 全文正则抓到的是
+  账号切换器弹层/内嵌名册的邮箱串——每个成员页返回同一串，`find(非母号)` 必撞第一个
+  → 全员显示同一邮箱（zeolrgqdxuaq 案家族二次复发）。SSR 提取已从 probeFamilyProto/
+  probeFamily 两路移除；统一收口 `probeFamilyFast` → `probeMemberEmailsRpc`
+  （逐页导航 ~3s/成员，[role=main] 唯一可见叶子邮箱=唯一可信）
+- **拉入即同步（2026-12-14 用户裁决）**：子号 `familyaccept` 判 `joined` 后自动给母号
+  提交 `familysync`（`params.withSubscription` 顺带刷 `inspect.subscription`）——
+  子号「共享·X」徽章读母号 `family.sharing`+`subscription`，加入即刷新不等下次登录侦察；
+  队列已有本母号 familysync 则去重跳过（批量接受不连发）
+- **待处理邀请 UI 对账**：`inspect.family.invitations`（familysync 产出，渲染态 DOM；
+  DOM 探测路径也顺带提取 i/ 锚点）在抽屉家庭组区渲染，受邀邮箱 normEmail 命中系统子号
+  → 行内「接受邀请」按钮（familyaccept，不重发邀请）；未纳管仅展示
+- **抽屉成员行按 memberRefs 直渲**（2026-12-14 dwedssd4 实证）：旧版用 members[] 名字
+  回查 refs，占位名「Member」重复时每行命中第一个 ref → 全员错配同一邮箱。
+  `probeMemberEmailsRpc` 现返回 `{emails, name}` 连真名一起抓（[role=main] 首个可见标题），
+  占位名成员自动补真名——成员↔子号对账关联键更牢
 - 抽屉成员行：邮箱匹配到系统子号显示「已纳管」，否则给「补充」按钮开弹窗
   （粘贴整行自动拆分四字段，memberName 落 label）
 - 实证：5 个成员邮箱全部抓到（多数就是名字连写 @gmail，典型批量号特征）
@@ -210,9 +283,20 @@ ensureChildrenEnv 前置创建、childenv 动作全部废除（childenv 现在�
 
 - **硬容量 10/容器**：Google 单浏览器登录会话上限。`ensurePoolSlot` 找有容量的容器，
   全满自动 `createPoolContainer` 新开（建窗+绑代理+注册十几秒）
+- **会话上限故障转移（2026-12-14 实证）**：POOL_CAPACITY 记的是**分配数≠真实会话数**——
+  幽灵会话/历史登录残留也占 Google multi-sign-in 槽位，分配没满 Google 侧已拉满。
+  AddSession 撞 "You are already signed in to the maximum number of accounts" 页 →
+  `loginGoogle` 回 `session_limit`（上限页唯一的 "Click Here" 是签出全部会话，**永不点击**）
+  → `doLogin` 故障转移：`markPoolFull` 标满 → 子号改派别池（ensurePoolSlot 跳过 `full` 池，
+  无则 `createPoolContainer` 新开）→ 本任务占新池 busyContainers 键原地重试（最多 2 跳）。
+  已标满的池再次登录短路直走改派不再撞墙；既有会话不受影响，clearPoolFull 可手动解除。
+  改派失败/新池繁忙 → 子号落 `error`+statusDetail 说明，**不判死**（号没问题是池满）。
 - **代理独占**：容器创建时 `bindProxyToPool` 从代理池挑完全空闲代理 1:1 绑定
   （`assignedTo=['pool:<id>']`）——容器内子号共享出口不可避免，**容器之间出口互异**（用户裁决）。
   池独占代理对账号分配视为占满（server.js 自动分配已适配），池子号不分配个人代理
+- **Node 协议调用出口**：agauth/agprobe/refresh/export 等非浏览器 HTTP 也必须与池窗同出口，
+  统一走 `store.js#effectiveProxyOf`（个人代理 → poolContainers[poolContainerId].proxy → 旧母号代理兼容）；
+  只回退 parentId 会漏 pool 代理，`chainTunnel(null)` 曾炸成 `Cannot read properties of null (reading 'host')`（2bs5ud156 实证）
 - **路由**：`sessionKeyOf` 池优先——`poolContainerId` 在身 → `pool:<poolId>`，
   否则才回落 `container:<parentId>` 母号容器旧模型。池伪账号（poolPseudoAccount）
   id=`pool:<poolId>`、自带 dirId/proxy/fpSeed，openProfile 全程复用容器语义
@@ -297,12 +381,53 @@ ensureChildrenEnv 前置创建、childenv 动作全部废除（childenv 现在�
   （本机/Windows 都没监听），code 用 request 事件 + url 轮询双保险截取。
   信封体对齐官方客户端：{project,model,userAgent,requestId:agent/…,request{…}}，
   UA=`antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64; cl=1031268331)`。
-- 动作：`agauth`（浏览器，需登录态）/`agprobe`（纯 HTTP 不开窗）；
-  两动作进 PROXY_REQUIRED_ACTIONS，探测走账号链式隧道（二级代理+一级出口）。
-- 存储：账号 `agy` 字段 {refreshToken, authorizedAt, state, detail, checkedAt, unlock, shell}；
+- 动作：`agauth`（浏览器，需登录态，拿 RT）/`agprobe`（内部判据：loadCodeAssist 取 tier/project → refresh→access→最小推理请求）/
+  `gcpunlock`（统一「解锁GCP」：先 agprobe，已通则直返；Verify/eligible 才走 Cloud Shell+QR；人工确认后最多 agprobe×3，首发成功即停）。
+  QR 扫码走独立页 `/qr/:accountId` 或扫码台 `/qrc`，列表只渲染链接。
+  **无倒计时无自动换新（2026-12-12 用户裁决）**：码失效由操作员看手机反馈手动「换一张」
+  （`refreshRequested` 旗标，runner waitForManual 1.5s 轮询即响应，仍计入 `QR_REFRESH_LIMIT`=3 上限）；
+  页面也不轮询——`/qrc` 与 `/qr/:id` 全靠手动「↻ 刷新」，认领续租是唯一保留的静默后台请求。
+  **成功判定 = 挑战页状态变化**：waitForManual 盯 `unlocking` 文案/URL 跳走/tab 被关，命中即视为已扫码，
+  免人工点确认。任何确认信号（自动信号 + 人工「已扫完」）统一进 `confirmScanned` 复核：
+  入口即置 `shell=manual_checking`（两页面据此显示「系统复核中…」——不置时自动信号复核
+  ~20s 窗口里扫码侧仍看陈旧「等待扫码」，2026-12-14 反馈断点修复）；人工确认再等 ~10s
+  看挑战页变化（无变化主动重载 gate 页重评）→
+  gate 终判看 Verify 按钮——**Verify 再现 = 解锁失败，顺手刷新新 QR 回 manual_qr**；
+  **Verify 不再现 = shell 已解锁** → 记扫码归属 → `manual_confirmed` → job 内 submit gcpunlock 探测接力
+  （探测复核不再由 qr-resolve 触发）。复核途中外部改态（终止/清扫）走 aborted 交外层终态分支。
+  gate 检出 disabled 落 `shell=disabled` 终局。
+  **身份扫码统计（db.qrStats）**：`{counts:{owner:n}, log:[…300]}`——懒初始化不进迁移
+  （夹具缺键一读就迁移落盘会踩「dryRun 不写库」契约）。归属取 `shell.scanOwner`
+  （qr-claim 认领落库，qr-resolve done 可覆盖，换新时 setManualQr 保留该字段）；
+  计数口径 = 复核通过转 manual_confirmed，非点击数。`/api/qr-queue` 返回 `stats` 供页头徽章展示，
+  `recent`（末 8 条完成明细）渲染页内「最近完成的扫码」条——卡片复核通过即出队，
+  扫码者靠它确认扫成了 + 记到哪个身份。
+  `/qrc` 身份预设 `laos/bt/other`（`/qrc/<身份>` 直达），访客令牌也计。
+  **3 连败≠终局（2026-12-11 用户裁决）**：探测面会误报——probe 3 次全败后**重拉一次 gcp 验证门**做权威判定：
+  shell 页不再弹 Verify（转 clean）= 已解锁判成功；再弹 QR = 真锁（操作者可当场再扫，扫完回 manual_confirmed
+  交下次复核）；TOS 禁用按 disabled 落盘，其余负向归 `probe_failed`。
+  **waitChallengeTab 新鲜判定的坑（实证「换新点了没反应」根因）**：`isFresh` 第一析取项必须写成
+  `excludePages ? !has(p) : false`——写成 `!(excludePages && has(p))` 时，缺 excludePages 的调用
+  会把仍开着的旧挑战页（甚至池里别号的）当新鲜页秒返回，随后 closeChallenge 关掉它、对死页抠图
+  永不出新 QR。调用点必须同时传 excludePages（现存挑战 tab 快照）+ preTls（覆盖 Verify 复用旧 tab 换 TL 场景），
+  且 `fresh===curCh` 时跳过 closeChallenge。
+  全部进 PROXY_REQUIRED_ACTIONS，探测/解锁走账号链式隧道（二级代理+一级出口）。
+  **generateContent 必须回填 loadCodeAssist 的 cloudaicompanionProject**——空 `project` 会走企业 license 校验，
+  个人号会撞误导性 `#3501 You do not have a valid license`（2026-12-11 2bs5ud156 实证）。
+- 存储：账号 `agy` 字段 {refreshToken, authorizedAt, state, detail, checkedAt, unlock, shell, requestProbe}；
   RT 只在 secrets 视图下发（drawer 详情接口），列表视图只给 Boolean。
-- UI：抽屉「反重力」分区（状态徽章+授权/探测按钮+RT 粘贴登记 POST /:id/agy-token）；
-  行级红徽章 `反重力封`（state=banned 时）。
+  **状态语义已收敛**：`unlock.state=unlocked` 或 requestProbe 成功 = 已解锁，并把 `shell` 归一为 `clean`；
+  禁止再并列渲染「已解锁」+「云待验证」——`shell.verify` 对 unlocked 只是陈旧中间态。
+- UI：列表行与抽屉「反重力/GCP」分区均有授权/解锁GCP按钮（RT 粘贴登记 POST /:id/agy-token）；
+  解锁GCP需 `agy.refreshToken`；未授权=灰色禁用，已解锁=绿色禁用，未解锁/验证门/请求失败=红色可点。
+  结果展示统一解锁状态 + HTTP status/ms/error msg；
+  行级红徽章 `反重力封`（state=banned 时）、`掉授权`（state=unauthorized 时）。
+- **掉授权标记（2026-12-12）**：refresh 返回 `invalid_grant`/`unauthorized_client`/revoked = RT 被吊销
+  = OAuth 授权整体失效（凭证层，非封号）。`refreshAccessToken` 回 `rtRevoked:true`；
+  `isRtRevokedError(text)` 统一判定。打标点：doAgProbe / doAgQuota / export-cpa 刷新失败路径
+  → `agy.state='unauthorized'` + detail「授权已失效…需重新跑授权」；重新授权成功自动清回 'unknown'。
+  伪状态筛选 `agy_unauthorized`（store.listAccounts + 状态下拉「反重力掉授权」）。
+  agprobe 同任务内两探针共享一次 refresh（probeAntigravityRequest 支持 accessToken 直传）。
 
 **踩过的坑（复现成本高，勿再犯）**：
 - OAuth 同意页驱动绝不能含裸 `button[type="submit"]`——重验证密码页也是 submit，
@@ -312,6 +437,11 @@ ensureChildrenEnv 前置创建、childenv 动作全部废除（childenv 现在�
   必须读到 close 事件 + 按 transfer-encoding 正经解 chunked。
 - proxy-policy 测试夹具是动作契约：新增 runner 动作必须同步 REQUIRED/OPTIONAL 两表，
   测试已改为直接 import ACTIONS 对比，漏登记即红。
+- **隧道握手等待必须有自 deadline**（2026-12-11 pool-8 实证）：connectRaw 成功后
+  `sock.setTimeout(0)` 把 socket 超时关掉，socks5Tunnel readN / httpConnectTunnel 的
+  CONNECT 应答等待若不自带定时器，遇到「接受 TCP 但握手不应答」的死代理（96.62.161.63:9824）
+  会永久挂死——job 卡 running、busy 锁不放、QR 永远出不来。已修：readN/CONNECT 各带
+  timeoutMs 定时器 + close 事件快速失败。
 
 实测（mahammadrian796）：授权流密码→TOTP→同意→code→RT 全自动；
 探测返回 403 TOS 原文 → state=banned，与社区判据一致。
@@ -534,3 +664,26 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
   且必须 querySelectorAll 遍历（first-match 可能是隐藏的那个）。测试契约有门禁条款，删了即红
 - 同一陷阱的第二战场（第一战场是短信页双 tel 输入）——**凡 Google 挑战页探测，存在性不等于在场**
 - 平反流程：screen.state 改回 unknown + status=pending，重跑登录自证（28s 全自动通关实证）
+
+## 公网暴露：mhcloud 反代 + SSH 反隧道（2026-12-11）
+
+- **链路**：公网 → mhcloud nginx `0.0.0.0:8979` → `127.0.0.1:18787`（sshd -R 监听）
+  → SSH 反隧道 → youngj `127.0.0.1:8787`（foogle）
+- **入口**：`http://104.233.205.1:8979/qrs`（扫码台免鉴权）
+- **隧道**：youngj 上 `~/foogle/scripts/tunnel.sh` 保活循环（ssh -N -R 127.0.0.1:18787:127.0.0.1:8787 mhcloud），
+  `@reboot` cron 拉起，日志 `/tmp/foogle-tunnel.log`。youngj 无 sudo 是选 SSH 隧道而非 WireGuard 的原因
+- **鉴权**：`server.js` AUTH_PUBLIC 白名单（/qrs + qr-queue + qr.png + qr-claim/release/refresh/resolve
+  + 单号 gcpunlock + health）之外一律 HTTP Basic；口令 `config.auth.password`（settings.json），
+  未配置=不启用。⚠️ 不可按来源 IP 豁免——反代/隧道流量的对端恰是回环地址
+- **mhcloud 坑**：`pojun` 进程独占回环 8787/8788，通配 bind 会 EADDRINUSE——公网入口只能用别的端口（8979）；
+  该机 ufw active，开端口要 `ufw allow`（root 可做）
+- **youngj ufw**：8787 对 LAN 仍需用户 `sudo ufw allow 8787/tcp`（隧道走回环不受影响）
+
+## 母号拉子号 = 勾选弹窗（2026-12-11 用户裁决）
+
+- 母号侧拉子号不再走 txt 导入：`modal-pullchild` 弹窗列出全部非母号，勾选 →
+  未归属先 `batch-edit` 关联本母号 → 整批 `family`（邀请→自动接受加入）
+- 入口：母号抽屉家庭组区「拉子号」、钻取子页页头「拉子号」按钮（原"导入子号"，且修复了
+  钻取态文案叫导入子号却开母号导入的 bug）；`data-import-child`/`openImportForChild` 已删
+- 不可拉项置灰并标因：死号 / 已归属其它母号 / 已加入本家庭；默认预勾选"已归属未入家"的子号
+- txt 导入子号仍在子号页（importCtx='child'），系统外的新号先进池再从母号侧勾选拉

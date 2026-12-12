@@ -16,7 +16,6 @@
  */
 
 import { logger } from '../util/log.js';
-import { sameGoogleAccount } from '../util/gmail.js';
 
 /** 附加 hl=en 保证 SSR 文案确定性（代理出口在日/德/台等地时避免本地化文案漏判） */
 export function withHlEn(rawUrl) {
@@ -126,7 +125,7 @@ export async function probeFamilyProto(page, detailsUrl, { accountEmail = '' } =
     out.full = (out.memberCount || 0) + 1 >= 6;
     out.members = memberIdx.map((i) => lines[i - 1]).filter((n) => n && !/^(Member|成员)$/i.test(n)).slice(0, 10);
     // memberRefs：真实 SSR 中 href 为相对路径 "family/member/g/<id>"，且首条常为管理员本人（Family manager），
-    // 必须剔除管理员并将相对 href 解析为完整 URL，否则后续 fetchMany -> new URL(href) 会抛 Invalid URL！
+    // 必须剔除管理员并将相对 href 解析为完整 URL（消费方按 /g/<id> 提 memberId，裸相对路径会失配）
     const seenHref = new Set();
     out.memberRefs = anchors
       .filter((a) => /family\/member\/g\//.test(a.href) || /family\/member\//.test(a.href))
@@ -156,16 +155,13 @@ export async function probeFamilyProto(page, detailsUrl, { accountEmail = '' } =
       .filter(Boolean)
       .slice(0, 10);
 
-    // 邮箱富化并行化（协议层最大单笔收益：N×4s 顺序导航 → 一轮并发 fetch）
+    /* 邮箱不走 SSR 正则（2026-12-14 全错配结案）：成员详情页 SSR HTML 全文正则抓到的是
+       账号切换器弹层/内嵌名册的会话邮箱串——每个成员页返回同一串，find(非母号) 必撞
+       第一个 → 全员错配成同一邮箱（zeolrgqdxuaq 案家族，family-proto.js 有结案注释）。
+       邮箱统一留给 probeFamilyFast 的渲染态补抓（probeMemberEmailsRpc，[role=main]
+       可见叶子邮箱=唯一可信）。 */
     if (out.memberRefs.length) {
-      const detailPages = await fetchMany(page, out.memberRefs.slice(0, 6).map((x) => withHlEn(x.href)));
-      detailPages.forEach((d, i) => {
-        if (!d || !Array.isArray(d.lines)) return;
-        const joined = d.lines.join('\n');
-        const allEmails = (joined.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((e) => e.toLowerCase());
-        const picked = allEmails.find((em) => !accountEmail || !sameGoogleAccount(em, accountEmail));
-        if (picked) out.memberRefs[i].email = picked;
-      });
+      out.memberRefs.forEach((r) => { r.email = ''; });
     }
     // Google One / AI 套餐家庭共享态（真实母号 SSR 校准）：
     //   开 = 锚点 href 含 stopgoogleonesharing（"family/stopgoogleonesharing" / "Stop sharing"）

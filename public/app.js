@@ -71,6 +71,15 @@ const fmtTime = (ts) => {
   return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 
+const fmtLeft = (ms) => {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const h = Math.floor(ms / 3600000);
+  const m = Math.round((ms % 3600000) / 60000);
+  if (h >= 48) return `${Math.floor(h / 24)}天`;
+  if (h >= 1) return `${h}h${m ? `${m}m` : ''}`;
+  return `${m}m`;
+};
+
 const truncate = (s, n = 60) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n)}…` : t;
@@ -176,6 +185,29 @@ function toast(msg, level = 'ok', ms = 4200) {
   state.toastTimer = setTimeout(() => {
     box.className = 'imp-toast';
   }, ms);
+}
+
+/* 复制统一入口（2026-12-11 HTTP 部署修复）：navigator.clipboard 只在安全上下文
+   （HTTPS/localhost）可用——服务现在跑在 http://IP:port 裸 HTTP 下，clipboard 恒为
+   undefined。退到 execCommand('copy') + 临时 textarea 兜底，返回是否成功。 */
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* 落兜底 */ }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length); /* iOS Safari 需要显式选区 */
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 /* ------------------------------- 角色 / 槽位 ------------------------------- */
@@ -529,6 +561,9 @@ function lastCell(acc) {
     verify: '核对',
     shellunlock: 'GCP验证',
     agauth: '授权',
+    agprobe: '探测',
+    agyquota: '额度',
+    gcpunlock: '解锁GCP',
     familyaccept: '加入家庭',
     'mark-dead': '手动标死',
     'unmark-dead': '解除死号',
@@ -536,6 +571,7 @@ function lastCell(acc) {
     'unbind-container': '解绑Roxy容器',
     childenv: '同步容器',
     containerscan: '扫描登录态',
+    familysync: '同步成员',
     warmup: '预热',
     close: '关闭'
   };
@@ -546,6 +582,54 @@ function lastCell(acc) {
     <div class="tree-line"><span class="mono" style="font-size:11px">${esc(act)}</span>${okMark}</div>
     <div class="detail">${esc(fmtTime(h?.ts))} · 登录 ${st.loginOk || 0}/${(st.loginOk || 0) + (st.loginFail || 0)}</div>
   </td>`;
+}
+
+/** agy.unlock / shell / requestProbe 收敛为同一份解锁态；任何来源证明已解锁时，不再显示云验证中间态。 */
+function agyUnlockSummary(acc) {
+  const agy = acc.agy || {};
+  const un = agy.unlock || {};
+  const req = agy.requestProbe || {};
+  const sh = agy.shell || {};
+  const hasRt = Boolean(agy.refreshToken);
+  const verifyText = `${req.error || ''} ${req.detail || ''}`.toLowerCase();
+  const verifyNeeded =
+    /verify your account|validation_required|further action is required|verify=/.test(verifyText) ||
+    un.state === 'eligible' ||
+    (un.state !== 'unlocked' && req.ok !== true && ['verify', 'manual_qr', 'manual_checking', 'manual_confirmed', 'qr_failed', 'sms_failed'].includes(sh.state));
+  const banned = agy.state === 'banned' || sh.state === 'disabled';
+  const unlocked = !banned && (req.ok === true || (un.state === 'unlocked' && !verifyNeeded) || (sh.state === 'clean' && !verifyNeeded));
+  const blocked = banned || un.state === 'ineligible';
+  const confirming = !unlocked && !blocked && ['manual_confirmed', 'manual_checking'].includes(sh.state);
+  const probeFailed = !unlocked && !blocked && sh.state === 'probe_failed';
+  const pending = !unlocked && !blocked && verifyNeeded;
+  const state = !hasRt
+    ? 'unauth'
+    : unlocked
+      ? 'unlocked'
+      : blocked
+        ? 'blocked'
+        : confirming
+          ? 'confirming'
+          : probeFailed
+            ? 'probe_failed'
+            : pending
+              ? 'pending'
+              : un.state || sh.state || req.checkedAt
+                ? 'unknown'
+                : 'untested';
+  const map = {
+    unlocked: ['ok', '已解锁'],
+    blocked: ['bad', '不可解锁'],
+    confirming: ['warn', '复核中'],
+    probe_failed: ['bad', '复核失败'],
+    pending: ['warn', '未解锁'],
+    unknown: ['dim', '解锁未知'],
+    untested: ['dim', '解锁未测'],
+    unauth: ['dim', '未解锁']
+  };
+  const [cls, label] = map[state];
+  const detail = [un.detail || '', sh.detail || '', req.ok ? '' : req.error || req.detail || ''].filter(Boolean).join(' · ');
+  return { hasRt, un, req, sh, verifyNeeded, banned, unlocked, blocked, confirming, probeFailed, pending, state, cls, label, detail };
 }
 
 function accountCell(acc, kind, group) {
@@ -573,6 +657,10 @@ function accountCell(acc, kind, group) {
         ].join('');
       })()
     : '';
+  const unlock = agyUnlockSummary(acc);
+  const unlockBadge = unlock.hasRt
+    ? `<span class="badge ${unlock.cls === 'dim' ? '' : `badge-${unlock.cls}`}" title="${esc(unlock.detail || '反重力/GCP 解锁状态')}">${unlock.label}</span>`
+    : '';
   const tags = [
     subscriptionBadge(acc, kind, group),
     assocBadges,
@@ -581,29 +669,17 @@ function accountCell(acc, kind, group) {
     qrButton(acc),
     acc.hasTotp ? '<span class="badge">2FA</span>' : '',
     acc.hasPassword === false ? '<span class="badge badge-warn">缺密码</span>' : '',
-    // 反重力徽章：封=红「反重力封」 / 已拿 RT 或探测正常=绿「已授权」
+    // 反重力徽章：封=红「反重力封」 / 掉授权=红「掉授权」 / 已拿 RT 或探测正常=绿「已授权」
     acc.agy?.state === 'banned'
       ? '<span class="badge badge-bad" title="反重力 TOS 封禁，详情见抽屉">反重力封</span>'
-      : acc.agy?.state === 'clean'
+      : acc.agy?.state === 'unauthorized'
+        ? '<span class="badge badge-bad" title="refresh_token 已被 Google 吊销（invalid_grant），需重新跑授权">掉授权</span>'
+        : acc.agy?.state === 'clean'
         ? `<span class="badge badge-ok" title="反重力已授权 · 探测正常${acc.agy.checkedAt ? ` · ${fmtTime(acc.agy.checkedAt)}` : ''}">已授权</span>`
         : acc.agy?.refreshToken
           ? `<span class="badge badge-ok" title="反重力 OAuth 已授权${acc.agy.authorizedAt ? ` · ${fmtTime(acc.agy.authorizedAt)}` : ''}">已授权</span>`
           : '',
-    // 解锁两态——用户口中的「过了反重力」：onboarding 实测通过 / Cloud Shell 验证通过
-    acc.agy?.unlock?.state === 'unlocked'
-      ? `<span class="badge badge-ok" title="反重力 onboarding 已通过${acc.agy.unlock.checkedAt ? ` · ${fmtTime(acc.agy.unlock.checkedAt)}` : ''}">已解锁</span>`
-      : acc.agy?.unlock?.state === 'ineligible'
-        ? '<span class="badge badge-bad" title="loadCodeAssist 判不可解锁">不可解锁</span>'
-        : '',
-    acc.agy?.shell?.state === 'clean'
-      ? `<span class="badge badge-ok" title="Cloud Shell 验证已通过（可正常用云服务）${acc.agy.shell.checkedAt ? ` · ${fmtTime(acc.agy.shell.checkedAt)}` : ''}">云服务</span>`
-      : acc.agy?.shell?.state === 'disabled'
-        ? '<span class="badge badge-bad" title="Cloud Shell 云服务 TOS 禁用">云服务禁</span>'
-        : acc.agy?.shell?.state === 'verify'
-          ? '<span class="badge badge-warn" title="Cloud Shell 弹验证门，需走壳解锁">云待验证</span>'
-          : acc.agy?.shell?.state === 'bound_phone'
-            ? `<span class="badge badge-warn" title="${esc(acc.agy.shell.detail || '账号已绑定原手机号，GCP 验证已跳过')}">原号验证</span>`
-            : '',
+    unlockBadge,
     // 死号（人机检测判死或人工手动标记）——行级可见
     acc.screen?.state === 'dead' || acc.status === 'dead'
       ? `<span class="badge badge-bad" title="${esc(
@@ -671,11 +747,37 @@ function actionButtons(acc, isMaster, group) {
       ? `<button class="btn mini" data-unmark-dead="${esc(acc.id)}" title="解除死号标记，恢复可操作状态">恢复</button>`
       : `<button class="btn mini" data-mark-dead="${esc(acc.id)}" title="手动将该账号标记为死号（开启过滤时自动隐藏）">标死</button>`
     : '';
+  const unlock = agyUnlockSummary(acc);
+  const { hasRt, req, unlocked: gcpDone, state: gcpState, verifyNeeded: gcpPending, banned: gcpBlocked } = unlock;
+  const authTitle = hasRt ? '反重力已授权；点击可在本号已登录窗口重新授权刷新 RT' : '反重力授权：在本号已登录窗口走 OAuth 同意流，自动拿 refresh token';
+  const authBtn = `<button class="btn mini" data-act="agauth" data-id="${esc(acc.id)}" title="${esc(authTitle)}">授权</button>`;
+  const probeTitle = !hasRt
+    ? '先完成反重力授权拿 refresh token 后开放'
+    : `反重力探测：RT刷新 → loadCodeAssist → generateContent 最小请求，落盘连通/解锁状态（429 配额耗尽也算通）${req.checkedAt ? `（上次：${req.ok ? '成功' : `失败 ${req.error || req.detail || ''}`} · ${fmtTime(req.checkedAt)}）` : ''}`;
+  const probeBtn = `<button class="btn mini ${req.ok === true ? 'ok' : req.ok === false ? 'danger' : ''}" data-act="agprobe" data-id="${esc(acc.id)}"${!hasRt ? ' disabled' : ''} title="${esc(probeTitle)}">探测</button>`;
+  const quota = acc.agy?.quota || {};
+  const quotaTitle = !hasRt
+    ? '先完成反重力授权拿 refresh token 后开放'
+    : `反重力额度：retrieveUserQuotaSummary 分组 5h/周窗口 + retrieveUserQuota 按模型${quota.checkedAt ? `（上次：${quota.ok ? quota.detail || '成功' : `失败 ${quota.detail || ''}`} · ${fmtTime(quota.checkedAt)}）` : ''}`;
+  const quotaBtn = `<button class="btn mini ${quota.ok === true ? 'ok' : quota.ok === false ? 'danger' : ''}" data-act="agyquota" data-id="${esc(acc.id)}"${!hasRt ? ' disabled' : ''} title="${esc(quotaTitle)}">额度</button>`;
+  const gcpTitle = !hasRt
+    ? '先完成反重力授权拿 refresh token 后开放'
+    : gcpDone
+      ? '已解锁，无需重复执行'
+      : gcpState === 'confirming'
+        ? '已确认扫码，系统复核中（验证门校验→探测，最多 3 次）'
+        : `解锁GCP：先探测，发现验证门时走 Cloud Shell+QR，完成后自动复核请求${req.error ? `（上次失败：${req.error}）` : ''}`;
+  const gcpBtn = `<button class="btn mini ${gcpDone ? 'ok' : gcpPending || gcpBlocked || req.ok === false ? 'danger' : ''}" data-act="gcpunlock" data-id="${esc(acc.id)}"${
+    !hasRt || gcpDone ? ' disabled' : ''
+  } title="${esc(gcpTitle)}">解锁GCP</button>`;
   return [
     drill,
     power,
     b('login', '登录'),
-    `<button class="btn mini" data-act="shellunlock" data-id="${esc(acc.id)}" title="GCP 验证：打开 Cloud Shell 过验证门（验证方式页人工完成），与登录解耦单独触发">GCP验证</button>`,
+    authBtn,
+    probeBtn,
+    quotaBtn,
+    gcpBtn,
     deadBtn,
     `<button class="btn mini" data-detail="${esc(acc.id)}" title="详情抽屉：全部操作 + 家庭/付款/订阅侦察 + 密钥复制">详情</button>`
   ].join('');
@@ -744,14 +846,12 @@ function buildRows() {
 
 /** 母号侦察徽章：家庭组/付款资料状态一眼可见，tooltip 带细节。
  *  状态语义见 src/google/inspect.js——manager=家庭管理员, open=付款资料开启 */
-/* QR 查看按钮（人工扫码模式）：shell/manual_qr 状态时给行内看图入口 */
+/* QR 查看链接（人工扫码模式）：列表只给独立 URL，不在行内嵌图/确认按钮 */
 function qrButton(acc) {
-  if (acc.agy?.shell?.state !== 'manual_qr') return '';
-  if (!acc.hasQr) return '<span class="chip chip-inspect dim" title="QR 状态为旧流程残留（无截图）——重跑 shellunlock 即出新图">📱 待截图</span>';
-  return `<a class="chip chip-inspect warn" href="/qr/${acc.id}" target="_blank"
-    title="QR 验证截图（每3分钟自动换新）——点击放大扫码" style="text-decoration:none;cursor:pointer">📱 QR码</a>`
-    + `<button class="chip chip-inspect ok" data-qr-resolve="done" data-id="${acc.id}" title="扫码已通过验证，点击确认完成" style="cursor:pointer;border:0">✓已扫完</button>`
-    + `<button class="chip chip-inspect bad" data-qr-resolve="fail" data-id="${acc.id}" title="验证无法完成，终止标记失败" style="cursor:pointer;border:0">✗终止</button>`;
+  const unlock = agyUnlockSummary(acc);
+  if (unlock.state === 'unlocked' || !['manual_qr', 'manual_checking'].includes(acc.agy?.shell?.state)) return '';
+  return `<a class="chip chip-inspect warn" href="/qrc?focus=${acc.id}" target="_blank"
+    title="打开扫码队列（已定位到本号的 QR；手动换新，扫码成功自动复核）" style="text-decoration:none;cursor:pointer">📱 QR链接</a>`;
 }
 
 function inspectBadges(acc) {
@@ -793,7 +893,7 @@ function renderMasterCard() {
   if (!box) return;
   const g = drillGroup();
   const impBtn = $('#btn-import');
-  if (impBtn) impBtn.textContent = g ? '导入子号' : '导入账号';
+  if (impBtn) impBtn.textContent = g ? '拉子号' : '导入账号';
   if (!g) {
     box.hidden = true;
     box.innerHTML = '';
@@ -816,6 +916,7 @@ function renderMasterCard() {
         <button class="btn mini" data-act="login" data-id="${esc(m.id)}">母号登录</button>
         <button class="btn mini" data-open-bind-roxy="${esc(m.id)}" title="按窗口名称指定 Roxy 浏览器中已有的子号容器窗口，并自动关联已登录账号">${m.childrenProfileName ? `Roxy: ${esc(truncate(m.childrenProfileName, 18))}` : '指定Roxy窗口'}</button>
         <button class="btn mini" data-act="containerscan" data-id="${esc(m.id)}" title="通过协议主动扫描当前子号容器窗内处于登录状态的账号，自动刷新各子号在线/掉登状态">扫描登录态</button>
+        <button class="btn mini" data-act="familysync" data-id="${esc(m.id)}" title="只刷新家庭组成员名单与待处理邀请（渲染态 DOM 复核），不跑登录侦察其余项">同步成员</button>
         <button class="btn mini" data-detail="${esc(m.id)}">母号详情</button>
       </div>
     </div>
@@ -904,7 +1005,7 @@ function renderRows() {
         : g && state.hideDead && allKidsLen > 0
           ? `该母号下的 ${allKidsLen} 个子号均为死号/跳人机，已被过滤隐藏（点上方「隐藏死号/人机」可查看）`
           : g
-            ? '还没有子号——点右上角「导入子号」或信息卡上的「指定Roxy窗口」'
+            ? '还没有子号——点右上角「拉子号」从子号列表勾选，或信息卡上的「指定Roxy窗口」'
             : state.roleAware
               ? '还没有母号，点右上角「导入账号」'
               : '还没有账号，点右上角「导入账号」';
@@ -1137,6 +1238,12 @@ async function loadConfig() {
   $('#cfg-proxy-upstream').value = data.config.proxy?.upstream || '';
   $('#cfg-proxy-maxper').value = data.config.proxy?.maxAccountsPerProxy ?? 3;
   $('#cfg-keep').checked = Boolean(data.config.keepBrowserOpenOnError);
+  const ap = data.config.autoProbe || {};
+  if ($('#cfg-autoprobe-enabled')) {
+    $('#cfg-autoprobe-enabled').checked = ap.enabled !== false;
+    $('#cfg-autoprobe-interval').value = ap.intervalMin ?? 60;
+    $('#cfg-autoprobe-clean').checked = ap.autoClean !== false;
+  }
   $('#cfg-invitees').value = (data.config.family?.invitees || []).join(',');
   $('#cfg-attach').value = data.config.attachEndpoint || '';
   const sms = data.config.sms || {};
@@ -1211,10 +1318,9 @@ async function copyTotpCode(btn) {
   try {
     const r = await api(`/api/accounts/${id}/totp`);
     const code = r.code;
-    try {
-      await navigator.clipboard.writeText(code);
+    if (await copyText(code)) {
       toast(`验证码 ${code} 已复制`, 'ok');
-    } catch {
+    } else {
       toast(`验证码：${code}（复制失败，请手动抄写）`, 'warn');
     }
     btn.textContent = `${code}`;
@@ -1262,18 +1368,26 @@ function sharedActionClick(e) {
     e.stopPropagation();
     const action = qrBtn.dataset.qrResolve;
     if (!confirm(action === 'done' ? '确认扫码已通过？' : '确认终止并标记失败？')) return;
-    api(`/api/accounts/${qrBtn.dataset.id}/qr-resolve`, { method: 'POST', body: { action } })
-      .then(() => { toast(action === 'done' ? '已确认通过' : '已终止标记', 'ok'); loadAccounts(); })
+    const owner = localStorage.getItem('foogle_qr_owner') || '';
+    api(`/api/accounts/${qrBtn.dataset.id}/qr-resolve`, { method: 'POST', body: { action, owner } })
+      .then(() => { toast(action === 'done' ? '已确认，系统复核中' : '已终止标记', 'ok'); loadAccounts(); })
       .catch((err) => toast(`操作失败：${err.message}`, 'error'));
+    return;
+  }
+  /* 拉子号入家庭（2026-12-11）：母号视角从子号列表勾选——取代 txt 导入 */
+  const pull = e.target.closest('[data-pull-child]');
+  if (pull) {
+    openPullChild(pull.dataset.pullChild);
     return;
   }
   /* 通用文本复制（2026-12-07 行内凭据直显）：邮箱文本/密码钮都走这个契约 */
   const cpText = e.target.closest('[data-copytext]');
   if (cpText) {
     const text = cpText.dataset.copytext || '';
-    navigator.clipboard.writeText(text).then(
-      () => toast(`已复制：${text.length > 40 ? text.slice(0, 40) + '…' : text}`, 'ok', 1500),
-      () => toast('复制失败（剪贴板权限）', 'error')
+    copyText(text).then((ok) =>
+      ok
+        ? toast(`已复制：${text.length > 40 ? text.slice(0, 40) + '…' : text}`, 'ok', 1500)
+        : toast('复制失败（剪贴板不可用）', 'error')
     );
     return;
   }
@@ -1373,31 +1487,6 @@ async function saveAgyRt(accountId, rt, btn) {
     btn.disabled = false;
     toast(`登记失败：${e.message}`, 'error');
   }
-}
-
-/** 从母号子页/抽屉打开导入弹窗：角色锁定=子号 + 归属锁定=当前母号（层级不可选错） */
-function openImportForChild(masterEmail) {
-  closeDrawer();
-  resetImportSteps({ keepText: true });
-  state.importCtx = 'child';
-  const roleSel = $('#import-role');
-  roleSel.closest('label').hidden = false;
-  const childOpt = [...roleSel.options].find((o) => o.value === 'child');
-  if (childOpt) childOpt.hidden = false;
-  roleSel.value = 'child';
-  const note = $('#imp-ctx-note');
-  if (note) {
-    note.textContent = '归属已锁定为当前母号——这批账号将全部作为它的子号';
-    note.hidden = false;
-  }
-  syncImportRoleUI();
-  const sel = $('#import-parent');
-  if (sel) sel.value = masterEmail;
-  /* 锁定而非隐藏：用户看得见归属但改不了，防止一不留神把子号挂错母号 */
-  roleSel.disabled = true;
-  if (sel) sel.disabled = true;
-  $('#modal-import').hidden = false;
-  $('#import-text').focus();
 }
 
 /** 补充子号资料弹窗：邮箱可从侦察 memberRefs 预填，粘贴行自动拆分四字段 */
@@ -1512,10 +1601,9 @@ async function copyDrawerSecret(key) {
   const val = acc[key];
   if (!val) return toast('该字段为空', 'warn');
   const names = { password: '密码', recovery: '恢复邮箱', totp: '2FA 密钥', proxy: '代理' };
-  try {
-    await navigator.clipboard.writeText(val);
+  if (await copyText(val)) {
     toast(`${names[key] || key}已复制`, 'ok');
-  } catch {
+  } else {
     toast(`复制失败，请手动抄写`, 'warn');
   }
 }
@@ -1590,17 +1678,20 @@ function drawerActions(acc) {
   }</div>`;
 }
 
-/** 反重力（Antigravity）封禁分区：授权/探测/手动补 RT。对全部账号渲染（封禁与角色无关） */
+/** 反重力/GCP 解锁分区：授权 + 解锁GCP。unlock/shell/requestProbe 收敛成同一份状态，避免“已解锁+云待验证”冲突。 */
 function drawerAgy(acc) {
   const agy = acc.agy || {};
-  const hasRt = Boolean(agy.refreshToken);
+  const {
+    hasRt, un, req, sh, unlocked, verifyNeeded, banned, blocked, pending, state: lockState,
+    cls: lockCls, label: lockLabel, detail: lockDetail
+  } = agyUnlockSummary(acc);
   const [cls, label] = !hasRt
     ? ['dim', '未授权']
-    : agy.state === 'banned'
-      ? ['bad', '已封禁']
-      : agy.state === 'clean'
-        ? ['ok', '已授权 · 未封禁']
-        : ['ok', agy.checkedAt ? '已授权 · 探测未知' : '已授权'];
+    : agy.state === 'unauthorized'
+      ? ['bad', '授权已失效 · 需重跑']
+      : banned
+        ? ['bad', '已授权 · 已封禁']
+        : ['ok', '已授权'];
   const authStat = agy.lastAuthStats;
   const meta = [
     agy.checkedAt ? `探测于 ${fmtTime(agy.checkedAt)}` : '',
@@ -1609,39 +1700,70 @@ function drawerAgy(acc) {
       ? `耗时 ${(authStat.totalMs / 1000).toFixed(1)}s · 请求 ${authStat.browserRequests ?? 0}+${(authStat.nodeCalls || []).length} 次`
       : ''
   ].filter(Boolean).join(' · ');
+  const unlockTitle = !hasRt
+    ? '先完成反重力授权拿 refresh token 后开放'
+    : unlocked
+      ? '已解锁，无需重复执行'
+      : lockState === 'confirming'
+        ? '已确认扫码，系统复核中（验证门校验→探测，最多 3 次）'
+        : '先跑 agprobe 判定；发现验证门/未解锁时自动走 Cloud Shell+QR，结束后自动复核请求';
   const btns = [
     `<button class="btn mini" data-act="agauth" data-id="${esc(acc.id)}" title="在本号已登录窗口里走官方 OAuth 同意流，自动拿 refresh token">授权</button>`,
-    `<button class="btn mini ${agy.state === 'banned' ? 'danger' : ''}" data-act="agprobe" data-id="${esc(acc.id)}"${
-      hasRt ? '' : ' disabled'
-    } title="refresh→access→最小推理请求；403+TOS 文案判封禁，其余一律未知">探测</button>`,
-    `<button class="btn mini" data-act="cloudcheck" data-id="${esc(acc.id)}" title="免 OAuth：cookie 态访问 shell.cloud.google.com——云服务 TOS 封禁/验证门立现，干净的号直通">云检测</button>`,
-    `<button class="btn mini" data-act="shellunlock" data-id="${esc(acc.id)}" title="${acc.parentId ? '在该子号的官方页面手动完成验证，回到任务队列确认' : '手动发起本号的 Cloud Shell 操作'}">办理 Cloud Shell</button>`
+    `<button class="btn mini ${req.ok === true ? 'ok' : req.ok === false ? 'danger' : ''}" data-act="agprobe" data-id="${esc(acc.id)}"${
+      !hasRt ? ' disabled' : ''
+    } title="${esc(!hasRt ? '先完成反重力授权拿 refresh token 后开放' : '反重力探测：RT刷新 → loadCodeAssist → generateContent 最小请求，落盘连通/解锁状态（429 配额耗尽也算通）')}">探测</button>`,
+    `<button class="btn mini ${(acc.agy?.quota?.ok) === true ? 'ok' : (acc.agy?.quota?.ok) === false ? 'danger' : ''}" data-act="agyquota" data-id="${esc(acc.id)}"${
+      !hasRt ? ' disabled' : ''
+    } title="${esc(!hasRt ? '先完成反重力授权拿 refresh token 后开放' : '反重力额度：分组 5h/周窗口 + 按模型细分')}">额度</button>`,
+    `<button class="btn mini ${unlocked ? 'ok' : pending || blocked || req.ok === false ? 'danger' : ''}" data-act="gcpunlock" data-id="${esc(acc.id)}"${
+      !hasRt || unlocked ? ' disabled' : ''
+    } title="${esc(unlockTitle)}">解锁GCP</button>`
   ].join('');
   const rtPaste = `<div class="kv"><span class="k">RT</span><input class="agy-rt-input" placeholder="粘贴 refresh_token（有 RT 可跳过授权）" autocomplete="off"><button class="btn mini" data-agy-rt="${esc(acc.id)}">存</button></div>`;
-  // 解锁（onboarding）状态：loadCodeAssist 控制面判据——unlocked/eligible/ineligible
-  const unlockMap = { unlocked: ['ok', '已解锁'], eligible: ['warn', '未解锁'], ineligible: ['bad', '不可解锁'], unknown: ['dim', '解锁未知'] };
-  const un = agy.unlock || {};
-  const [uCls, uLabel] = un.state ? unlockMap[un.state] || unlockMap.unknown : ['dim', '解锁未测'];
+  const reqMeta = [
+    req.error || req.detail || '',
+    req.status ? `HTTP ${req.status}` : '',
+    Number.isFinite(req.ms) ? `${(req.ms / 1000).toFixed(1)}s` : '',
+    req.checkedAt ? fmtTime(req.checkedAt) : ''
+  ].filter(Boolean).join(' · ');
+  const requestLine = req.checkedAt
+    ? `<div class="state-line"><span class="chip chip-inspect ${req.ok ? 'ok' : 'bad'}">${req.ok ? '请求成功' : '请求失败'}</span>` +
+      `<span class="desc" style="color:var(--dim);font-size:11px">${esc(reqMeta)}</span></div>`
+    : '';
   const unlockLine = hasRt
-    ? `<div class="state-line"><span class="chip chip-inspect ${uCls}">${uLabel}</span>` +
-      `<span class="desc" style="color:var(--dim);font-size:11px">${esc(un.detail || '')}${un.checkedAt ? ` · ${fmtTime(un.checkedAt)}` : ''}</span></div>`
+    ? `<div class="state-line"><span class="chip chip-inspect ${lockCls}">${lockLabel}</span>` +
+      `<span class="desc" style="color:var(--dim);font-size:11px">${esc(lockDetail)}${un.checkedAt || sh.checkedAt ? ` · ${fmtTime(un.checkedAt || sh.checkedAt)}` : ''}</span></div>`
     : '';
-  // Cloud Shell 云检测（免授权）：disabled=云服务 TOS 封 / verify=验证门 / clean=正常
-  const shellMap = { clean: ['ok', '云服务正常'], verify: ['warn', '云待验证'], bound_phone: ['warn', '原号验证(跳过)'], disabled: ['bad', '云服务已禁'], unknown: ['dim', '云服务未知'] };
-  const sh = agy.shell || {};
-  const shellLine = sh.state
-    ? `<div class="state-line"><span class="chip chip-inspect ${shellMap[sh.state]?.[0] || 'dim'}">${shellMap[sh.state]?.[1] || '云服务未知'}</span>` +
-      `<span class="desc" style="color:var(--dim);font-size:11px">${esc(sh.detail || '')}${sh.checkedAt ? ` · ${fmtTime(sh.checkedAt)}` : ''}</span></div>`
-    : '';
+  /* 额度明细：分组 5h/周窗口条 + 按模型最低额（agyquota 落盘 agy.quota） */
+  const quota = agy.quota || {};
+  const quotaLines = [];
+  if (quota.checkedAt) {
+    quotaLines.push(
+      `<div class="state-line"><span class="chip chip-inspect ${quota.ok ? 'ok' : 'bad'}">${quota.ok ? '额度' : '额度查询失败'}</span>` +
+      `<span class="desc" style="color:var(--dim);font-size:11px">${esc(quota.detail || '')} · ${fmtTime(quota.checkedAt)}</span></div>`
+    );
+    for (const g of quota.groups || []) {
+      for (const bk of g.buckets || []) {
+        if (bk.remainingPct == null) continue;
+        const reset = bk.resetInMs != null ? ` · ${fmtLeft(bk.resetInMs)}后重置` : (bk.resetTime ? ` · ${fmtTime(Date.parse(bk.resetTime) || bk.resetTime)}重置` : '');
+        const cls2 = bk.remainingPct >= 50 ? 'ok' : bk.remainingPct >= 20 ? 'dim' : 'bad';
+        quotaLines.push(
+          `<div class="state-line"><span class="chip chip-inspect ${cls2}">${esc(bk.window || bk.id)} ${bk.remainingPct}%</span>` +
+          `<span class="desc" style="color:var(--dim);font-size:11px">${esc(g.name || bk.id)}${esc(reset)}</span></div>`
+        );
+      }
+    }
+  }
   const body =
     `<div class="state-line"><span class="chip chip-inspect ${cls}">${label}</span>` +
     `<span class="desc" style="color:var(--dim);font-size:11px">${esc(meta || (hasRt ? '已授权' : ''))}</span>` +
     `<span class="drawer-actions">${btns}</span></div>` +
     (agy.detail ? `<div class="desc" style="color:var(--dim);font-size:11px">${esc(agy.detail)}</div>` : '') +
+    requestLine +
     unlockLine +
-    shellLine +
+    quotaLines.join('') +
     rtPaste;
-  return `<div class="drawer-sec"><div class="drawer-sec-title">反重力</div>${body}</div>`;
+  return `<div class="drawer-sec"><div class="drawer-sec-title">反重力/GCP</div>${body}</div>`;
 }
 
 function copyBtn(key, tip = '复制') {
@@ -1677,22 +1799,43 @@ function drawerInspect(acc) {
     const shareChip = f.sharing
       ? `<span class="chip chip-inspect ${shareMap[f.sharing]?.[0] || 'dim'}">${shareMap[f.sharing]?.[1] || '共享?'}</span>`
       : '';
-    // 成员行：右侧操作组。href 是踢出的精准瞄准（memberRefs 按名字配对）；
+    // 成员行：直接按 memberRefs 逐行渲染（每条自带唯一 href/email/名字）。
+    // 旧版用 f.members 名字回查 refs——占位名「Member」重复时每行都命中第一个 ref，
+    // 全员错配成同一邮箱（2026-12-14 dwedssd4 实证）。
     // 邮箱匹配到系统子号 → 显示「已纳管」，否则给「补充」按钮（粘贴凭据即纳管）
     const refs = f.memberRefs || [];
-    const refFor = (n) => refs.find((r) => r.name === n) || {};
     const managed = new Set((state.accounts || []).filter((a) => a.role === 'child').map((a) => String(a.email || '').toLowerCase()));
-    const members = (f.members || []).length
-      ? `<div class="member-list">${f.members
-          .map((m) => {
-            const ref = refFor(m);
-            const mEmail = (ref.email || '').toLowerCase();
+    const memberRows = refs.length ? refs : (f.members || []).map((n) => ({ name: n, email: '', href: '' }));
+    const members = memberRows.length
+      ? `<div class="member-list">${memberRows
+          .map((r) => {
+            const mEmail = (r.email || '').toLowerCase();
             const isManaged = mEmail && managed.has(mEmail);
             const emailLine = mEmail ? `<div style="font-size:10px;color:var(--dim)">${esc(mEmail)}</div>` : '';
             const actionBtn = isManaged
               ? '<span class="role-tag" style="color:var(--ok)">已纳管</span>'
-              : `<button class="btn mini" data-supp-name="${esc(m)}" data-supp-email="${esc(mEmail)}" title="补充该成员的账号凭据，纳管为本母号的子号">补充</button>`;
-            return `<div class="m"><span>${esc(m)}${emailLine}</span><span style="display:flex;align-items:center;gap:6px"><span class="role-tag">成员</span>${actionBtn}<button class="btn mini danger" data-kick-name="${esc(m)}" data-kick-href="${esc(ref.href || '')}" title="从家庭组移除该成员（需过重验证门，全自动）">踢出</button></span></div>`;
+              : `<button class="btn mini" data-supp-name="${esc(r.name || '')}" data-supp-email="${esc(mEmail)}" title="补充该成员的账号凭据，纳管为本母号的子号">补充</button>`;
+            return `<div class="m"><span>${esc(r.name || '成员')}${emailLine}</span><span style="display:flex;align-items:center;gap:6px"><span class="role-tag">成员</span>${actionBtn}<button class="btn mini danger" data-kick-name="${esc(r.name || '')}" data-kick-href="${esc(r.href || '')}" title="从家庭组移除该成员（需过重验证门，全自动）">踢出</button></span></div>`;
+          })
+          .join('')}</div>`
+      : '';
+    /* 待处理邀请与系统子号对账（2026-12-14 用户裁决）：受邀邮箱规范化后命中子号
+       → 「接受邀请」直按（familyaccept，子号池窗内自动走完加入流程）；
+       未纳管仅展示——没凭据自动化无从谈起。数据由 familysync 产出（渲染态权威）。 */
+    const invs = Array.isArray(f.invitations) ? f.invitations : [];
+    const childByEmail = new Map(
+      (state.accounts || []).filter((a) => a.role === 'child').map((a) => [normEmail(a.email), a])
+    );
+    const invHtml = invs.length
+      ? `<div class="member-list"><div class="kick-head">待处理邀请（${invs.length}）</div>${invs
+          .map((inv) => {
+            const iEmail = String(inv.email || '').toLowerCase();
+            const child = childByEmail.get(normEmail(inv.email));
+            const ops = child
+              ? `<button class="btn mini" data-act="familyaccept" data-id="${esc(child.id)}" title="子号在池容器内自动接受邀请并加入家庭组（不重发邀请）">接受邀请</button>`
+              : '<span class="role-tag dim">未纳管</span>';
+            const emailLine = iEmail ? `<div style="font-size:10px;color:var(--dim)">${esc(iEmail)}</div>` : '';
+            return `<div class="m"><span>${esc(inv.name || iEmail || `邀请 #${inv.id || '?'}`)}${emailLine}</span><span style="display:flex;align-items:center;gap:6px"><span class="role-tag" style="color:var(--warn)">待处理</span>${ops}</span></div>`;
           })
           .join('')}</div>`
       : '';
@@ -1711,10 +1854,11 @@ function drawerInspect(acc) {
           )
           .join('')}</div>`
       : '';
-    familyHtml = `<div class="state-line"><span class="chip chip-inspect ${cls}">${label}</span>${shareChip}<span style="font-size:12px">${esc(cap)}</span></div>
-      <div class="desc" style="color:var(--dim);font-size:11px">${esc(f.detail || '')}</div>${members}${kicksHtml}`;
+    const invChip = invs.length ? `<span class="chip chip-inspect warn" title="已发出但尚未接受的邀请">待邀 ${invs.length}</span>` : '';
+    familyHtml = `<div class="state-line"><span class="chip chip-inspect ${cls}">${label}</span>${shareChip}<span style="font-size:12px">${esc(cap)}</span>${invChip}</div>
+      <div class="desc" style="color:var(--dim);font-size:11px">${esc(f.detail || '')}</div>${members}${invHtml}${kicksHtml}`;
   }
-  secs.push(`<div class="drawer-sec"><div class="drawer-sec-title">家庭组<span style="display:flex;gap:8px;align-items:center">${f?.checkedAt ? `<span class="state-note">${esc(fmtTime(f.checkedAt))} 侦察</span>` : ''}<button class="btn mini" data-act="familysetup" data-id="${esc(acc.id)}" title="开启家庭组（无家庭则创建，本人为管理员）+ 开启 Google One 家庭共享（存储/AI 套餐共享给成员）">开启</button><button class="btn mini" data-import-child="${esc(acc.email)}" title="按 email----password----recovery----totp 格式导入子号并挂到本母号">导入子号</button></span></div>${familyHtml}</div>`);
+  secs.push(`<div class="drawer-sec"><div class="drawer-sec-title">家庭组<span style="display:flex;gap:8px;align-items:center">${f?.checkedAt ? `<span class="state-note">${esc(fmtTime(f.checkedAt))} 侦察</span>` : ''}<button class="btn mini" data-act="familysync" data-id="${esc(acc.id)}" title="只刷新家庭组成员名单与待处理邀请（渲染态 DOM 复核），不跑登录侦察其余项">同步成员</button><button class="btn mini" data-act="familysetup" data-id="${esc(acc.id)}" title="开启家庭组（无家庭则创建，本人为管理员）+ 开启 Google One 家庭共享（存储/AI 套餐共享给成员）">开启</button><button class="btn mini" data-pull-child="${esc(acc.id)}" title="从子号列表勾选拉入本母号家庭：未归属自动关联 + 母号发邀请 + 子号自动接受">拉子号</button></span></div>${familyHtml}</div>`);
 
   // Child roster comes from the master detail, never from the filtered account table.
   secs.push('<section id="drawer-container" class="drawer-sec" aria-label="子号容器"></section>');
@@ -1893,6 +2037,30 @@ async function inviteSelectedChildren(masterId, children) {
     appendLog({ ts: Date.now(), level: 'error', msg: `邀请并加入提交失败: ${e.message}` });
     toast(`邀请并加入失败：${e.message}`, 'error');
   }
+}
+
+/** 单独接受邀请：跳过母号发邀请环节，逐个子号直接跑 familyaccept——
+ *  母号侧已有待处理邀请时用（重发会烧邀请额度；服务端去重码 6 虽不重复但也没必要）。 */
+async function acceptSelectedChildren(children) {
+  const list = (children || []).filter((c) => c && c.id && c.email);
+  if (!list.length) {
+    toast('请先勾选要接受邀请的子号（不会自动作用于容器内全部子号）', 'warn');
+    return;
+  }
+  let ok = 0;
+  let fail = 0;
+  for (const c of list) {
+    try {
+      const r = await api(`/api/accounts/${c.id}/familyaccept`, { method: 'POST', body: { params: {} } });
+      ok += 1;
+      appendLog({ ts: Date.now(), level: 'info', msg: `已提交 接受邀请 [${c.email}] → ${r.job?.id || ''}` });
+    } catch (e) {
+      fail += 1;
+      appendLog({ ts: Date.now(), level: 'error', msg: `接受邀请提交失败 [${c.email}]: ${e.message}` });
+    }
+  }
+  toast(`已提交「接受邀请」：${ok}/${list.length} 个子号${fail ? `（${fail} 个提交失败）` : ''}`, ok ? 'ok' : 'error');
+  scheduleRefresh(200);
 }
 
 async function removeSelectedChildren(children) {
@@ -2654,11 +2822,131 @@ function bind() {
     };
   });
 
+  /* 拉子号入家庭（2026-12-11 用户裁决）：母号视角从子号列表勾选，不再走 txt 导入——
+     未归属的先 batch-edit 关联本母号，然后整批提交 family（邀请→自动接受加入）。 */
+  const pullState = { masterId: '', sel: new Set() };
+  function pullCandidates(masterId) {
+    const accs = (state.accounts || []).filter((a) => a.role !== 'master');
+    return accs
+      .map((a) => {
+        const dead = a.screen?.state === 'dead' || a.status === 'dead';
+        const inv = String(a.inviteState || '').toLowerCase();
+        const parentEmail = a.parentId ? (state.accounts || []).find((x) => x.id === a.parentId)?.email || '?' : '';
+        let why = '';
+        let note = '';
+        if (dead) why = '死号';
+        else if (a.parentId && a.parentId !== masterId) {
+          /* 跨母号：joined/sent/pending 禁用（已在他家组内或有在途邀请，改绑会错家庭）；
+             其余（none/failed/rejected/conflict 等）可选——提交端会顺带改绑本母号 */
+          if (inv === 'joined') why = `已加入 ${parentEmail} 的家庭`;
+          else if (inv === 'sent' || inv === 'pending') why = `已归属 ${parentEmail}（有在途邀请）`;
+          else note = `归属 ${parentEmail}·选中改绑`;
+        }
+        else if (a.parentId === masterId && inv === 'joined') why = '已加入';
+        /* GCP 解锁闸（2026-12-14 用户裁决）：没过 gcp 解锁的子号不入家庭——
+           未测/未解锁/复核中/不可解锁一律过滤，与列表「已解锁」徽章同源判据。 */
+        if (!why && !agyUnlockSummary(a).unlocked) {
+          why = '未过GCP解锁';
+          note = '';
+        }
+        return { acc: a, parentEmail, eligible: !why, why, note };
+      })
+      .sort((x, y) => Number(y.eligible) - Number(x.eligible) || x.acc.email.localeCompare(y.acc.email));
+  }
+  function renderPullList() {
+    const q = ($('#pull-q').value || '').trim().toLowerCase();
+    const list = pullCandidates(pullState.masterId).filter((x) => !q || x.acc.email.toLowerCase().includes(q));
+    const box = $('#pull-list');
+    box.innerHTML = '';
+    if (!list.length) {
+      box.innerHTML = '<p class="hint">没有可拉的子号（全部已加入、归属其它母号或未过GCP解锁）</p>';
+    }
+    for (const x of list) {
+      const a = x.acc;
+      const inv = String(a.inviteState || '').toLowerCase();
+      const [icls, ilabel] = INVITE_MAP[inv] || ['muted', inv || '未邀请'];
+      const row = document.createElement('label');
+      row.style.cssText = `display:flex;align-items:center;gap:10px;padding:8px 12px;background:#161b22;border:1px solid #21262d;border-radius:8px;cursor:${x.eligible ? 'pointer' : 'not-allowed'};opacity:${x.eligible ? 1 : 0.45}`;
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = pullState.sel.has(a.id);
+      cb.disabled = !x.eligible;
+      cb.onchange = () => {
+        if (cb.checked) pullState.sel.add(a.id); else pullState.sel.delete(a.id);
+        $('#pull-sel').textContent = `已选 ${pullState.sel.size} 个`;
+      };
+      row.appendChild(cb);
+      const em = document.createElement('span');
+      em.style.cssText = 'color:#e6edf3;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      em.textContent = a.email;
+      row.appendChild(em);
+      const right = document.createElement('span');
+      right.style.cssText = 'margin-left:auto;display:flex;gap:6px;align-items:center;font-size:11px;color:#8b949e;white-space:nowrap';
+      right.textContent = x.why || x.note || (a.parentId === pullState.masterId ? '本母号子号' : '未归属');
+      if (!x.why) {
+        const chip = document.createElement('span');
+        chip.className = `tree-inv tree-inv-${icls}`;
+        chip.textContent = ilabel;
+        right.prepend(chip);
+      }
+      row.appendChild(right);
+      box.appendChild(row);
+    }
+    $('#pull-sel').textContent = `已选 ${pullState.sel.size} 个`;
+  }
+  window.openPullChild = function (masterId) {
+    const m = (state.accounts || []).find((a) => a.id === masterId);
+    if (!m) return toast('母号不存在', 'error');
+    pullState.masterId = masterId;
+    pullState.sel = new Set(
+      pullCandidates(masterId).filter((x) => x.eligible && x.acc.parentId === masterId && x.acc.inviteState !== 'joined').map((x) => x.acc.id)
+    );
+    $('#pull-master-email').textContent = m.email;
+    $('#pull-q').value = '';
+    renderPullList();
+    $('#modal-pullchild').hidden = false;
+  };
+  $('#pull-q').addEventListener('input', renderPullList);
+  $('#btn-pull-go').onclick = async () => {
+    const m = (state.accounts || []).find((a) => a.id === pullState.masterId);
+    const ids = [...pullState.sel];
+    if (!ids.length) return toast('先勾选要拉的子号', 'error');
+    const btn = $('#btn-pull-go');
+    btn.disabled = true;
+    try {
+      const needAssign = ids.filter((id) => {
+        const a = (state.accounts || []).find((x) => x.id === id);
+        return a && a.parentId !== pullState.masterId;
+      });
+      if (needAssign.length) {
+        await api('/api/accounts/batch-edit', {
+          method: 'POST',
+          body: { ids: needAssign, set: { role: 'child', parentEmail: m.email } }
+        });
+      }
+      const r = await api('/api/batch', { method: 'POST', body: { action: 'family', ids } });
+      toast(`已提交 ${ids.length} 个子号：${needAssign.length ? `关联 ${needAssign.length} 个 + ` : ''}邀请并加入流程已排队`, 'ok', 6000);
+      $('#modal-pullchild').hidden = true;
+      await loadAccounts();
+      scheduleRefresh(300);
+    } catch (e) {
+      toast(`拉子号失败：${e.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
   /* 初始页铬状态（默认 masters 页——隐藏子号专用批量按钮） */
   applyKindChrome();
 
   bindSupplement();
   $('#btn-import').onclick = () => {
+    /* 钻取母号子页：页头按钮=「拉子号」——从子号列表勾选入家庭（12-11 用户裁决，
+       顺带修正原 bug：钻取态该钮文案是导入子号但实际开的是母号导入） */
+    if (state.masterView) {
+      openPullChild(state.masterView);
+      return;
+    }
     /* 两页拆分（2026-12-07）：母号页导入=纯母号线，子号页导入=纯子号线（入池自动）。
        母子关联不再经导入结构——划分走子号页「划分母号」批量 UI */
     if (state.kind === 'children') {
@@ -2757,10 +3045,9 @@ function bind() {
       toast('没有可复制的导出内容', 'warn');
       return;
     }
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await copyText(text)) {
       toast(`已复制 ${$('#export-count').textContent} 个账号到剪贴板`, 'ok');
-    } catch {
+    } else {
       $('#export-text').select();
       toast('复制失败，已帮你全选，请手动 Ctrl+C', 'warn');
     }
@@ -3138,6 +3425,13 @@ function bind() {
       inviteSelectedChildren(drawerState.id, picked);
       return;
     }
+    const accSel = e.target.closest('button[data-container-accept]');
+    if (accSel && drawerState.id && drawerState.picker.parentId === drawerState.id) {
+      const pickedIds = new Set(drawerState.picker.ids());
+      const picked = (drawerState.acc?.containerChildren || []).filter((k) => pickedIds.has(k.id));
+      acceptSelectedChildren(picked);
+      return;
+    }
     const kickSel = e.target.closest('button[data-container-kick]');
     if (kickSel && drawerState.id && drawerState.picker.parentId === drawerState.id) {
       const pickedIds = new Set(drawerState.picker.ids());
@@ -3162,9 +3456,10 @@ function bind() {
       kickMember(drawerState.id, kick.dataset.kickName, kick.dataset.kickHref || '', kick);
       return;
     }
-    const imp = e.target.closest('button[data-import-child]');
-    if (imp) {
-      openImportForChild(imp.dataset.importChild);
+    const pull = e.target.closest('button[data-pull-child]');
+    if (pull) {
+      closeDrawer();
+      openPullChild(pull.dataset.pullChild);
       return;
     }
     const supp = e.target.closest('button[data-supp-name]');
@@ -3212,13 +3507,44 @@ function bind() {
     };
   }
 
+  if ($('#btn-cleanup-dead')) {
+    /* 清理死号：dryRun 拿名单预览 → confirm → 真删。
+       作用域=全部子号/独立号（母号永不自动清）；死号口径与服务端 deadReasonOf 同源 */
+    $('#btn-cleanup-dead').onclick = async () => {
+      const btn = $('#btn-cleanup-dead');
+      btn.disabled = true;
+      try {
+        const prev = await api('/api/accounts/cleanup-dead', { method: 'POST', body: { dryRun: true, scope: 'children' } });
+        if (!prev.count) {
+          toast('没有发现死号', 'ok');
+          appendLog({ ts: Date.now(), level: 'info', msg: '清理死号：扫描完成，无死号' });
+          return;
+        }
+        const preview = prev.dead.slice(0, 10).map((x) => `${x.email}（${x.reason}${x.parentId ? '，将经母号踢出家庭' : ''}）`).join('\n');
+        const more = prev.count > 10 ? `\n… 等共 ${prev.count} 个` : '';
+        const kickNote = prev.kickCount ? `\n\n其中 ${prev.kickCount} 个仍在母号家庭组内，会走协议踢出后自动删除` : '';
+        if (!confirm(`发现 ${prev.count} 个死号，确认从系统删除吗？\n\n${preview}${more}${kickNote}`)) return;
+        const r = await api('/api/accounts/cleanup-dead', { method: 'POST', body: { scope: 'children' } });
+        appendLog({ ts: Date.now(), level: 'ok', msg: `清理死号完成：直接删除 ${r.removed} 个${r.kicked ? `，另 ${r.kicked} 个排入母号踢出流程` : ''}` });
+        toast(`已清理 ${r.removed} 个死号${r.kicked ? `（${r.kicked} 个踢出家庭后自动删）` : ''}`, 'ok');
+        scheduleRefresh(200);
+      } catch (e) {
+        appendLog({ ts: Date.now(), level: 'error', msg: `清理死号失败: ${e.message}` });
+        toast(`清理死号失败：${e.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+
   /* CPA 凭证导出：勾选账号 → zip 下载（base64 → blob） */
   $('#btn-export-cpa').onclick = async () => {
     const ids = [...state.selected];
     if (!ids.length) { toast('先勾选要导出的账号', 'error'); return; }
     try {
       toast('正在导出 CPA 凭证（逐号刷新 access token）…', 'info', 2500);
-      const r = await api('/api/export-cpa', { method: 'POST', body: { ids } });
+      const format = document.getElementById('export-cpa-format')?.value || 'cpa';
+      const r = await api('/api/export-cpa', { method: 'POST', body: { ids, format } });
       /* 单文件直存 .json；多文件才 zip */
       let blob, filename;
       if (r.file) {
@@ -3229,7 +3555,7 @@ function bind() {
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         blob = new Blob([bytes], { type: 'application/zip' });
-        filename = `cpa-antigravity-${r.count}.zip`;
+        filename = `cpa-${format}-${r.count}.zip`;
       }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -3317,6 +3643,11 @@ function bind() {
         maxAccountsPerProxy: Math.max(1, Number($('#cfg-proxy-maxper').value) || 3)
       },
       keepBrowserOpenOnError: $('#cfg-keep').checked,
+      autoProbe: {
+        enabled: $('#cfg-autoprobe-enabled').checked,
+        intervalMin: Math.max(5, Number($('#cfg-autoprobe-interval').value) || 60),
+        autoClean: $('#cfg-autoprobe-clean').checked
+      },
       attachEndpoint: $('#cfg-attach').value.trim(),
       sms: {
         enabled: $('#cfg-sms-enabled').checked,
@@ -3442,6 +3773,7 @@ async function boot() {
       // 反重力伪状态（listAccounts 拦截，不走 acc.status）——树里区分封/净/未测
       '<option value="agy_banned">反重力已封</option>' +
       '<option value="agy_clean">反重力未封</option>' +
+      '<option value="agy_unauthorized">反重力掉授权</option>' +
       '<option value="agy_unchecked">反重力未测</option>';
     state.config = cfg.config;
     state.meta = cfg.meta;

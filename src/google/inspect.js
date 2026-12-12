@@ -16,6 +16,7 @@ import { goto, pageText, hasText } from './common.js';
 import { logger } from '../util/log.js';
 import { sameGoogleAccount } from '../util/gmail.js';
 import { probeFamilyProto, probePaymentsProto, probeSubscriptionProto, withHlEn } from './probe-proto.js';
+import { probeMemberEmailsRpc } from './family-proto.js';
 
 const FAMILY_CREATE_HINTS = ['创建家庭', '开始使用家庭', '建立家庭', 'Create family', 'Get started', '创建家庭群组'];
 const FAMILY_INVITE_HINTS = ['邀请家庭成员', '邀请成员', '添加家庭成员', 'Invite family member', 'Invite member', 'Add family member'];
@@ -93,46 +94,28 @@ export async function probeFamily(page, { accountEmail = '' } = {}) {
       } catch {
         out.memberRefs = [];
       }
-      // 邮箱富化：优先同源并发 fetch 抓 SSR HTML 中的邮箱（免逐页跳转），缺失项再回退单页导航
-      if (Array.isArray(out.memberRefs) && out.memberRefs.length) {
-        const targets = out.memberRefs.slice(0, 6);
-        try {
-          const fetchedEmails = await page.evaluate(async (hrefs) => {
-            const decode = (h) => h.replace(/&#64;/g, '@').replace(/\\u0040/gi, '@').replace(/&#46;/g, '.');
-            return Promise.all(
-              hrefs.map(async (h) => {
-                try {
-                  const u = h.includes('?') ? h : `${h}?hl=en`;
-                  const r = await fetch(u, { credentials: 'include' });
-                  const html = decode(await r.text());
-                  return [...new Set((html.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((e) => e.toLowerCase()))];
-                } catch {
-                  return [];
-                }
-              })
-            );
-          }, targets.map((r) => r.href));
-          fetchedEmails.forEach((list, idx) => {
-            const picked = (list || []).find((em) => !accountEmail || !sameGoogleAccount(em, accountEmail));
-            if (picked) targets[idx].email = picked;
-          });
-        } catch {
-          /* 同源并发提取异常则回退逐页访问 */
-        }
-        for (const ref of targets) {
-          if (ref.email) continue;
-          try {
-            await goto(page, withHlEn(ref.href), { timeout: 25000, tries: 1 });
-            await page.waitForTimeout(1600);
-            const mtxt = await pageText(page, 4000);
-            const all = (mtxt.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((e) => e.toLowerCase());
-            const picked = all.find((em) => !accountEmail || !sameGoogleAccount(em, accountEmail));
-            if (picked) ref.email = picked;
-          } catch {
-            /* 单成员失败不拖累整体 */
-          }
-        }
+      /* 待处理邀请（i/ 锚点）渲染态直取——抽屉「待邀」对账数据源（与 familysync
+         的 listFamilyEntries 同构）；proto 路径的 SSR i 锚点是彩票不采。 */
+      try {
+        out.invitations = await page.evaluate(() => {
+          const seen = new Set();
+          return [...document.querySelectorAll('a[href*="family/member/i/"]')].map((a) => {
+            const m = (a.getAttribute('href') || '').match(/family\/member\/i\/(-?\d+)/);
+            if (!m || seen.has(m[1])) return null;
+            seen.add(m[1]);
+            const raw = `${a.innerText || ''} ${a.textContent || ''}`;
+            const email = (raw.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0];
+            const lines = (a.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
+            return { id: m[1], name: email || lines[0] || '', email };
+          }).filter(Boolean).slice(0, 10);
+        });
+      } catch {
+        out.invitations = [];
       }
+      /* 邮箱不在本函数抓：SSR 全文正则会抓到切换器弹层/名册邮箱（全错配案 2026-12-14），
+         单页 pageText 又可能命中页面其它可见邮箱（管理员/页脚）——统一由 probeFamilyFast
+         走 probeMemberEmailsRpc（[role=main] 可见叶子邮箱，zeolrgqdxuaq 案校准版）。 */
+      if (Array.isArray(out.memberRefs)) out.memberRefs.forEach((r) => { r.email = ''; });
       out.detail = `家庭管理员，成员 ${out.memberCount ?? '?'}/5${out.full ? '（已满员）' : ''}${out.sharing === 'on' ? '，共享已开' : ''}`;
     } else if (await hasText(page, FAMILY_CREATE_HINTS)) {
       out.state = 'no_family';
@@ -279,10 +262,29 @@ export async function probeOneSharingSwitch(page) {
   }
 }
 
-/** 快速刷新家庭状态（协议优先，回落 DOM 版） */
+/** 快速刷新家庭状态（协议优先，回落 DOM 版）。
+ *  成员邮箱统一在此渲染态补抓（probeMemberEmailsRpc：[role=main] 可见叶子邮箱=唯一可信，
+ *  zeolrgqdxuaq 案校准）。SSR 全文正则已从两路探测中移除——成员页 SSR 里的邮箱串是
+ *  账号切换器弹层/内嵌名册，每页返回同一串，find(非母号) 必撞第一个 → 全员错配。
+ *  代价：缺邮箱的成员逐页导航 ~3s/个（≤5 席上限内可接受）。 */
 export async function probeFamilyFast(page, { accountEmail = '' } = {}) {
   const protoF = await probeFamilyProto(page, config.family?.detailsUrl, { accountEmail }).catch(() => null);
-  return protoF || (await probeFamily(page, { accountEmail }));
+  const f = protoF || (await probeFamily(page, { accountEmail }));
+  if (f?.state === 'manager' && Array.isArray(f.memberRefs) && f.memberRefs.length) {
+    const idOf = (r) => /\/g\/(-?\d+)/.exec(r.href || '')?.[1] || '';
+    const placeholder = (n) => !n || /^(member|成员)$/i.test(String(n).trim());
+    const missing = f.memberRefs.map(idOf).filter((id, i) => id && (!f.memberRefs[i].email || placeholder(f.memberRefs[i].name)));
+    if (missing.length) {
+      const emMap = await probeMemberEmailsRpc(page, missing, { authuser: 0 }).catch(() => ({}));
+      for (const ref of f.memberRefs) {
+        const info = emMap?.[idOf(ref)];
+        if (!info) continue;
+        if (!ref.email) ref.email = (info.emails || []).find((em) => !sameGoogleAccount(em, accountEmail)) || '';
+        if (placeholder(ref.name) && info.name) ref.name = info.name;
+      }
+    }
+  }
+  return f;
 }
 
 /** 母号登录成功后的完整侦察入口。所有失败都吞掉降级为 unknown，绝不影响登录主链路。

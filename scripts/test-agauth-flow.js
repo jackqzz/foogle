@@ -7,12 +7,23 @@ import { EventEmitter } from 'node:events';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'foogle-agauth-'));
 process.env.GUGUGAGA_DB = path.join(tmpDir, 'db.json');
-fs.writeFileSync(process.env.GUGUGAGA_DB, JSON.stringify({ version: 2, seq: 1, accounts: {}, proxies: {}, poolContainers: {} }));
+fs.writeFileSync(process.env.GUGUGAGA_DB, JSON.stringify({
+  version: 2,
+  seq: 1,
+  accounts: {
+    pooled: { id: 'pooled', email: 'pooled@example.test', role: 'child', proxy: '', poolContainerId: 'pool1' }
+  },
+  proxies: {},
+  poolContainers: {
+    pool1: { id: 'pool1', proxy: 'socks5://user:pass@10.9.9.9:1080' }
+  }
+}));
 
 const { config } = await import('../src/config.js');
 config.artifactsDir = path.join(tmpDir, 'artifacts');
 
-const { isHttpResponseComplete, buildAuthUrl } = await import('../src/google/antigravity.js');
+const { isHttpResponseComplete, buildAuthUrl, proxiesFor, verifyTokenEmail, probeAntigravityRequest } = await import('../src/google/antigravity.js');
+const { effectiveProxyOf } = await import('../src/store.js');
 const { extractCode, sanitizeUrl, authorizeAntigravity } = await import('../src/google/agauth.js');
 
 after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
@@ -22,6 +33,93 @@ test('buildAuthUrl locks hl=en and passes login_hint + authuser to bypass accoun
   assert.equal(u.searchParams.get('hl'), 'en');
   assert.equal(u.searchParams.get('login_hint'), 'nchu02600@gmail.com');
   assert.equal(u.searchParams.get('authuser'), '8');
+});
+
+test('proxiesFor resolves pooled child egress from its pool container', () => {
+  const acc = { id: 'pooled', email: 'pooled@example.test', role: 'child', proxy: '', poolContainerId: 'pool1' };
+  assert.equal(effectiveProxyOf(acc), 'socks5://user:pass@10.9.9.9:1080');
+  assert.equal(proxiesFor(acc).exit?.host, '10.9.9.9');
+  assert.equal(proxiesFor(acc).exit?.port, 1080);
+});
+
+test('token network layer reports missing egress explicitly instead of null.host', async () => {
+  const oldUpstream = config.proxy?.upstream;
+  if (config.proxy) config.proxy.upstream = '';
+  try {
+    const r = await verifyTokenEmail('dummy', { id: 'no-proxy', email: 'noproxy@example.test', proxy: '' });
+    assert.equal(r.ok, false);
+    assert.match(r.error || '', /未配置可用代理出口/);
+    assert.doesNotMatch(r.error || '', /reading 'host'/);
+  } finally {
+    if (config.proxy) config.proxy.upstream = oldUpstream;
+  }
+});
+
+test('probeAntigravityRequest captures HTTP and network error messages per attempt', async () => {
+  const unauth = await probeAntigravityRequest({ email: 'none@example.test' });
+  assert.equal(unauth.ok, false);
+  assert.equal(unauth.stage, 'auth');
+  assert.match(unauth.error, /未授权/);
+
+  const acc = { email: 'req@example.test', proxy: 'socks5://u:p@127.0.0.1:1080', agy: { refreshToken: 'RT_TEST' } };
+  const denied = await probeAntigravityRequest(acc, {
+    refresh: async () => ({ ok: true, status: 200, accessToken: 'AT_TEST' }),
+    post: async (host) => ({
+      status: 403,
+      text: `{"error":{"message":"validation_required on ${host}"}}`,
+      json: { error: { message: `validation_required on ${host}` } }
+    })
+  });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.stage, 'generateContent');
+  assert.equal(denied.attempts.length, 3); // refresh + daily + prod
+  assert.equal(denied.attempts[0].step, 'refresh');
+  assert.match(denied.error, /validation_required/);
+
+  const networkFail = await probeAntigravityRequest(acc, {
+    refresh: async () => ({ ok: true, status: 200, accessToken: 'AT_TEST' }),
+    post: async () => { throw new Error('SOCKS5 握手失败: ECONNREFUSED'); }
+  });
+  assert.equal(networkFail.ok, false);
+  assert.match(networkFail.error, /ECONNREFUSED/);
+  assert.equal(networkFail.attempts.filter((x) => x.step === 'generateContent').length, 2);
+});
+
+test('probeAntigravityRequest reports success when any inference endpoint accepts the request', async () => {
+  const acc = { email: 'req@example.test', proxy: 'socks5://u:p@127.0.0.1:1080', agy: { refreshToken: 'RT_TEST' } };
+  let calls = 0;
+  let sentPayload = null;
+  const r = await probeAntigravityRequest(acc, {
+    project: 'aicode-consumers',
+    refresh: async () => ({ ok: true, status: 200, accessToken: 'AT_TEST' }),
+    post: async (host, path, headers, payload) => {
+      calls++;
+      sentPayload = payload;
+      if (calls === 1) throw new Error('daily timeout');
+      return { status: 200, text: '{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}', json: { candidates: [] } };
+    }
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 200);
+  assert.equal(r.attempts.length, 3);
+  assert.equal(sentPayload.project, 'aicode-consumers');
+  assert.match(r.detail, /请求成功/);
+});
+
+test('probeAntigravityRequest treats HTTP 429 quota as success (request reached data plane)', async () => {
+  const acc = { email: 'req@example.test', proxy: 'socks5://u:p@127.0.0.1:1080', agy: { refreshToken: 'RT_TEST' } };
+  const r = await probeAntigravityRequest(acc, {
+    refresh: async () => ({ ok: true, status: 200, accessToken: 'AT_TEST' }),
+    post: async () => ({
+      status: 429,
+      text: '{"error":{"message":"Resource has been exhausted (e.g. check quota)."}}',
+      json: { error: { message: 'Resource has been exhausted (e.g. check quota).' } }
+    })
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 429);
+  assert.equal(r.state, 'clean');
+  assert.match(r.detail, /配额耗尽/);
 });
 
 test('isHttpResponseComplete detects exact Content-Length and chunked end without false positives', () => {

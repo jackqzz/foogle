@@ -128,9 +128,16 @@ async function httpConnectTunnel(parsed, targetHost, targetPort, timeoutMs, preS
   const sock = preSocket || (await connectRaw(parsed.host, parsed.port, timeoutMs));
   await new Promise((resolve, reject) => {
     let buf = '';
+    // connectRaw 成功后 sock.setTimeout(0) 已禁用 socket 超时——CONNECT 响应等待必须自带定时器，
+    // 否则对端「接受 TCP 但永不应答」会把 chainTunnel 挂死（上层所有调用一起卡死）。
+    const timer = setTimeout(() => {
+      try { sock.destroy(); } catch { /* ignore */ }
+      reject(new Error(`代理 CONNECT 响应超时 ${timeoutMs}ms`));
+    }, timeoutMs);
     const onData = (chunk) => {
       buf += chunk.toString('latin1');
       if (buf.includes('\r\n\r\n')) {
+        clearTimeout(timer);
         sock.removeListener('data', onData);
         const status = buf.split('\r\n')[0] || '';
         const code = Number((status.match(/\s(\d{3})\s/) || [])[1]);
@@ -139,7 +146,8 @@ async function httpConnectTunnel(parsed, targetHost, targetPort, timeoutMs, preS
       }
     };
     sock.on('data', onData);
-    sock.once('error', (e) => reject(new Error(`代理隧道错误: ${e.message}`)));
+    sock.once('error', (e) => { clearTimeout(timer); reject(new Error(`代理隧道错误: ${e.message}`)); });
+    sock.once('close', () => { clearTimeout(timer); reject(new Error('代理连接被关闭（CONNECT 未应答）')); });
     const auth = parsed.hasAuth
       ? `Proxy-Authorization: Basic ${Buffer.from(`${parsed.username}:${parsed.password || ''}`).toString('base64')}\r\n`
       : '';
@@ -176,10 +184,21 @@ async function socks5Tunnel(parsed, targetHost, targetPort, timeoutMs, preSocket
   sock.on('data', pumpListener);
   const readN = (n) =>
     new Promise((resolve, reject) => {
-      pending.push({ n, resolve });
+      const entry = { n, resolve: null };
+      // TCP 已通但对端永不回 SOCKS5 字节（死代理半开连接）时必须有自deadline——
+      // socket 超时在 connectRaw 里已被 setTimeout(0) 关掉，'timeout' 事件永远不会来。
+      const timer = setTimeout(() => {
+        const i = pending.indexOf(entry);
+        if (i !== -1) pending.splice(i, 1);
+        try { sock.destroy(); } catch { /* ignore */ }
+        reject(new Error(`SOCKS5 握手超时 ${timeoutMs}ms`));
+      }, timeoutMs);
+      entry.resolve = (b) => { clearTimeout(timer); resolve(b); };
+      pending.push(entry);
       pump();
-      sock.once('error', (e) => reject(new Error(`SOCKS 错误: ${e.message}`)));
-      sock.once('timeout', () => reject(new Error('SOCKS 握手超时')));
+      sock.once('error', (e) => { clearTimeout(timer); reject(new Error(`SOCKS 错误: ${e.message}`)); });
+      sock.once('close', () => { clearTimeout(timer); reject(new Error('SOCKS 连接被关闭（握手未完成）')); });
+      sock.once('timeout', () => { clearTimeout(timer); reject(new Error('SOCKS 握手超时')); });
     });
 
   const methods = parsed.hasAuth ? Buffer.from([0x05, 0x02, 0x00, 0x02]) : Buffer.from([0x05, 0x01, 0x00]);

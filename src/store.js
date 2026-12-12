@@ -42,7 +42,7 @@ export const DB_VERSION = 2;
 export const ROLES = ['master', 'child', 'standalone'];
 export const INVITE_STATES = ['none', 'pending', 'sent', 'joined', 'rejected', 'conflict'];
 
-const EMPTY = { version: DB_VERSION, seq: 1, accounts: {}, proxies: {}, poolContainers: {} };
+const EMPTY = { version: DB_VERSION, seq: 1, accounts: {}, proxies: {}, poolContainers: {}, qrStats: { counts: {}, log: [] } };
 
 /** Google 家庭组 6 人含管理员 → 一个母号最多挂 5 个子号 */
 export function defaultCapacity() {
@@ -110,6 +110,9 @@ export function migrateDb(input) {
     d.poolContainers = {};
     changed = true;
   }
+  /* 扫码台身份统计（qrStats）不进迁移——懒初始化：recordQrScan 首写时创建，
+     qrStatsSnapshot 容忍缺键。否则老库/测试夹具一读就触发迁移落盘，
+     踩「dryRun 不写库」契约（2026-12-12 实证）。 */
   const seq = Number(d.seq);
   if (!Number.isFinite(seq) || seq < 1) {
     d.seq = 1;
@@ -1585,9 +1588,12 @@ export function listAccounts(filter = {}) {
     const agyBanned = set.delete('agy_banned');
     const agyClean = set.delete('agy_clean');
     const agyUnchecked = set.delete('agy_unchecked');
+    const agyUnauthorized = set.delete('agy_unauthorized');
     if (set.size) arr = arr.filter((a) => set.has(a.status));
     if (agyBanned) arr = arr.filter((a) => a.agy?.state === 'banned');
     if (agyClean) arr = arr.filter((a) => a.agy?.state === 'clean');
+    /* 掉授权 = refresh 返回 invalid_grant 打上的标记（凭证失效，需重跑授权） */
+    if (agyUnauthorized) arr = arr.filter((a) => a.agy?.state === 'unauthorized');
     if (agyUnchecked) arr = arr.filter((a) => !['banned', 'clean'].includes(a.agy?.state));
   }
   if (filter.q) {
@@ -1701,6 +1707,35 @@ export async function bumpStat(id, key, delta = 1) {
     acc.updatedAt = Date.now();
     persist(d);
   });
+}
+
+/* ------------------------------------------------------------------ *
+ * 扫码台身份统计（2026-12-12）：按操作员身份记录「完成」的扫码。
+ * 完成口径 = shellunlock 复核确认（manual_confirmed），不是点「已扫完」的点击数。
+ * 归属：认领者（qr-claim 写入 shell.scanOwner），人工确认可覆盖。访客令牌也算一个身份。
+ * ------------------------------------------------------------------ */
+export async function recordQrScan(owner, { accountId = '', email = '' } = {}) {
+  const who = String(owner || '').slice(0, 64);
+  if (!who) return null;
+  let out = null;
+  await lock(async () => {
+    const d = db();
+    d.qrStats = d.qrStats || { counts: {}, log: [] };
+    d.qrStats.counts = d.qrStats.counts || {};
+    d.qrStats.log = Array.isArray(d.qrStats.log) ? d.qrStats.log : [];
+    d.qrStats.counts[who] = (d.qrStats.counts[who] || 0) + 1;
+    d.qrStats.log.push({ owner: who, accountId, email, at: Date.now() });
+    if (d.qrStats.log.length > 300) d.qrStats.log = d.qrStats.log.slice(-300);
+    persist(d);
+    out = { owner: who, count: d.qrStats.counts[who] };
+  });
+  return out;
+}
+
+export function qrStatsSnapshot() {
+  const d = db();
+  const s = d.qrStats || {};
+  return { counts: { ...(s.counts || {}) }, log: [...(s.log || [])].slice(-50) };
 }
 
 /** 删除账号；删母号时其子号降级为 standalone 并写一条 history */
@@ -2213,6 +2248,22 @@ export function sessionKeyOf(acc) {
   return acc ? acc.id : '';
 }
 
+/** 账号实际出口代理原文：个人代理优先；池子号取所属池容器代理（浏览器同出口），
+ * 无池归属才兼容旧母子容器模型回退母号代理。返回 '' = 无账号级出口。 */
+export function effectiveProxyOf(acc) {
+  if (!acc) return '';
+  if (acc.proxy) return acc.proxy;
+  if (acc.poolContainerId) {
+    const pool = getPoolContainer(acc.poolContainerId);
+    return pool?.proxy || '';
+  }
+  if (acc.parentId) {
+    const owner = getAccount(acc.parentId);
+    return owner?.proxy || '';
+  }
+  return '';
+}
+
 
 /* ---------------- 子号池容器注册表（与账号/代理同库同锁） ---------------- */
 
@@ -2249,6 +2300,35 @@ export async function removePoolContainer(poolId) {
       persist(d);
     }
   });
+}
+
+/* ------------------------------------------------------------------ *
+ * 死号统一判定（清理死号/自动清理共用同一口径）
+ * 死 = 掉登录（session 失效 logged_out / RT 被吊销 unauthorized）
+ *   ∪ 跳人机（screen.state=dead + 人机检测/验证码族 status）
+ *   ∪ 封反重力（agy.state=banned）
+ * ------------------------------------------------------------------ */
+const DEAD_STATUS_SET = new Set([
+  'dead', 'captcha', 'qr_challenge', 'needs_verification', 'sms_required',
+  'blocked', 'suspended', 'bad_password', 'no_account', 'logged_out'
+]);
+
+/** 返回死号原因文案；非死号返回 '' */
+export function deadReasonOf(acc) {
+  if (!acc) return '';
+  if (acc.screen?.state === 'dead') {
+    return acc.screen.reason === 'manual' ? '手动标死' : `人机检测判死（${acc.screen.reason || 'dead'}）`;
+  }
+  const st = String(acc.status || '').toLowerCase();
+  if (st === 'logged_out') return '掉登录（会话失效）';
+  if (DEAD_STATUS_SET.has(st)) return `死号族状态 ${st}`;
+  if (acc.agy?.state === 'banned') return '反重力封禁';
+  if (acc.agy?.state === 'unauthorized') return '掉授权（refresh_token 被吊销）';
+  return '';
+}
+
+export function isDeadAccount(acc) {
+  return Boolean(deadReasonOf(acc));
 }
 
 /** 池容器占用数 = poolContainerId 指向它的**可登录**子号数（硬容量闸门的数据源）。
