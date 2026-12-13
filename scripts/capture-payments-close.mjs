@@ -2,19 +2,20 @@
 /**
  * 关闭支付资料抓包器（2026-12-14）
  * 背景：payments 动作两次 entry_failed / no-confirm——gpt-6.3-astra 版用
- * playwright click + 只观察不点确认，在 SPA 路由 + 手动确认两段上全卡死。
- * 本脚本全程录 batchexecute/POST 请求载荷 + 导航链 + DOM 可操作元素，
- * JS 驱动走完整个关闭流程，为协议化（batchexecute RPC）拿 rpcids+载荷模板。
+ * playwright click + 只观察不点确认，在 SPA 路由跳变 + Verify 门两处全卡死。
+ * 本脚本：JS 点入口 → 处理 Verify-it's-you 门（Next + 弹窗密码/TOTP 挑战）→
+ * 全程录 batchexecute/POST 载荷 + 导航链 + 帧内可操作元素，为协议化拿 rpcids。
  *
  * 用法（在 ~/foogle 下跑）:
- *   node scripts/capture-payments-close.mjs <email>            # 只到 review 页解剖
- *   node scripts/capture-payments-close.mjs <email> --close    # 真走完关闭
+ *   node scripts/capture-payments-close.mjs <email>            # 走完验证门，解剖确认页
+ *   node scripts/capture-payments-close.mjs <email> --close    # 连确认也点（真关）
  */
 import fs from 'node:fs';
 import { loadPlaywright } from '../src/pw.js';
 import { listAccounts, getPoolContainer } from '../src/store.js';
 import { adsActiveEndpoint, adsStartBrowser, adsWaitCdp } from '../src/roxy.js';
 import { verifyContainerAccount } from '../src/google/container-identity.js';
+import { totp } from '../src/totp.js';
 
 const email = String(process.argv[2] || '').trim().toLowerCase();
 const doClose = process.argv.includes('--close');
@@ -52,35 +53,35 @@ if (pool) {
 }
 log(`authuser=${authuser}`);
 
-const page = await context.newPage();
-const recordReq = (req) => {
-  const u = req.url();
-  if (!/batchexecute|\/data\/|\.js\?/i.test(u) || u.includes('batchexecute')) {
-    const post = req.postData() || '';
-    if (req.method() === 'POST' || u.includes('batchexecute')) {
-      const entry = { t: Date.now(), method: req.method(), url: u.slice(0, 300), post: post.slice(0, 2000) };
-      capture.requests.push(entry);
-      if (u.includes('batchexecute')) {
-        const rpcid = u.match(/rpcids=([A-Za-z0-9_-]+)/)?.[1] || '?';
-        log(`REQ  ${rpcid} ${u.slice(0, 140)}`);
-        log(`     post: ${post.slice(0, 500)}`);
-      }
+const cap = { popups: [] };
+const hookPage = (p, tag) => {
+  p.on('request', (req) => {
+    const u = req.url(), post = req.postData() || '';
+    if (req.method() !== 'POST' && !u.includes('batchexecute')) return;
+    capture.requests.push({ t: Date.now(), page: tag, url: u.slice(0, 300), post: post.slice(0, 2000) });
+    const rpcid = u.match(/rpcids=([A-Za-z0-9_-]+)/)?.[1];
+    if (u.includes('batchexecute') || post.includes('f.req')) {
+      log(`REQ${tag ? `[${tag}]` : ''} ${rpcid || ''} ${u.slice(0, 130)}`);
+      log(`     post: ${post.slice(0, 400)}`);
     }
-  }
+  });
+  p.on('response', async (res) => {
+    const u = res.url();
+    if (!u.includes('batchexecute')) return;
+    let body = '';
+    try { body = (await res.text()).slice(0, 2500); } catch { /* released */ }
+    capture.responses.push({ t: Date.now(), page: tag, status: res.status(), url: u.slice(0, 200), body });
+    log(`RES${tag ? `[${tag}]` : ''} ${u.match(/rpcids=([A-Za-z0-9_-]+)/)?.[1] || '?'} ${res.status()} body=${body.slice(0, 200)}`);
+  });
 };
+
+context.on('page', (p) => { cap.popups.push(p); hookPage(p, 'popup'); log(`POPUP 出现: ${p.url().slice(0, 100)}`); });
+
+const page = await context.newPage();
+hookPage(page, 'main');
 page.on('framenavigated', (f) => {
   capture.navigations.push({ t: Date.now(), frame: f !== page.mainFrame(), url: f.url() });
-  log(`NAV${f !== page.mainFrame() ? '(iframe)' : '    '} → ${f.url().slice(0, 140)}`);
-});
-page.on('request', recordReq);
-page.on('response', async (res) => {
-  const u = res.url();
-  if (!u.includes('batchexecute')) return;
-  let body = '';
-  try { body = (await res.text()).slice(0, 3000); } catch { /* 已释放 */ }
-  const rpcid = u.match(/rpcids=([A-Za-z0-9_-]+)/)?.[1] || '?';
-  capture.responses.push({ t: Date.now(), status: res.status(), url: u.slice(0, 300), body });
-  log(`RES  ${rpcid} ${res.status()} body=${body.slice(0, 240)}`);
+  log(`NAV${f !== page.mainFrame() ? '(if)' : '   '} → ${f.url().slice(0, 130)}`);
 });
 
 const settingsUrl = `https://pay.google.com/gp/w/u/${authuser}/home/settings?hl=en`;
@@ -88,64 +89,10 @@ await page.goto(settingsUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }).
 await sleep(5000);
 log(`落地: ${page.url()}`);
 
-const dumpAffordances = async (tag) => {
-  const items = await page.evaluate(() => {
-    const vis = (e) => {
-      try {
-        if (!e.getClientRects().length) return false;
-        const s = getComputedStyle(e);
-        return s.display !== 'none' && s.visibility !== 'hidden';
-      } catch { return false; }
-    };
-    const out = [];
-    for (const el of document.querySelectorAll('a, button, [role="button"], [role="link"], [role="radio"], select, [jsaction]')) {
-      const t = (el.textContent || '').trim().slice(0, 80);
-      const aria = el.getAttribute('aria-label') || '';
-      if (!t && !aria) continue;
-      out.push({
-        tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || '',
-        text: t, aria: aria.slice(0, 80), href: (el.getAttribute('href') || '').slice(0, 160),
-        jsname: el.getAttribute('jsname') || '', visible: vis(el)
-      });
-    }
-    return out;
-  }).catch(() => []);
-  capture.dom[tag] = { url: page.url(), items };
-  log(`[${tag}] ${page.url().slice(0, 100)} — 可操作 ${items.length}:`);
-  for (const it of items) {
-    log(`  ${it.visible ? '👁' : '🚫'} <${it.tag}${it.role ? ` ${it.role}` : ''}> "${(it.text || it.aria).slice(0, 55)}"${it.href ? ` href=${it.href.slice(0, 80)}` : ''}${it.jsname ? ` js=${it.jsname}` : ''}`);
-  }
-  return items;
-};
-
-await dumpAffordances('settings');
-
-/* JS 点入口——playwright click 在 SPA 路由跳变时会抛超时（本次故障实证） */
-const ENTRY = /^(?:关闭(?:付款|支付)资料|close payments? profile)$/i;
-const entryClicked = await page.evaluate((re) => {
-  const rx = new RegExp(re, 'i');
-  const el = [...document.querySelectorAll('a, [role="link"], button')].find((e) => {
-    const t = (e.textContent || '').trim();
-    return rx.test(t) && e.getClientRects().length;
-  });
-  if (!el) return false;
-  el.scrollIntoView({ block: 'center' });
-  el.click();
-  return (el.textContent || '').trim().slice(0, 60);
-}, ENTRY.source);
-log(`入口 JS click: ${entryClicked || '未找到'}`);
-capture.clicks.push({ t: Date.now(), target: 'entry', result: entryClicked });
-await sleep(4000);
-await dumpAffordances('after-entry');
-
-if (doClose) {
-  /* 确认页驱动：90s 观察窗，见到「Continue/Close payments profile」类按钮就 JS 点，
-     全程录 mutation 请求；收敛=设置页 readSettings 复核 closed */
-  const deadline = Date.now() + 90000;
-  let lastUrl = '';
-  while (Date.now() < deadline) {
-    await sleep(2000);
-    const state = await page.evaluate(() => {
+const dumpAll = async (tag) => {
+  const out = { url: page.url(), frames: [] };
+  for (const fr of page.frames()) {
+    const items = await fr.evaluate(() => {
       const vis = (e) => {
         try {
           if (!e.getClientRects().length) return false;
@@ -153,60 +100,155 @@ if (doClose) {
           return s.display !== 'none' && s.visibility !== 'hidden';
         } catch { return false; }
       };
-      const btns = [...document.querySelectorAll('button, [role="button"], a[role="button"], select')]
-        .filter(vis)
-        .map((b) => ({ tag: b.tagName.toLowerCase(), text: (b.textContent || '').trim().slice(0, 60) }))
-        .filter((b) => b.text);
-      const selects = [...document.querySelectorAll('select')].filter(vis).length;
-      return { url: location.href, title: document.title, selects, btns: btns.slice(0, 20) };
-    }).catch(() => ({ btns: [] }));
-    if (state.url !== lastUrl) { lastUrl = state.url; log(`[观察] ${state.url?.slice(0, 110)}`); }
-    log(`  按钮: ${JSON.stringify((state.btns || []).map((b) => `${b.tag}:${b.text}`).slice(0, 10))} selects=${state.selects}`);
-    /* select 先选第一个非 placeholder 选项（理由下拉） */
-    if (state.selects) {
-      const picked = await page.evaluate(() => {
-        const s = [...document.querySelectorAll('select')].find((x) => x.getClientRects().length);
-        if (!s || s.selectedIndex > 0) return false;
-        for (let i = 1; i < s.options.length; i++) {
-          if (s.options[i].value && !s.options[i].disabled) {
-            s.selectedIndex = i;
-            s.dispatchEvent(new Event('change', { bubbles: true }));
-            return s.options[i].text;
-          }
-        }
-        return false;
-      }).catch(() => false);
-      if (picked) log(`  → 下拉选了 "${String(picked).slice(0, 40)}"`);
+      const out = [];
+      for (const el of document.querySelectorAll('a, button, [role="button"], [role="link"], select, input[type="password"], input[name="totpPin"], #totpPin')) {
+        const t = (el.textContent || '').trim().slice(0, 80);
+        const aria = el.getAttribute('aria-label') || '';
+        if (!t && !aria && el.tagName !== 'INPUT') continue;
+        out.push({
+          tag: el.tagName.toLowerCase(), role: el.getAttribute('role') || '',
+          text: t, aria: aria.slice(0, 80), href: (el.getAttribute('href') || '').slice(0, 140),
+          name: el.getAttribute('name') || '', type: el.getAttribute('type') || '',
+          jsname: el.getAttribute('jsname') || '', visible: vis(el)
+        });
+      }
+      return { text: (document.body?.innerText || '').slice(0, 500), items: out };
+    }).catch(() => ({ text: '', items: [] }));
+    const furl = fr.url();
+    out.frames.push({ url: furl.slice(0, 200), text: items.text, items: items.items });
+    if (!items.items.length && !items.text) continue;
+    log(`[${tag}] 帧 ${furl.slice(0, 100)}`);
+    if (items.text) log(`    文本: ${items.text.slice(0, 200).replace(/\n/g, ' | ')}`);
+    for (const it of items.items.slice(0, 25)) {
+      log(`    ${it.visible ? '👁' : '🚫'} <${it.tag}${it.type ? ` ${it.type}` : ''}> "${(it.text || it.aria || it.name).slice(0, 55)}"${it.href ? ` href=${it.href.slice(0, 70)}` : ''}`);
     }
-    /* 确认/继续按钮：close|confirm|continue|done|关闭|确认|继续，排除 cancel/dismiss/back */
-    const conf = (state.btns || []).find((b) => /close payments? profile|close profile|confirm|continue|done|关闭|确认|继续/i.test(b.text)
-      && !/cancel|dismiss|back|取消|返回|help|learn/i.test(b.text));
-    if (conf) {
-      const clicked = await page.evaluate((text) => {
-        const el = [...document.querySelectorAll('button, [role="button"]')]
-          .find((b) => (b.textContent || '').trim().slice(0, 60) === text && b.getClientRects().length);
-        if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return 'disabled';
-        el.click();
-        return true;
-      }, conf.text).catch(() => false);
-      log(`  → JS click "${conf.text}" = ${clicked}`);
-      capture.clicks.push({ t: Date.now(), target: conf.text, result: clicked });
+  }
+  capture.dom[tag] = out;
+  return out;
+};
+
+/* 帧内 JS 点击（playwright click 在 SPA/iframe 路由跳变时抛——本次故障实证） */
+const frameClick = async (scope, regexes) => {
+  for (const fr of scope.frames()) {
+    const hit = await fr.evaluate((res) => {
+      const rx = res.map((r) => new RegExp(r, 'i'));
+      const el = [...document.querySelectorAll('a, button, [role="button"], [role="link"]')].find((e) => {
+        const t = (e.textContent || '').trim();
+        return rx.some((r) => r.test(t)) && e.getClientRects().length;
+      });
+      if (!el) return false;
+      el.scrollIntoView({ block: 'center' });
+      el.click();
+      return (el.textContent || '').trim().slice(0, 60);
+    }, regexes.map((r) => r.source)).catch(() => false);
+    if (hit) return hit;
+  }
+  return false;
+};
+
+await dumpAll('settings');
+
+const ENTRY = [/^(?:关闭(?:付款|支付)资料|close payments? profile)$/i];
+const entryHit = await frameClick(page, ENTRY);
+log(`入口 JS click: ${entryHit || '未找到'}`);
+capture.clicks.push({ t: Date.now(), target: 'entry', result: entryHit });
+await sleep(4000);
+await dumpAll('after-entry');
+
+/* ── Verify-it's-you 门：Next → 弹窗挑战（密码+TOTP）──────────── */
+const verifyVisible = await page.evaluate(() =>
+  /verify it.?s you|verify your identity/i.test(document.body?.innerText || ''));
+log(`Verify 门出现: ${verifyVisible}`);
+
+if (verifyVisible) {
+  const nextHit = await frameClick(page, [/^next$/i, /^下一/i]);
+  log(`Verify Next: ${nextHit || '未找到'}`);
+  capture.clicks.push({ t: Date.now(), target: 'verify-next', result: nextHit });
+}
+
+/* 弹窗挑战处理 + 主窗观察，60s 窗口 */
+const deadline = Date.now() + 90000;
+let verified = false, dumped = false;
+while (Date.now() < deadline) {
+  await sleep(2000);
+  /* 弹窗挑战循环 */
+  for (const p of cap.popups) {
+    if (p.isClosed()) continue;
+    const st = await p.evaluate(() => {
+      const vis = (e) => e.getClientRects().length > 0;
+      const pwd = [...document.querySelectorAll('input[type="password"]:not([aria-hidden="true"])')].find(vis);
+      const otp = [...document.querySelectorAll('input[name="totpPin"],#totpPin')].find(vis);
+      const nxt = [...document.querySelectorAll('#passwordNext,#totpNext,button')].find((b) => vis(b) && /next|下一|verify|验证|continue|继续/i.test(b.textContent || ''));
+      const err = [...document.querySelectorAll('[role="alert"],.o6cuMc')].map((e) => (e.textContent || '').trim()).filter(Boolean).slice(0, 2);
+      return { url: location.href, pwd: !!pwd, otp: !!otp, next: !!nxt, err };
+    }).catch(() => null);
+    if (!st) continue;
+    if (st.pwd && acc.password) {
+      log(`[popup] 填密码 (${st.url.slice(0, 80)})`);
+      await p.fill('input[type="password"]:not([aria-hidden="true"])', acc.password).catch((e) => log(`  fill pwd: ${e.message.slice(0, 60)}`));
+      const n = await frameClick(p, [/^next$/i, /^下一/i, /^verify$/i, /^验证$/i]);
+      log(`[popup] 密码 Next: ${n || '未点'}`);
+      capture.clicks.push({ t: Date.now(), target: 'popup-pwd-next', result: n });
+    } else if (st.otp && acc.totp) {
+      const code = totp(acc.totp);
+      log(`[popup] 填 TOTP (${st.url.slice(0, 80)})`);
+      await p.fill('input[name="totpPin"],#totpPin', code).catch((e) => log(`  fill otp: ${e.message.slice(0, 60)}`));
+      const n = await frameClick(p, [/^next$/i, /^下一/i, /^verify$/i, /^验证$/i]);
+      log(`[popup] TOTP Next: ${n || '未点'}`);
+      capture.clicks.push({ t: Date.now(), target: 'popup-totp-next', result: n });
+    } else {
+      log(`[popup] 待处理: ${st.url.slice(0, 100)} pwd=${st.pwd} otp=${st.otp} err=${JSON.stringify(st.err)}`);
     }
-    /* 收敛探测：fetch 设置页看 close 入口是否消失 */
+  }
+  /* 主窗 Verify 门还在不在 */
+  const stillVerify = await page.evaluate(() =>
+    /verify it.?s you|verify your identity/i.test(document.body?.innerText || '')).catch(() => true);
+  if (verifyVisible && !stillVerify && !verified) {
+    verified = true;
+    log('Verify 门已通过');
+    await sleep(3000);
+    await dumpAll('post-verify');
+  }
+  if (!verifyVisible && !dumped) {
+    dumped = true;
+    await dumpAll('post-entry');
+  }
+  /* 收敛：复核设置页是否已无关闭入口 */
+  const closed = await page.evaluate(async (au) => {
+    try {
+      const h = await (await fetch(`/gp/w/u/${au}/home/settings?hl=en`, { credentials: 'include' })).text();
+      return !/close payments? profile/i.test(h);
+    } catch { return -1; }
+  }, authuser).catch(() => -1);
+  if (closed === true) { log('收敛: 设置页已无关闭入口——资料已关'); break; }
+}
+
+await dumpAll('final');
+
+if (doClose) {
+  /* 关闭确认流：帧内找 Close payments profile / Confirm / Continue 按钮连点 */
+  const dl2 = Date.now() + 60000;
+  while (Date.now() < dl2) {
+    const hit = await frameClick(page, [
+      /^(?:close payments? profile|close profile|confirm|关闭(?:付款|支付)?资料|确认)$/i,
+      /^(?:continue|下一|继续|done)$/i
+    ]);
+    if (hit) { log(`关闭流点击: ${hit}`); capture.clicks.push({ t: Date.now(), target: 'close-flow', result: hit }); }
+    await sleep(2500);
     const closed = await page.evaluate(async (au) => {
       try {
         const h = await (await fetch(`/gp/w/u/${au}/home/settings?hl=en`, { credentials: 'include' })).text();
-        return !/close payments? profile|Close payments/i.test(h.replace(/&quot;|&#39;/g, "'"));
+        return !/close payments? profile/i.test(h);
       } catch { return -1; }
     }, authuser).catch(() => -1);
-    if (closed === true) { log('收敛: 设置页已无关闭入口——资料已关'); break; }
+    if (closed === true) { log('收敛: 资料已关闭'); break; }
   }
-  await dumpAffordances('final');
+  await dumpAll('closed-final');
 }
 
 const out = `/tmp/payments-capture-${email.replace(/[^a-z0-9]/g, '_')}.json`;
 fs.writeFileSync(out, JSON.stringify(capture, null, 1));
-log(`抓包落盘: ${out} (req=${capture.requests.length} res=${capture.responses.length} nav=${capture.navigations.length})`);
+log(`抓包落盘: ${out} (req=${capture.requests.length} res=${capture.responses.length} nav=${capture.navigations.length} popups=${cap.popups.length})`);
 await page.close().catch(() => {});
 browser.close();
 process.exit(0);
