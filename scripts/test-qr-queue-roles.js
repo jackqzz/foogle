@@ -33,17 +33,17 @@ assert.ok(!JSON.stringify(data).includes('m-'));
 console.log('QR queue role checks passed');
 
 /* ---------- 渠道作用域：?cid=<key> 时整页（items/candidates/sessions）收窄到该渠道 ---------- */
-const CH = 'a'.repeat(64);
+const CH = 'a'.repeat(32);
 const scopedAccounts = [
   // bound-other：已绑别的渠道 → 本渠道页不该出现
-  {id: 'bound-other', role: 'child', email: 'bo@example.test', channelId: 'b'.repeat(64), agy: {refreshToken: true, shell: {state: 'manual_qr'}}},
+  {id: 'bound-other', role: 'child', email: 'bo@example.test', channelId: 'b'.repeat(32), agy: {refreshToken: true, shell: {state: 'manual_qr'}}},
   // bound-mine：已绑本渠道
   {id: 'bound-mine', role: 'child', email: 'bm@example.test', channelId: CH, agy: {refreshToken: true, shell: {state: ''}}},
   // unbound：公共池，本渠道应可见
   {id: 'unbound', role: 'child', email: 'ub@example.test', channelId: '', agy: {refreshToken: true, shell: {state: ''}}}
 ];
 const scopedHistory = [
-  {id: 'h-bound-other', accountId: 'bound-other', owner: 'b'.repeat(64)},
+  {id: 'h-bound-other', accountId: 'bound-other', owner: 'b'.repeat(32)},
   {id: 'h-bound-mine', accountId: 'bound-mine', owner: 'laos'},
   {id: 'h-unbound-mine', accountId: 'unbound', owner: CH},
   {id: 'h-unbound-other', accountId: 'unbound', owner: 'bt'}

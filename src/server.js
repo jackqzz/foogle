@@ -1407,10 +1407,11 @@ var serverNow=0,localAt=0;
    /qrc/<身份|渠道key> 直达链接自动以该身份进入。认领 QR 归属当前身份，他人可见持码者。
    徽章上的数字 = 该身份完成的扫码数（复核通过后记账）。 */
 var PRESETS=['laos','bt','other'];
-/* 渠道 key 由服务端注入：/qrc/<64位hex> 不在上述三层字面量里，
+/* 渠道 key 由服务端注入：/qrc/<hex> 不在上述三层字面量里，
    因此用正则识别，并把渠道 key 追加到 PRESETS（页头徽章同样可点选）。
-   两种进入方式等价：/qrc/<hash>（路径形态）与 /qrc?cid=<hash>（渠道管理页复制的链接）。 */
-function isChannelId(x){return /^[0-9a-f]{64}$/.test(x||'');}
+   两种进入方式等价：/qrc/<hash>（路径形态）与 /qrc?cid=<hash>（渠道管理页复制的链接）。
+   长度 32（新）或 64（历史 key）都认——见 store.js#RE_CHANNEL_KEY。 */
+function isChannelId(x){return /^(?:[0-9a-f]{32}|[0-9a-f]{64})$/.test(x||'');}
 var channelNotes={}; /* 渠道 key → 备注，供页头徽章显示可读名 */
 channelNotes=${chNotesJson};
 var statsMap={};
@@ -2997,7 +2998,8 @@ setInterval(renewMine,30000); poll();
       logger.info(`新建渠道 ${r.channel.key.slice(0, 12)}…${r.channel.note ? ` (${r.channel.note})` : ''}`);
       return sendJson(res, 200, { ok: true, channel: r.channel, overview: channelOverview() });
     }
-    const mChannel = p.match(/^\/api\/channels\/([0-9a-f]{64})$/);
+    /* 单渠道路由：key 长度 32（新）或 64（历史）——与 store.js#RE_CHANNEL_KEY 同规 */
+    const mChannel = p.match(/^\/api\/channels\/([0-9a-f]{32}|[0-9a-f]{64})$/);
     if (mChannel && method === 'PATCH') {
       const body = await readBody(req);
       const c = await updateChannelNote(mChannel[1], body.note);

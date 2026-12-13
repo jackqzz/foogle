@@ -62,23 +62,27 @@ async function checkAsync(name, fn) {
   }
 }
 
-/* ---------- key 形状：64 位小写十六进制，不含特殊字符 ---------- */
+/* ---------- key 形状：32 位小写十六进制（新），历史 64 位继续有效 ---------- */
 useDb();
-check('makeChannelKey 输出 64 位小写十六进制', () => {
+check('makeChannelKey 输出 32 位小写十六进制', () => {
   const k = makeChannelKey();
-  assert.strictEqual(k.length, 64);
-  assert.match(k, /^[0-9a-f]{64}$/);
+  assert.strictEqual(k.length, 32);
+  assert.match(k, /^[0-9a-f]{32}$/);
   assert.ok(isValidChannelKey(k));
 });
 check('makeChannelKey 每次不同（强随机）', () => {
   const set = new Set(Array.from({ length: 50 }, () => makeChannelKey()));
   assert.strictEqual(set.size, 50);
 });
-check('非法 key 被拒', () => {
-  for (const bad of ['', 'abc', 'A'.repeat(64), 'g'.repeat(64), '0'.repeat(63), '0'.repeat(65), `${'0'.repeat(63)}-`]) {
+check('非法 key 被拒（长度/字符集都不对）', () => {
+  for (const bad of ['', 'abc', 'A'.repeat(32), 'g'.repeat(32), '0'.repeat(31), '0'.repeat(33),
+    `${'0'.repeat(31)}-`, '0'.repeat(48), '0'.repeat(63), '0'.repeat(65)]) {
     assert.ok(!isValidChannelKey(bad), `应拒绝: ${bad}`);
   }
+});
+check('历史 64 位 key 仍有效（向后兼容老库）', () => {
   assert.ok(isValidChannelKey('0'.repeat(64)));
+  assert.ok(isValidChannelKey('abcdef0123456789'.repeat(4)));
 });
 
 /* ---------- 创建 / 列表 / 备注 ---------- */
@@ -86,7 +90,7 @@ useDb();
 await checkAsync('创建渠道：自动生成 key，备注落库', async () => {
   const r = await createChannel({ note: '渠道甲' });
   assert.ok(r.channel, `创建失败: ${r.error}`);
-  assert.match(r.channel.key, /^[0-9a-f]{64}$/);
+  assert.match(r.channel.key, /^[0-9a-f]{32}$/);
   assert.strictEqual(r.channel.note, '渠道甲');
   assert.strictEqual(readDb().channels[r.channel.key].note, '渠道甲');
 });
@@ -144,7 +148,7 @@ await checkAsync('修改备注：只改 note，其余不动', async () => {
 });
 
 await checkAsync('修改备注：不存在的渠道返回 null', async () => {
-  const c = await updateChannelNote('f'.repeat(64), 'x');
+  const c = await updateChannelNote('f'.repeat(32), 'x');
   assert.strictEqual(c, null);
 });
 
@@ -353,7 +357,7 @@ check('迁移不创建 channels 键（懒初始化契约）', () => {
 
 check('渠道不存在时 getChannel 返回 null', () => {
   useDb();
-  assert.strictEqual(getChannel('a'.repeat(64)), null);
+  assert.strictEqual(getChannel('a'.repeat(32)), null);
 });
 
 /* ---------- 收尾 ---------- */

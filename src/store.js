@@ -1818,7 +1818,7 @@ export function qrStatsSnapshot() {
 }
 
 /* ---------------- 渠道（channels，2026-12-14 新增） ----------------
- * 渠道 = 扫码外协方。每渠道一条系统生成的随机 key（64 位十六进制、不含特殊字符），
+ * 渠道 = 扫码外协方。每渠道一条系统生成的随机 key（32 位十六进制、不含特殊字符），
  * 操作员在扫码台用「渠道 key」认领二维码（/qrc/<key> 直达）；扫码统计按 key 累计。
  *
  * 存储同库同锁，但**不进迁移**（懒初始化）：老库/测试夹具一读就触发迁移落盘会
@@ -1826,16 +1826,21 @@ export function qrStatsSnapshot() {
  * 计数不另存：直接由 qrSessions（扫码会话明细）按 owner=渠道 key 聚合，
  * 避免两套账本对不上。
  *
- * key 用 64 位十六进制而非 base64：① 满足「不含特殊字符」② 扫码台认领的 owner
- * 字段在服务端被 slice(0,64) 截断，64 位正好完整保留 ③ /qrc/<key> 的路径正则
- * 只放行 [a-z0-9-]，大写 base64 打不开直达链接。 */
-const RE_CHANNEL_KEY = /^[0-9a-f]{64}$/;
+ * key 用十六进制而非 base64：① 满足「不含特殊字符」② /qrc/<key> 的路径正则
+ * 只放行 [a-z0-9-]，大写 base64 打不开直达链接。
+ *
+ * 长度 32 位（16 字节随机，2026-12-14 用户裁决「太长了，减一半」）：
+ * 128 位熵对渠道口令绰绰有余；旧库里的 64 位 key 继续有效（见 RE_CHANNEL_KEY）。 */
+const RE_CHANNEL_KEY = /^(?:[0-9a-f]{32}|[0-9a-f]{64})$/;
+/** 新生成的 key 长度（hex 位数）。旧 key 可能是 64 位，判定用上面的正则 */
+export const CHANNEL_KEY_LEN = 32;
 
-/** 渠道 key：32 字节强随机 → 64 位小写十六进制 */
+/** 渠道 key：16 字节强随机 → 32 位小写十六进制 */
 export function makeChannelKey() {
-  return crypto.randomBytes(32).toString('hex');
+  return crypto.randomBytes(16).toString('hex');
 }
 
+/** 渠道 key 是否合法。注意：合法 ≠ 新生成的长度——历史 64 位 key 仍放行。 */
 export function isValidChannelKey(key) {
   return RE_CHANNEL_KEY.test(String(key || ''));
 }

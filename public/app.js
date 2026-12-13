@@ -3378,7 +3378,7 @@ function bind() {
   }
 
   /* ---------------- 渠道管理（2026-12-14） ----------------
-   * 渠道 = 扫码外协方。key 是系统生成的 64 位 hex；扫码台用 /qrc?cid=<key> 进入，
+   * 渠道 = 扫码外协方。key 是系统生成的 32 位 hex；扫码台用 /qrc?cid=<key> 进入，
    * 认领归该渠道，扫码数按 key 从扫码会话聚合。列表只允许改备注。 */
   let channelCache = { overview: {}, channels: [] };
   const channelQ = $('#channel-q');
