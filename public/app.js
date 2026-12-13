@@ -3414,11 +3414,11 @@ function bind() {
   function channelRowHtml(c) {
     const link = channelLink(c.key);
     return `<tr data-ckey="${esc(c.key)}">
+      <td><span class="channel-note">${c.note ? esc(c.note) : '<span class="dim">—</span>'}</span></td>
       <td><div class="channel-id">
         <a class="channel-key" href="${esc(link)}" target="_blank" title="点击打开该渠道的扫码台">${esc(c.key)}</a>
         <button class="btn mini channel-link-copy" data-ckey-copy="${esc(c.key)}" title="复制渠道 ID">复制</button>
       </div></td>
-      <td><span class="channel-note">${c.note ? esc(c.note) : '<span class="dim">—</span>'}</span></td>
       <td><span class="channel-accts" title="绑定到本渠道的账号数">${Number(c.accounts || 0)}</span></td>
       <td><button class="btn mini" data-clink-copy="${esc(c.key)}" title="${esc(link)}">复制链接</button></td>
       <td>

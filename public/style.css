@@ -817,8 +817,8 @@ tr.px-checked td { background: var(--acc-bg); }
 
 /* ---- 渠道管理 ---- */
 .channel-grid { table-layout: fixed; }
-.channel-grid th:nth-child(1) { width: 44%; }
-.channel-grid th:nth-child(2) { width: 18%; }
+.channel-grid th:nth-child(1) { width: 18%; }
+.channel-grid th:nth-child(2) { width: 44%; }
 .channel-grid th:nth-child(3) { width: 8%; }
 .channel-grid th:nth-child(4) { width: 12%; }
 .channel-grid th:nth-child(5) { width: 18%; }
