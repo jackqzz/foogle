@@ -576,7 +576,8 @@ input[type="checkbox"] {
 .imp-warn summary { color: var(--warn); }
 
 .imp-toast {
-  position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 16px);
+  /* 顶部提示，落在 48px 顶栏之下，不遮挡导航与主题/刷新按钮 */
+  position: fixed; left: 50%; top: 60px; transform: translate(-50%, -12px);
   background: var(--bg-elev); border: 1px solid var(--line-strong); color: var(--txt);
   padding: 9px 16px; border-radius: 10px; font-size: 12px; font-weight: 500;
   box-shadow: var(--shadow);
