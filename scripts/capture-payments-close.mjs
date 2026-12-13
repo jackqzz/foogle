@@ -233,7 +233,10 @@ if (doClose) {
     const wipe = page.frames().find((f) => /\/wipeout/.test(f.url() || ''));
     let hit = false;
     if (wipe) {
-      hit = await wipe.evaluate(() => {
+      /* 先试 playwright 真实点击（合成 el.click() 不吃 wiz jsaction——实证 15 次无效） */
+      hit = await wipe.locator('[role="button"]:has-text("Close payments profile"), button:has-text("Close payments profile"), div:has-text("Close payments profile")')
+        .first().click({ timeout: 2500 }).then(() => 'real-click').catch(() => false);
+      if (!hit) hit = await wipe.evaluate(() => {
         const vis = (e) => {
           try {
             if (!e.getClientRects().length) return false;
@@ -244,15 +247,16 @@ if (doClose) {
         /* 终确认优先：Close payments profile；其次 Close/Confirm/Continue——排除 Cancel/Dismiss */
         const cand = [...document.querySelectorAll('div[role="button"],button,a,[role="button"]')]
           .filter((e) => vis(e))
-          .map((e) => ({ el: e, t: (e.textContent || '').trim() }))
+          .map((e) => ({ el: e, t: (e.textContent || '').trim(), dis: e.getAttribute('aria-disabled'), cls: e.className }))
           .filter((c) => /close payments? profile|关闭(?:付款|支付)?资料/i.test(c.t)
             || /^(close|confirm|continue|关闭|确认|继续)$/i.test(c.t));
-        const el = cand.find((c) => /close payments? profile|关闭(?:付款|支付)?资料/i.test(c.t))?.el
-          || cand.find((c) => !/cancel|dismiss|取消|返回/i.test(c.t))?.el;
-        if (!el) return false;
-        el.scrollIntoView({ block: 'center' });
-        el.click();
-        return (el.textContent || '').trim().slice(0, 60);
+        const pick = cand.find((c) => /close payments? profile|关闭(?:付款|支付)?资料/i.test(c.t))
+          || cand.find((c) => !/cancel|dismiss|取消|返回/i.test(c.t));
+        if (!pick) return false;
+        if (pick.dis === 'true') return `disabled:${pick.t.slice(0, 30)}`;
+        pick.el.scrollIntoView({ block: 'center' });
+        pick.el.click();
+        return `js:${pick.t.slice(0, 40)}|cls:${String(pick.cls).slice(0, 60)}`;
       }).catch(() => false);
     }
     if (hit) { log(`wipeout 帧点击: ${hit}`); capture.clicks.push({ t: Date.now(), target: 'wipeout-confirm', result: hit }); }
