@@ -821,15 +821,15 @@ tr.px-checked td { background: var(--acc-bg); }
 .channel-grid th:nth-child(2) { width: 56%; }
 .channel-grid th:nth-child(3) { width: 8%; }
 .channel-grid th:nth-child(4) { width: 20%; }
-/* 渠道 ID 单元格：ID 是打开该渠道扫码台的链接，下面跟「复制渠道ID / 复制渠道链接」两枚按钮。
-   ID 独占一行（break-all 换行），按钮 flex-wrap 自动另起一行——窄屏不挤成一条。 */
-.channel-id { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+/* 渠道 ID 单元格：一行内 「ID 链接 + 复制渠道ID + 复制渠道链接」。
+   ID 可收缩换行（break-all），按钮不压缩、整体保持一行。 */
+.channel-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .channel-key {
-  flex: 1 0 100%; min-width: 0;
+  flex: 1 1 auto; min-width: 0;
   font-family: var(--mono); font-size: 11.5px; color: var(--acc);
   text-decoration: none; word-break: break-all; line-height: 1.4;
 }
 .channel-key:hover { text-decoration: underline; }
 .channel-note { font-size: 12.5px; color: var(--txt); word-break: break-word; }
 .channel-accts { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--txt); }
-.channel-copy-btn { white-space: nowrap; }
+.channel-copy-btn { white-space: nowrap; flex: 0 0 auto; }
