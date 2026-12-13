@@ -538,7 +538,7 @@ export class Runner {
       const container = isPar ? '' : containerOf(job);
       if (container) this.busyContainers.add(container);
       this.busy.add(job.accountId);
-      if (isPar) this.activeParallel++; else this.active++;
+      if (isPar) { this.activeParallel++; job.slot = 'par'; } else { this.active++; job.slot = 'normal'; }
       this.execute(job)
         .catch((e) => logger.error(`job ${job.id} 未捕获异常: ${e.message}`))
         .finally(async () => {
@@ -557,7 +557,8 @@ export class Runner {
               });
             }
           }
-          if (isPar) this.activeParallel--; else this.active--;
+          if (job.slot === 'par') this.activeParallel--;
+          else if (job.slot === 'normal') this.active--;
           this.busy.delete(job.accountId);
           if (container) this.busyContainers.delete(container);
           this.cancelled.delete(job.accountId);
@@ -565,6 +566,20 @@ export class Runner {
           this.pump();
         });
     }
+  }
+
+  /* QR 人工等待期不占槽：任务进 manual_qr 后释放并发配额（par/normal 皆放），
+     只留 busy（同账号去重）与容器锁（会话仍占用）。放出不收回——扫到码后的
+     收尾是秒级有界工作，短暂超出配额上限无害，比挂起-恢复简单且无竞态。 */
+  releaseSlot(accountId) {
+    const job = [...this.jobs.values()].find(
+      (j) => j.accountId === accountId && j.state === 'running' && j.slot
+    );
+    if (!job) return;
+    if (job.slot === 'par') this.activeParallel--;
+    else this.active--;
+    job.slot = null;
+    this.pump();
   }
 
   async execute(job) {
@@ -2713,6 +2728,11 @@ export class Runner {
         // 认领人随码继承——确认无效回炉/换新后操作员不用重新认领（2026-12-14 v2）。
         await qrSessionOpen(account, { refreshIdx: refreshCount, owner: prevSh.scanOwner }).catch(() => {});
         this.qrPush(account.id);
+        /* 人工等待不占并发槽：manual_qr 是等人扫码的空等态（可挂数小时），
+           进此态即释放并发配额——busy/容器锁保留（会话占用未解除，同账号
+           重复提交仍被去重）。扫码后的收尾是秒级有界工作，短暂超额无害，
+           故槽位放掉不收回。 */
+        this.releaseSlot(account.id);
       };
       const closeChallenge = async () => {
         if (curCh && !curCh.isClosed()) await curCh.close().catch(() => {});
