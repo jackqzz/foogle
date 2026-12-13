@@ -816,22 +816,19 @@ tr.px-checked td { background: var(--acc-bg); }
 .auto-foot .hint { margin-bottom: 0; }
 
 /* ---- 渠道管理 ---- */
-/* 64 位 hash 和完整 URL 都是长串：必须 display:block + break-all 才会换行，
-   并给表格固定布局，否则整张表会被撑出视口（操作列被挤出屏幕） */
 .channel-grid { table-layout: fixed; }
-.channel-grid th:nth-child(1) { width: 30%; }
-.channel-grid th:nth-child(2) { width: 16%; }
+.channel-grid th:nth-child(1) { width: 44%; }
+.channel-grid th:nth-child(2) { width: 18%; }
 .channel-grid th:nth-child(3) { width: 8%; }
-.channel-grid th:nth-child(4) { width: 32%; }
-.channel-grid th:nth-child(5) { width: 14%; }
+.channel-grid th:nth-child(4) { width: 12%; }
+.channel-grid th:nth-child(5) { width: 18%; }
+/* 渠道 ID 单元格：ID 是打开该渠道扫码台的链接，后面跟一个复制 ID 的按钮 */
+.channel-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .channel-key {
-  display: block; font-family: var(--mono); font-size: 11.5px; color: var(--txt-2);
-  user-select: all; word-break: break-all; cursor: copy; line-height: 1.4;
+  font-family: var(--mono); font-size: 11.5px; color: var(--acc);
+  text-decoration: none; word-break: break-all; line-height: 1.4; min-width: 0;
 }
+.channel-key:hover { text-decoration: underline; }
 .channel-note { font-size: 12.5px; color: var(--txt); word-break: break-word; }
 .channel-accts { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--txt); }
-.channel-link {
-  display: block; font-family: var(--mono); font-size: 11.5px; color: var(--acc);
-  text-decoration: none; word-break: break-all; line-height: 1.4;
-}
-.channel-link:hover { text-decoration: underline; }
+.channel-link-copy { white-space: nowrap; }

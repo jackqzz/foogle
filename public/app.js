@@ -3414,13 +3414,15 @@ function bind() {
   function channelRowHtml(c) {
     const link = channelLink(c.key);
     return `<tr data-ckey="${esc(c.key)}">
-      <td><code class="channel-key" title="${esc(c.key)}">${esc(c.key)}</code></td>
+      <td><div class="channel-id">
+        <a class="channel-key" href="${esc(link)}" target="_blank" title="点击打开该渠道的扫码台">${esc(c.key)}</a>
+        <button class="btn mini channel-link-copy" data-ckey-copy="${esc(c.key)}" title="复制渠道 ID">复制</button>
+      </div></td>
       <td><span class="channel-note">${c.note ? esc(c.note) : '<span class="dim">—</span>'}</span></td>
       <td><span class="channel-accts" title="绑定到本渠道的账号数">${Number(c.accounts || 0)}</span></td>
-      <td><a class="channel-link" href="${esc(link)}" target="_blank" title="点开进入扫码台，按该渠道展示">${esc(link)}</a></td>
+      <td><button class="btn mini" data-clink-copy="${esc(c.key)}" title="${esc(link)}">复制链接</button></td>
       <td>
         <div class="actions">
-          <button class="btn mini" data-clink-copy="${esc(c.key)}">复制链接</button>
           <button class="btn mini" data-ckey-edit="${esc(c.key)}">修改备注</button>
         </div>
       </td>
@@ -3453,15 +3455,22 @@ function bind() {
   });
 
   document.addEventListener('click', async (ev) => {
-    const copyBtn = ev.target.closest('[data-clink-copy]');
+    const keyCopyBtn = ev.target.closest('[data-ckey-copy]');
+    const linkCopyBtn = ev.target.closest('[data-clink-copy]');
     const editBtn = ev.target.closest('[data-ckey-edit]');
-    if (!copyBtn && !editBtn) return;
-    const key = copyBtn ? copyBtn.dataset.clinkCopy : editBtn.dataset.ckeyEdit;
-    if (copyBtn) {
-      const ok = await copyText(channelLink(key));
-      toast(ok ? '链接已复制' : '复制失败，请手动选中', ok ? 'ok' : 'error');
+    if (!keyCopyBtn && !linkCopyBtn && !editBtn) return;
+    /* 复制渠道 ID 与复制渠道链接是两个按钮，别混用 key（曾因共用 data-ckey-copy 属性串味） */
+    if (keyCopyBtn) {
+      const ok = await copyText(keyCopyBtn.dataset.ckeyCopy);
+      toast(ok ? '渠道 ID 已复制' : '复制失败，请手动选中', ok ? 'ok' : 'error');
       return;
     }
+    if (linkCopyBtn) {
+      const ok = await copyText(channelLink(linkCopyBtn.dataset.clinkCopy));
+      toast(ok ? '渠道链接已复制' : '复制失败，请手动选中', ok ? 'ok' : 'error');
+      return;
+    }
+    const key = editBtn.dataset.ckeyEdit;
     const cur = (channelCache.channels || []).find((c) => c.key === key) || {};
     const note = prompt('修改备注：', cur.note || '');
     if (note === null) return;
