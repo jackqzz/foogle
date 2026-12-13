@@ -226,14 +226,41 @@ while (Date.now() < deadline) {
 await dumpAll('final');
 
 if (doClose) {
-  /* 关闭确认流：帧内找 Close payments profile / Confirm / Continue 按钮连点 */
+  /* 关闭确认流：只认 wipeout 帧内的确认 div（主设置帧入口链接同名——
+     不锁帧会反复回点入口，实证 15 次空点）。wipeout 帧里先点 Close/确认 */
   const dl2 = Date.now() + 60000;
   while (Date.now() < dl2) {
-    const hit = await frameClick(page, [
-      /^(?:close payments? profile|close profile|confirm|关闭(?:付款|支付)?资料|确认)$/i,
-      /^(?:continue|下一|继续|done)$/i
-    ]);
-    if (hit) { log(`关闭流点击: ${hit}`); capture.clicks.push({ t: Date.now(), target: 'close-flow', result: hit }); }
+    const wipe = page.frames().find((f) => /\/wipeout/.test(f.url() || ''));
+    let hit = false;
+    if (wipe) {
+      hit = await wipe.evaluate(() => {
+        const vis = (e) => {
+          try {
+            if (!e.getClientRects().length) return false;
+            const s = getComputedStyle(e);
+            return s.display !== 'none' && s.visibility !== 'hidden';
+          } catch { return false; }
+        };
+        /* 终确认优先：Close payments profile；其次 Close/Confirm/Continue——排除 Cancel/Dismiss */
+        const cand = [...document.querySelectorAll('div[role="button"],button,a,[role="button"]')]
+          .filter((e) => vis(e))
+          .map((e) => ({ el: e, t: (e.textContent || '').trim() }))
+          .filter((c) => /close payments? profile|关闭(?:付款|支付)?资料/i.test(c.t)
+            || /^(close|confirm|continue|关闭|确认|继续)$/i.test(c.t));
+        const el = cand.find((c) => /close payments? profile|关闭(?:付款|支付)?资料/i.test(c.t))?.el
+          || cand.find((c) => !/cancel|dismiss|取消|返回/i.test(c.t))?.el;
+        if (!el) return false;
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+        return (el.textContent || '').trim().slice(0, 60);
+      }).catch(() => false);
+    }
+    if (hit) { log(`wipeout 帧点击: ${hit}`); capture.clicks.push({ t: Date.now(), target: 'wipeout-confirm', result: hit }); }
+    else {
+      /* wipeout 帧尚未出现/无按钮 → 主帧里点 Close 类步骤按钮（不进设置页入口） */
+      const alt = await frameClick(page, [/^(?:close|confirm|continue|下一步|继续)$/i]);
+      if (alt) log(`主帧辅助点击: ${alt}`);
+    }
     await sleep(2500);
     const closed = await page.evaluate(async (au) => {
       try {
