@@ -3395,7 +3395,9 @@ function bind() {
         `<span class="ps"><b>${o.channels || 0}</b>渠道总数</span>`,
         `<span class="ps"><b style="color:var(--ok)">${o.today || 0}</b>今日扫码</span>`,
         `<span class="ps"><b>${o.total || 0}</b>累计扫码</span>`,
-        `<span class="ps"><b>${o.activeToday || 0}</b>今日活跃渠道</span>`
+        `<span class="ps"><b>${o.activeToday || 0}</b>今日活跃渠道</span>`,
+        `<span class="ps"><b>${o.accounts || 0}</b>已绑定账号</span>`,
+        `<span class="ps"><b>${o.unbound || 0}</b>未绑定账号</span>`
       ].join('');
     }
     const q = (channelQ?.value || '').trim().toLowerCase();
@@ -3406,7 +3408,7 @@ function bind() {
     if (!tb) return;
     tb.innerHTML = list.length
       ? list.map(channelRowHtml).join('')
-      : '<tr><td colspan="4" class="dim" style="text-align:center;padding:24px">还没有渠道——点右上角「创建渠道」生成一个</td></tr>';
+      : '<tr><td colspan="5" class="dim" style="text-align:center;padding:24px">还没有渠道——点右上角「创建渠道」生成一个</td></tr>';
   }
 
   function channelRowHtml(c) {
@@ -3414,6 +3416,7 @@ function bind() {
     return `<tr data-ckey="${esc(c.key)}">
       <td><code class="channel-key" title="${esc(c.key)}">${esc(c.key)}</code></td>
       <td><span class="channel-note">${c.note ? esc(c.note) : '<span class="dim">—</span>'}</span></td>
+      <td><span class="channel-accts" title="绑定到本渠道的账号数">${Number(c.accounts || 0)}</span></td>
       <td><a class="channel-link" href="${esc(link)}" target="_blank" title="点开进入扫码台，按该渠道展示">${esc(link)}</a></td>
       <td>
         <div class="actions">

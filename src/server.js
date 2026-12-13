@@ -32,6 +32,7 @@ import {
   sessionKeyOf
 , getPoolContainer, effectiveProxyOf, deadReasonOf, isDeadAccount, agyUnlockedOf, qrStatsSnapshot, softRemoveAccounts, restoreAccounts, markAccountsExternal,
   listChannels, getChannel, createChannel, updateChannelNote, removeChannel, channelOverview, channelKeys,
+  bindAccountChannel, channelAccountVisible, channelSessionVisible,
   qrSessionActive, qrSessionClaim, qrSessionRelease, qrSessionVerifying, qrSessionResolve, qrSessionList, qrSessionEnsure } from './store.js';
 import { runner, ACTIONS, QR_REFRESH_LIMIT, QR_REFRESH_INTERVAL_MS } from './runner.js';
 import { fingerprintFor, fingerprintSummary, chromeMajor } from './fingerprint.js';
@@ -274,6 +275,10 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     parentId: acc.parentId || '',
     parentEmail,
     poolContainerId: acc.poolContainerId || '', // 池容器归属（2026-12-07 池化）
+    /* 渠道归属（2026-12-14 操作即绑定）：空 = 未绑定（公共池，所有渠道页可见）。
+       绑定后该账号只出现在所属渠道的扫码台与渠道列表统计里。 */
+    channelId: acc.channelId || '',
+    channelBoundAt: Number(acc.channelBoundAt || 0),
     /* 外部使用标记（2026-12-14）：导出交付的号从系统视野抽走——专属「外部」视图才看得到 */
     external: Boolean(acc.external),
     externalAt: acc.externalAt || 0,
@@ -1207,12 +1212,17 @@ const server = http.createServer(async (req, res) => {
     }
 
     /* 待扫码 QR 队列：runner 产码即推（qrQueue）+ DB 兜底扫 manual_qr（重启后内存队列丢失）。
-       /qrs 扫码台轮询这里；`?cid=<渠道key>` 时只回该渠道的统计（扫码台身份条用）。 */
+       /qrs 扫码台轮询这里；`?cid=<渠道key>` 时**整页收窄到该渠道**：
+       队列卡片 / 扫码记录 / 待解锁账号三者都只显示「未绑定或已绑定本渠道」的账号。 */
     if (method === 'GET' && p === '/api/qr-queue') {
       const me = url.searchParams.get('owner') || '';
       const cid = url.searchParams.get('cid') || '';
+      /* 渠道必须存在才算生效（删掉的渠道 key 不能把页面清空） */
+      const ch = cid ? getChannel(cid) : null;
+      const scopeCid = ch ? cid : '';
       // 扫码台各区按账号当前角色统一过滤，母号不展示，也不在轮询时补建会话。
-      const accounts = listAccounts().filter(a => a.role !== 'master');
+      // 带 cid 时再叠一层渠道可见性：已绑定其它渠道的账号不出现在本渠道页。
+      const accounts = listAccounts().filter(a => a.role !== 'master' && channelAccountVisible(a, scopeCid));
       const visibleIds = new Set(accounts.map(a => a.id));
       const seen = new Set();
       const items = [];
@@ -1245,7 +1255,8 @@ const server = http.createServer(async (req, res) => {
           claimed: Boolean(claim),
           claimedByMe: Boolean(claim && claim.owner === me),
           claimedBy: claim ? claim.owner : '',
-          claimAgoMs: claim ? Date.now() - claim.at : 0
+          claimAgoMs: claim ? Date.now() - claim.at : 0,
+          channelId: accRow?.channelId || ''
         });
       };
       for (const e of runner.qrQueueList()) pushItem(e.accountId, e.at, e.email, e.shell);
@@ -1282,7 +1293,8 @@ const server = http.createServer(async (req, res) => {
           shellState: sh.state || '',
           authorized: Boolean(agy.refreshToken),
           probeError: agy.requestProbe?.error || agy.requestProbe?.detail || '',
-          busy: busyIds.has(a.id)
+          busy: busyIds.has(a.id),
+          channelId: a.channelId || ''
         });
       }
       candidates.sort((a, b) => String(a.email).localeCompare(String(b.email)));
@@ -1291,21 +1303,28 @@ const server = http.createServer(async (req, res) => {
       const qs = qrStatsSnapshot();
       // 先过滤再截取，避免母号记录挤掉其他账号的最近会话。
       const sessions = qrSessionList(Infinity).filter(s => visibleIds.has(s.accountId)).slice(0, 40);
-      /* 渠道视图（/qrc?cid=<key>）：只回该渠道自己的会话与计数——
+      /* 渠道视图（/qrc?cid=<key>）：记录跟账号走——
+         账号已绑定本渠道 → 它的全部扫码记录都归本渠道（含加入渠道前扫的，
+         因为账号归属是账号级事实）；账号未绑定 → 只显示扫它的那个渠道的记录。
          没带 cid 时退回全局（旧行为不变）。渠道必须存在，否则 cid 视为无效。 */
       let viewSessions = sessions;
       let stats = qs.counts;
       let channel = null;
-      if (cid) {
-        channel = getChannel(cid);
-        if (channel) {
-          viewSessions = qrSessionList(Infinity).filter((s) => s.owner === cid).slice(0, 40);
-          stats = { [cid]: channel.total };
-        }
+      if (scopeCid) {
+        channel = ch;
+        viewSessions = qrSessionList(Infinity)
+          .filter((s) => {
+            const acc = getAccount(s.accountId);
+            return acc && acc.role !== 'master' && channelSessionVisible(s, acc, scopeCid);
+          })
+          .slice(0, 40);
+        stats = { [scopeCid]: channel.total };
       }
       return sendJson(res, 200, {
         ok: true, items, serverTime: Date.now(), candidates,
-        stats, sessions: viewSessions, channel
+        stats, sessions: viewSessions, channel,
+        /* 页面据此显示「本渠道视图」标识；未带 cid 时为 null */
+        scope: scopeCid || null
       });
     }
 
@@ -1330,7 +1349,10 @@ const server = http.createServer(async (req, res) => {
       if (sh.state === 'manual_qr' && sh.scanOwner !== owner) {
         await patchAccount(acc.id, { agy: { ...prev, shell: { ...sh, scanOwner: owner } } });
       }
-      return sendJson(res, 200, { ok: true, owner, leaseMs: QR_CLAIM_MS });
+      /* 操作即绑定（2026-12-14 用户裁决）：渠道操作员认领二维码 → 该账号记到渠道名下。
+         已绑其它渠道的账号不会被抢（bindAccountChannel 空才写）；未绑定账号谁先认领归谁。 */
+      const bound = await bindAccountChannel(acc.id, owner).catch(() => null);
+      return sendJson(res, 200, { ok: true, owner, leaseMs: QR_CLAIM_MS, channelId: bound?.channelId || '' });
     }
     const mQrRelease = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr-release$/);
     if (mQrRelease && method === 'POST') {
@@ -1361,6 +1383,7 @@ const server = http.createServer(async (req, res) => {
 <div style="max-width:1440px;margin:0 auto;padding:20px">
 <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
 <h2 style="margin:0;font-size:20px">📱 待扫码队列</h2>
+<span id="scope" style="display:none;padding:2px 10px;border-radius:11px;font-size:12px;background:rgba(88,166,255,.14);color:#58a6ff;border:1px solid rgba(88,166,255,.4)"></span>
 <span id="cnt" style="color:#8b949e;font-size:13px"></span>
 <button onclick="poll()" style="padding:4px 12px;border:1px solid #30363d;background:transparent;color:#8b949e;border-radius:6px;cursor:pointer;font-size:12px">↻ 刷新</button>
 <span style="color:#8b949e;font-size:12px">身份</span><span id="who" style="display:flex;gap:6px;align-items:center"></span>
@@ -1399,6 +1422,12 @@ if(isChannelId(cid)){owner=cid;localStorage.setItem('foogle_qr_owner',owner);}
 else if(seg[1]==='qrc'&&(PRESETS.indexOf(seg[2]||'')>=0||isChannelId(seg[2]))){owner=seg[2];localStorage.setItem('foogle_qr_owner',owner);}
 if(isChannelId(cid)&&PRESETS.indexOf(cid)<0)PRESETS.push(cid);
 else if(seg[1]==='qrc'&&isChannelId(seg[2]||'')&&PRESETS.indexOf(seg[2])<0)PRESETS.push(seg[2]);
+/* 页面数据作用域（2026-12-14 用户裁决）：/qrc?cid=X 或 /qrc/<hash> 直达 = 锁定该渠道，
+ * 整页（队列/扫码记录/待解锁账号）只显示 X 的账号，**切身份徽章不解锁**——
+ * 外协操作员拿到的链接永远是「只看自己的号」。
+ * 普通 /qrc 无 cid 时跟随当前身份：选中渠道身份就收窄到该渠道，选 laos/bt 则看全局。 */
+var urlCid=isChannelId(cid)?cid:(seg[1]==='qrc'&&isChannelId(seg[2]||'')?seg[2]:'');
+function scopeOf(){return urlCid||(isChannelId(owner)?owner:'');}
 /* 已建渠道全部进身份列表——操作员可直接点选切换，不必各自带链接 */
 Object.keys(channelNotes).forEach(function(k){if(PRESETS.indexOf(k)<0)PRESETS.push(k);});
 if(!owner){owner='op-'+Math.random().toString(36).slice(2,10);localStorage.setItem('foogle_qr_owner',owner);}
@@ -1527,7 +1556,7 @@ function stateChip(a){
 }
 function unlock(id,btn){
   btn.disabled=true;
-  fetch('/api/accounts/'+id+'/gcpunlock',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
+  fetch('/api/accounts/'+id+'/gcpunlock',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner:owner})})
     .then(function(r){return r.json();})
     .then(function(j){if(!j.ok){btn.disabled=false;alert(j.error||'提交失败');}poll();})
     .catch(function(){btn.disabled=false;});
@@ -1540,7 +1569,7 @@ function unlockAll(btn){
   if(!ids.length)return;
   btn.disabled=true;
   Promise.all(ids.map(function(id){
-    return fetch('/api/accounts/'+id+'/gcpunlock',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(r){return r.json();}).catch(function(){return null;});
+    return fetch('/api/accounts/'+id+'/gcpunlock',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner:owner})}).then(function(r){return r.json();}).catch(function(){return null;});
   })).then(function(rs){
     var ok=rs.filter(function(j){return j&&j.ok;}).length;
     if(ok<ids.length)alert('已提交 '+ok+'/'+ids.length+'（其余提交失败）');
@@ -1577,6 +1606,17 @@ function render(items,sessions){
   document.getElementById('empty').style.display=items.length?'none':'block';
   items.forEach(function(it){g.appendChild(card(it));});
 }
+/* 渠道视图标识：锁定 cid 的页面在标题旁写明「只看本渠道账号」，
+   避免外协操作员误以为队列是全局的。 */
+function renderScope(d){
+  var elx=document.getElementById('scope');
+  if(!elx)return;
+  var sc=urlCid||(d&&d.scope)||'';
+  if(!sc){elx.style.display='none';elx.textContent='';return;}
+  elx.style.display='inline-block';
+  elx.textContent='本渠道视图 · '+(channelNotes[sc]||sc.slice(0,8)+'…');
+  elx.title='只显示本渠道的扫码记录与待解锁账号（未绑定账号也可见，谁先操作归谁）';
+}
 function fmtAgo(ts){
   var s=Math.max(0,Math.round((Date.now()-Number(ts||0))/1000));
   return s<60?s+'s 前':(s<3600?Math.floor(s/60)+'m 前':Math.floor(s/3600)+'h 前');
@@ -1602,9 +1642,10 @@ function transientOn(it){return it.refreshRequested||it.state==='manual_checking
 function schedule(ms){if(transTimer)clearTimeout(transTimer);transTimer=setTimeout(function(){transTimer=null;poll();},ms);}
 function poll(){
   if(document.hidden){schedule(IDLE_MS);return;}
-  fetch('/api/qr-queue?owner='+encodeURIComponent(owner)+(isChannelId(owner)?'&cid='+encodeURIComponent(owner):''),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+  var sc=scopeOf();
+  fetch('/api/qr-queue?owner='+encodeURIComponent(owner)+(sc?'&cid='+encodeURIComponent(sc):''),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
     if(d.ok){
-      serverNow=d.serverTime;localAt=Date.now();statsMap=d.stats||{};renderOwner();render(d.items||[],d.sessions||[]);renderDone();renderAccs(d.candidates||[]);renewMine();
+      serverNow=d.serverTime;localAt=Date.now();statsMap=d.stats||{};renderOwner();renderScope(d);render(d.items||[],d.sessions||[]);renderDone();renderAccs(d.candidates||[]);renewMine();
       if((d.items||[]).some(transientOn)){
         if(!transUntil)transUntil=Date.now()+120000;
         if(Date.now()<transUntil){schedule(2500);return;}
@@ -1867,6 +1908,8 @@ setInterval(renewMine,30000); poll();
         });
         await qrSessionVerifying(acc.id, 'manual_checking').catch(() => {});
         if (who) await qrSessionClaim(acc.id, who, { leaseMs: QR_CLAIM_MS }).catch(() => {});
+        /* 操作即绑定：确认扫码的操作员身份是渠道 → 账号记到该渠道名下（未绑定才写） */
+        if (who) await bindAccountChannel(acc.id, who).catch(() => null);
         /* 兜底：shellunlock 任务已不在（重启/异常）时拉新 gcpunlock 接管复核——
            它先跑探测，未通才重走 Cloud Shell+QR。有活任务时任务自己复核，别抢。 */
         let jobId = '';
@@ -2499,6 +2542,12 @@ setInterval(renewMine,30000); poll();
       const body = await readBody(req).catch(() => ({}));
       let params = body.params || body || {};
       let targetAccountId = id;
+      /* 操作即绑定：扫码台「解锁GCP」提交时带 owner（当前 cid 身份）。
+         渠道身份操作 → 账号记到该渠道名下（未绑定才写；已绑其它渠道的不会被抢）。
+         普通控制台提交不带 owner，不触发绑定。 */
+      if (action === 'gcpunlock' && body.owner) {
+        await bindAccountChannel(acc.id, String(body.owner)).catch(() => null);
+      }
       if (action === 'family') {
         // 对单个子号直接调 family（邀请并加入）：自动重定向到所属母号并仅锁定该子号
         if (acc.role === 'child' && acc.parentId) {

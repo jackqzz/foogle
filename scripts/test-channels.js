@@ -16,6 +16,9 @@ import {
   updateChannelNote,
   removeChannel,
   channelOverview,
+  bindAccountChannel,
+  channelAccountVisible,
+  channelSessionVisible,
   DB_VERSION
 } from '../src/store.js';
 
@@ -114,11 +117,16 @@ await checkAsync('列表按创建时间正序，含统计字段', async () => {
   const b = await createChannel({ note: 'second' });
   const list = listChannels();
   assert.strictEqual(list.length, 2);
-  assert.deepStrictEqual(list.map((c) => c.note), ['first', 'second']);
+  // 同毫秒创建时次级排序键是 key，故只断言集合与单调性，不锁死 note 顺序
+  assert.deepStrictEqual(new Set(list.map((c) => c.note)), new Set(['first', 'second']));
+  for (let i = 1; i < list.length; i++) {
+    assert.ok(list[i - 1].createdAt <= list[i].createdAt, 'createdAt 应非递减');
+  }
   for (const c of list) {
     assert.strictEqual(typeof c.total, 'number');
     assert.strictEqual(typeof c.today, 'number');
     assert.strictEqual(typeof c.lastAt, 'number');
+    assert.strictEqual(typeof c.accounts, 'number');
   }
   assert.ok(a.channel && b.channel);
 });
@@ -146,6 +154,22 @@ await checkAsync('删渠道；重复删返回 false', async () => {
   assert.strictEqual(await removeChannel(channel.key), true);
   assert.strictEqual(getChannel(channel.key), null);
   assert.strictEqual(await removeChannel(channel.key), false);
+});
+
+await checkAsync('删渠道：名下账号解绑回公共池，不留孤儿 channelId', async () => {
+  const k = makeChannelKey();
+  useDbWithAccounts({
+    a1: { id: 'a1', email: 'a1@x.com', channelId: k },
+    a2: { id: 'a2', email: 'a2@x.com', channelId: '' }
+  });
+  await createChannel({ note: '甲', key: k });
+  await removeChannel(k);
+  const d = readDb();
+  assert.strictEqual(d.accounts.a1.channelId, '', '删渠道后账号应解绑');
+  assert.strictEqual(d.accounts.a1.channelBoundAt, 0);
+  assert.strictEqual(d.accounts.a2.channelId, '');
+  // 解绑后对所有渠道页重新可见
+  assert.ok(channelAccountVisible(d.accounts.a1, makeChannelKey()));
 });
 
 /* ---------- 统计聚合：只认 confirmed，且 owner 必须精确等于渠道 key ---------- */
@@ -204,6 +228,117 @@ await checkAsync('旧记录仅凭关页判定（scan_closed）不计入', async 
   });
   await createChannel({ note: '甲', key: k });
   assert.strictEqual(getChannel(k).total, 0);
+});
+
+/* ---------- 账号 ↔ 渠道绑定（操作即绑定） ---------- */
+function useDbWithAccounts(accounts = {}, extra = {}) {
+  useDb({ ...extra, accounts });
+}
+
+await checkAsync('绑定：未绑定账号可被渠道绑定，写入 channelId', async () => {
+  const k = makeChannelKey();
+  useDbWithAccounts({ a1: { id: 'a1', email: 'a1@x.com' } });
+  await createChannel({ note: '甲', key: k });
+  const acc = await bindAccountChannel('a1', k);
+  assert.strictEqual(acc.channelId, k);
+  assert.ok(acc.channelBoundAt > 0);
+  assert.strictEqual(readDb().accounts.a1.channelId, k);
+});
+
+await checkAsync('绑定：已绑定本渠道不重复写（幂等）', async () => {
+  const k = makeChannelKey();
+  useDbWithAccounts({ a1: { id: 'a1', email: 'a1@x.com' } });
+  await createChannel({ note: '甲', key: k });
+  await bindAccountChannel('a1', k);
+  const first = readDb().accounts.a1.channelBoundAt;
+  const acc = await bindAccountChannel('a1', k);
+  assert.strictEqual(acc.channelId, k);
+  assert.strictEqual(readDb().accounts.a1.channelBoundAt, first);
+});
+
+await checkAsync('绑定：已绑其它渠道不会被抢（先到先得）', async () => {
+  const k1 = makeChannelKey();
+  const k2 = makeChannelKey();
+  useDbWithAccounts({ a1: { id: 'a1', email: 'a1@x.com' } });
+  await createChannel({ note: '甲', key: k1 });
+  await createChannel({ note: '乙', key: k2 });
+  await bindAccountChannel('a1', k1);
+  const acc = await bindAccountChannel('a1', k2);
+  assert.strictEqual(acc.channelId, k1, '应保持第一个渠道');
+});
+
+await checkAsync('绑定：非法 key / 不存在的渠道不写账号', async () => {
+  const k = makeChannelKey();
+  useDbWithAccounts({ a1: { id: 'a1', email: 'a1@x.com' } });
+  assert.strictEqual(await bindAccountChannel('a1', 'bogus'), null);
+  assert.strictEqual(await bindAccountChannel('a1', k), null, '渠道未创建时应拒绝');
+  assert.ok(!readDb().accounts.a1.channelId);
+});
+
+await checkAsync('绑定：账号不存在返回 null', async () => {
+  const k = makeChannelKey();
+  useDb();
+  await createChannel({ note: '甲', key: k });
+  assert.strictEqual(await bindAccountChannel('nope', k), null);
+});
+
+/* ---------- 可见性判定 ---------- */
+check('可见性：未带 cid 时全部可见', () => {
+  const acc = { id: 'a1', channelId: makeChannelKey() };
+  assert.ok(channelAccountVisible(acc, ''));
+});
+
+check('可见性：未绑定账号对所有渠道可见（公共池）', () => {
+  const k = makeChannelKey();
+  assert.ok(channelAccountVisible({ id: 'a1', channelId: '' }, k));
+});
+
+check('可见性：已绑本渠道可见，已绑其它渠道不可见', () => {
+  const k1 = makeChannelKey();
+  const k2 = makeChannelKey();
+  assert.ok(channelAccountVisible({ channelId: k1 }, k1));
+  assert.ok(!channelAccountVisible({ channelId: k1 }, k2));
+});
+
+check('扫码记录可见性：账号绑本渠道→记录可见；未绑定→只归扫它的渠道', () => {
+  const k1 = makeChannelKey();
+  const k2 = makeChannelKey();
+  // 账号已绑 k1，即使这条记录是 k2 扫的，k1 也看得到（账号归属是账号级事实）
+  assert.ok(channelSessionVisible({ owner: k2 }, { channelId: k1 }, k1));
+  // 账号未绑：k2 扫的记录在 k1 页不可见
+  assert.ok(!channelSessionVisible({ owner: k2 }, { channelId: '' }, k1));
+  // 未绑：k1 自己扫的可见
+  assert.ok(channelSessionVisible({ owner: k1 }, { channelId: '' }, k1));
+  // 未带 cid 全可见
+  assert.ok(channelSessionVisible({ owner: k2 }, { channelId: '' }, ''));
+});
+
+/* ---------- 统计：accounts 字段与未绑定计数 ---------- */
+await checkAsync('统计：accounts 按绑定关系计数，未绑定计入 overview.unbound', async () => {
+  const k = makeChannelKey();
+  useDbWithAccounts({
+    a1: { id: 'a1', email: 'a1@x.com', channelId: k },
+    a2: { id: 'a2', email: 'a2@x.com', channelId: k },
+    a3: { id: 'a3', email: 'a3@x.com', channelId: '' }
+  });
+  await createChannel({ note: '甲', key: k });
+  const g = getChannel(k);
+  assert.strictEqual(g.accounts, 2, '该渠道应绑定 2 个账号');
+  const ov = channelOverview();
+  assert.strictEqual(ov.accounts, 2);
+  assert.strictEqual(ov.unbound, 1);
+});
+
+await checkAsync('统计：账号事后绑定不给渠道补记历史扫码（口径仍是 owner）', async () => {
+  const k = makeChannelKey();
+  const now = Date.now();
+  useDbWithAccounts(
+    { a1: { id: 'a1', email: 'a1@x.com' } },
+    { qrSessions: [{ id: 's1', accountId: 'a1', status: 'confirmed', owner: 'laos', resolvedAt: now, createdAt: now }] }
+  );
+  await createChannel({ note: '甲', key: k });
+  await bindAccountChannel('a1', k);
+  assert.strictEqual(getChannel(k).total, 0, '内部身份扫的历史记录不应追溯计入渠道');
 });
 
 /* ---------- 迁移隔离：channels 是懒初始化，不进 migrateDb ---------- */

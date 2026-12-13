@@ -1860,7 +1860,7 @@ export function listChannels() {
   const cs = Object.values(channelsMap(d)).map(channelOut);
   cs.sort((a, b) => a.createdAt - b.createdAt || a.key.localeCompare(b.key));
   const stat = channelStatsOf(d);
-  return cs.map((c) => ({ ...c, ...(stat[c.key] || { total: 0, today: 0, lastAt: 0 }) }));
+  return cs.map((c) => ({ ...c, ...(stat[c.key] || { total: 0, today: 0, lastAt: 0, accounts: 0 }) }));
 }
 
 /** 单渠道（含统计）；不存在返回 null */
@@ -1868,7 +1868,7 @@ export function getChannel(key) {
   const d = db();
   const c = channelsMap(d)[String(key || '')];
   if (!c) return null;
-  return { ...channelOut(c), ...(channelStatsOf(d)[c.key] || { total: 0, today: 0, lastAt: 0 }) };
+  return { ...channelOut(c), ...(channelStatsOf(d)[c.key] || { total: 0, today: 0, lastAt: 0, accounts: 0 }) };
 }
 
 export async function createChannel({ note = '', key = '' } = {}) {
@@ -1917,6 +1917,15 @@ export async function removeChannel(key) {
     const k = String(key || '');
     if (!m[k]) return;
     delete m[k];
+    /* 删渠道 → 名下账号解绑回公共池（不留孤儿 channelId——
+       否则账号既不在任何渠道统计里，又因「已绑定别的渠道」从所有渠道页消失）。 */
+    for (const acc of Object.values(d.accounts || {})) {
+      if (String(acc?.channelId || '') === k) {
+        acc.channelId = '';
+        acc.channelBoundAt = 0;
+        acc.updatedAt = Date.now();
+      }
+    }
     persist(d);
     removed = true;
   });
@@ -1928,14 +1937,81 @@ export function channelKeys() {
   return Object.keys(channelsMap(db()));
 }
 
+/* ---------------- 账号 ↔ 渠道绑定（2026-12-14 操作即绑定） ----------------
+ * 用户裁决：渠道操作员在 /qrc?cid=X 页认领二维码或提交解锁时，把该账号记到渠道 X 名下。
+ * 绑定是单向的：账号只归第一个操作它的渠道（acc.channelId 空才写），之后其他渠道不再看到它。
+ * 未绑定账号 = 公共池：所有渠道页都看得到，谁先操作谁得。
+ *
+ * 为什么另存字段而不是只靠 qrSessions.owner：owner 记的是「谁扫的码」，
+ * 而「待解锁账号」根本不是码，没有 owner 可依附；账号归属必须是账号级事实
+ * （账号被绑走后，它的历史扫码记录也跟着走）。 */
+export async function bindAccountChannel(accountId, cid) {
+  const k = String(cid || '');
+  if (!isValidChannelKey(k)) return null;
+  let out = null;
+  await lock(async () => {
+    const d = db();
+    const acc = d.accounts?.[accountId];
+    if (!acc) return;
+    if (!channelsMap(d)[k]) return; // 渠道必须存在，防止孤儿 key 写进账号
+    /* 已绑定：幂等返回现状（含已绑别的渠道——先到先得，不抢） */
+    if (acc.channelId) { out = acc; return; }
+    acc.channelId = k;
+    acc.channelBoundAt = Date.now();
+    acc.updatedAt = Date.now();
+    persist(d);
+    out = acc;
+  });
+  if (out) bus.emit('account', out);
+  return out;
+}
+
+/** 账号级渠道解绑（运维修正用；正常流程不调用） */
+export async function unbindAccountChannel(accountId) {
+  let out = null;
+  await lock(async () => {
+    const d = db();
+    const acc = d.accounts?.[accountId];
+    if (!acc || !acc.channelId) return;
+    acc.channelId = '';
+    acc.channelBoundAt = 0;
+    acc.updatedAt = Date.now();
+    persist(d);
+    out = acc;
+  });
+  if (out) bus.emit('account', out);
+  return out;
+}
+
+/** 账号对渠道是否可见：未带 cid（总台）= 全可见；带 cid = 未绑定（公共池）或已绑定本渠道。
+ *  已绑定其它渠道的账号从本渠道页消失——这就是「只展示对应 cid 的账号」。 */
+export function channelAccountVisible(acc, cid) {
+  const k = String(cid || '');
+  if (!isValidChannelKey(k)) return true;
+  const bound = String(acc?.channelId || '');
+  return !bound || bound === k;
+}
+
+/** 扫码记录对渠道是否可见：记录跟账号走——账号已绑定本渠道即可见；
+ *  未绑定账号的记录只归「扫它的那个渠道」（owner 命中），避免公共池的历史记录
+ *  在每个渠道页重复刷屏。 */
+export function channelSessionVisible(session, acc, cid) {
+  const k = String(cid || '');
+  if (!isValidChannelKey(k)) return true;
+  if (String(acc?.channelId || '') === k) return true;
+  return String(session?.owner || '') === k;
+}
+
 function startOfToday() {
   const t = new Date();
   t.setHours(0, 0, 0, 0);
   return t.getTime();
 }
 
-/** 按渠道聚合扫码会话：total / today / lastAt。
- *  口径 = qrSessions.owner 精确等于渠道 key，且会话**复核通过**（confirmed）。
+/** 按渠道聚合扫码会话：total / today / lastAt + accounts（绑定账号数）。
+ *  扫码数口径 = qrSessions.owner 精确等于渠道 key 且**复核通过**（confirmed）——
+ *  谁是扫码人就算谁的，账号事后绑定不给渠道补记历史（防追溯虚增）。
+ *  账号数口径 = acc.channelId 精确等于渠道 key（账号级绑定事实）。
  *  扫码等待/失败/终止不算「扫码数」——与扫码台徽章计数同口径（复核通过才记账）。 */
 function channelStatsOf(d) {
   const keys = Object.keys(channelsMap(d));
@@ -1943,7 +2019,11 @@ function channelStatsOf(d) {
   const set = new Set(keys);
   const today = startOfToday();
   const out = {};
-  for (const k of keys) out[k] = { total: 0, today: 0, lastAt: 0 };
+  for (const k of keys) out[k] = { total: 0, today: 0, lastAt: 0, accounts: 0 };
+  for (const acc of Object.values(d.accounts || {})) {
+    const b = String(acc?.channelId || '');
+    if (out[b]) out[b].accounts++;
+  }
   for (const s of qrSessionsArr(d)) {
     const o = String(s.owner || '');
     if (!set.has(o)) continue;
@@ -1957,7 +2037,7 @@ function channelStatsOf(d) {
   return out;
 }
 
-/** 渠道总览统计：渠道数、今日扫码数、累计扫码数、今日活跃渠道数 */
+/** 渠道总览统计：渠道数、今日扫码数、累计扫码数、今日活跃渠道数、绑定账号数、未绑定账号数 */
 export function channelOverview() {
   const d = db();
   const cs = Object.values(channelsMap(d));
@@ -1965,13 +2045,18 @@ export function channelOverview() {
   let today = 0;
   let total = 0;
   let activeToday = 0;
+  let accounts = 0;
   for (const c of cs) {
     const e = stat[c.key] || {};
     today += Number(e.today || 0);
     total += Number(e.total || 0);
+    accounts += Number(e.accounts || 0);
     if (Number(e.today || 0) > 0) activeToday++;
   }
-  return { channels: cs.length, today, total, activeToday };
+  /* 公共池：没绑渠道的账号数——渠道页也能看到它们（谁先操作归谁） */
+  const all = Object.values(d.accounts || {});
+  const unbound = all.filter((a) => !String(a?.channelId || '')).length;
+  return { channels: cs.length, today, total, activeToday, accounts, unbound };
 }
 
 /* ---------------- QR 扫码会话（2026-12-14 ScanSession 化） ----------------
