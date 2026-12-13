@@ -3254,7 +3254,8 @@ async function autoAssignSweep() {
 /* ---------------- 活跃账号自动推送号池（config.autoPush，2026-12-14 独立自动化） ----------------
    独立周期（默认 1 分钟，受 60s tick 粒度限制——intervalMin=1 即每轮 tick 都跑）。
    每轮把**全部活跃账号**推给启用目标，与上轮成败无关：活跃=非死号+已授权反重力+
-   （母号 或 已进家庭）。目标侧按邮箱去重（已存在记 duplicate 不算失败），
+   已进家庭（母号不属于活跃账号——母号是家庭组载体，不进号池交付）。
+   目标侧按邮箱去重（已存在记 duplicate 不算失败），
    失败/中断的号下一轮自然重试；本地 acc.push 记录不参与去重。 */
 let lastAutoPush = 0;
 let autoPushRunning = false;
@@ -3272,7 +3273,7 @@ async function autoPushSweep() {
     const targets = (pushTargets() || []).filter((t) => t.enabled && t.tokenSet && (want === 'all' || t.id === want));
     const proxyMode = ['keep', 'pool', 'none'].includes(cfg.proxyMode) ? cfg.proxyMode : 'keep';
     const pushable = listAccounts({}).filter(
-      (a) => !deadReasonOf(a) && a.agy?.refreshToken && (a.role === 'master' || a.inviteState === 'joined')
+      (a) => !deadReasonOf(a) && a.agy?.refreshToken && a.role !== 'master' && a.inviteState === 'joined'
     );
     let pushed = 0, duplicated = 0, failed = 0;
     if (!targets.length && pushable.length) {
