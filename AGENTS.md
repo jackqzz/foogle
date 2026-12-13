@@ -3,6 +3,20 @@
 **当前状态**：本项目已从自研 Python/Flask 系统切换为 Node.js 主体（原 Sidecar 源码演化而来）。
 旧 Python 版文件（`app.py` `database.py` `totp.py` `templates/` `static/` `venv/`）已退役，仅作参考留存，可删。
 
+## 部署与同步（2026-12-14 起 git 化，弃用 scp 直传）
+
+- **源**：本机 `/Users/juqinzheng/scripts/foogle` 是唯一 git 工作区。
+  远端：`origin`=jackqzz/foogle · `geeks`=42geeks/foogle（两远端保持同步推）
+- **服务器**（均为真 git clone，HEAD 应=origin/main）：
+  - `ssh youngj` → `/home/jqz/foogle`
+  - `ssh jolte` → `jolte@47.108.239.12 -p 8833`（key `~/.ssh/home.prv`）→ `/home/jolte/foogle`
+- **拉取鉴权**：两库 `core.sshcommand` 均指向 `~/.ssh/jackqzz.prv`（已就位，jackqzz 身份拉取）。
+  youngj 另有 `~/.ssh/config` 配 flappyknight 协作者 key 兜底
+- **部署流**：本机 `git push origin main`（+geeks）→ 服务器 `git fetch origin && git reset --hard origin/main`
+  → `git status` 应只剩 `??` 临时产物 → 改到 `src/` 才 `./restart.sh`
+- **铁律**：服务器侧**绝不手改文件**——`reset --hard` 会静默覆盖非 git 来源的改动；
+  要改就回本机改走 commit。data/ config/settings.json node_modules profiles/ 均 gitignore 不受 reset 影响
+
 ## 重启（务必用脚本，别手动 kill+起）
 
 ```bash
