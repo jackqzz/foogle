@@ -3408,7 +3408,7 @@ function bind() {
     if (!tb) return;
     tb.innerHTML = list.length
       ? list.map(channelRowHtml).join('')
-      : '<tr><td colspan="5" class="dim" style="text-align:center;padding:24px">还没有渠道——点右上角「创建渠道」生成一个</td></tr>';
+      : '<tr><td colspan="4" class="dim" style="text-align:center;padding:24px">还没有渠道——点右上角「创建渠道」生成一个</td></tr>';
   }
 
   function channelRowHtml(c) {
@@ -3417,10 +3417,10 @@ function bind() {
       <td><span class="channel-note">${c.note ? esc(c.note) : '<span class="dim">—</span>'}</span></td>
       <td><div class="channel-id">
         <a class="channel-key" href="${esc(link)}" target="_blank" title="点击打开该渠道的扫码台">${esc(c.key)}</a>
-        <button class="btn mini channel-link-copy" data-ckey-copy="${esc(c.key)}" title="复制渠道 ID">复制</button>
+        <button class="btn mini channel-copy-btn" data-ckey-copy="${esc(c.key)}" title="复制渠道 ID">复制渠道ID</button>
+        <button class="btn mini channel-copy-btn" data-clink-copy="${esc(c.key)}" title="${esc(link)}">复制渠道链接</button>
       </div></td>
       <td><span class="channel-accts" title="绑定到本渠道的账号数">${Number(c.accounts || 0)}</span></td>
-      <td><button class="btn mini" data-clink-copy="${esc(c.key)}" title="${esc(link)}">复制链接</button></td>
       <td>
         <div class="actions">
           <button class="btn mini" data-ckey-edit="${esc(c.key)}">修改备注</button>
