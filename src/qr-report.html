@@ -1,0 +1,165 @@
+<style>
+#done{margin-top:24px;border-top:1px solid #30363d;padding-top:18px;font-size:13px;font-variant-numeric:tabular-nums;--muted:#9ba8b6;--line:#242d37;--green:#56d380;--red:#ff827b}
+#done header,#done nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#done h3{margin:0;font-size:16px}
+#done small,#done time,#done .qr-zero,#done p{color:var(--muted);font-size:12px}
+#done nav{margin-left:auto;gap:4px}
+#done button{cursor:pointer;border:0;background:transparent;border-radius:5px;padding:6px 9px;color:var(--muted);font:inherit}
+#done button[aria-pressed=true]{background:#1a304a;color:#80bfff}
+#done button:hover,#done summary:hover{background-color:#18212c}
+#done :focus-visible{outline:2px solid #58a6ff;outline-offset:-2px}
+#done .qr-line{display:grid;grid-template-columns:minmax(190px,2.4fr) 84px minmax(116px,1fr) 84px repeat(3,48px) 94px;align-items:center;gap:10px;padding:11px 12px}
+#done .qr-line>*{overflow-wrap:anywhere;min-width:0}
+#done .qr-line>:nth-child(n+4){text-align:center}
+#done .qr-line>:last-child{text-align:right}
+#done .qr-head{background:#161c24;color:var(--muted);margin-top:14px;font-size:12px;border-radius:6px 6px 0 0}
+#done details{border-bottom:1px solid var(--line)}
+#done summary{list-style:none;cursor:pointer;line-height:1.5}
+#done summary::-webkit-details-marker{display:none}
+#done .qr-email{position:relative;padding-left:18px;font-weight:600}
+#done .qr-email:before{content:'';position:absolute;top:.48em;left:1px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;width:5px;height:5px;transform:rotate(-45deg)}
+#done details[open] .qr-email:before{transform:rotate(45deg)}
+#done details[open]{background:#111923}
+#done .qr-state{font-weight:550;color:var(--muted)}
+#done .qr-state:before{content:'';display:inline-block;margin:0 7px 2px 0;background:currentColor;border-radius:50%;width:6px;height:6px}
+#done .qr-pass,#done [data-status=confirmed]{color:var(--green)}
+#done .qr-failures:not(.qr-zero),#done [data-status=failed],#done [data-status=rejected]{color:var(--red)}
+#done [data-status=verifying],#done [data-status=claimed],#done [data-status=pending]{color:#78baff}
+#done ol{margin:0 12px 10px 30px;padding:0;list-style:none;font-size:12px}
+#done li{display:grid;grid-template-columns:128px 86px minmax(100px,1fr) minmax(0,5fr);gap:10px;border-top:1px solid var(--line);padding:9px 0;color:#bac5d1;overflow-wrap:anywhere;line-height:1.5}
+#done p{margin:10px 0;line-height:1.6}
+#done .qr-none{padding:18px;text-align:center}
+@media(max-width:900px){
+  #done nav{margin:0;gap:0}
+  #done button{font-size:12px;padding:7px}
+  #done .qr-head{display:none}
+  #done header{border-bottom:1px solid var(--line);padding-bottom:10px}
+  #done summary.qr-line{grid-template-columns:auto auto auto 1fr auto;gap:6px 10px;padding:13px 2px}
+  #done .qr-email{grid-column:1/5}
+  #done summary .qr-state{text-align:right}
+  #done summary .qr-owner{grid-column:1/5;grid-row:2;padding-left:18px}
+  #done summary time{grid-column:5;grid-row:2}
+  #done summary [data-label]{text-align:left!important;font-size:12px}
+  #done summary [data-label]:before{content:attr(data-label) ' ';color:var(--muted)}
+  #done summary .qr-total{margin-left:18px}
+  #done summary .qr-aborted{grid-column:4/-1}
+  #done ol{margin:0 6px 8px 18px}
+  #done li{grid-template-columns:auto auto 1fr;gap:4px 10px}
+  #done li small{grid-column:1/-1}
+}
+</style>
+<section id="done" aria-label="扫码记录" hidden>
+  <header><h3>扫码记录</h3><small></small><nav aria-label="按账号筛选"></nav></header>
+  <div class="qr-line qr-head"><span>账号</span><span>最近状态</span><span>扫码人（最近通过）</span><span>通过 / 出码</span><span>失败</span><span>过期</span><span>终止</span><span>最近记录</span></div>
+  <div class="qr-rows"></div>
+  <p class="qr-none" hidden>没有符合条件的账号</p>
+  <p>扫码人取自最近一次通过的认领记录。失败含判负，过期和终止单独统计。扫码通过后，最终解锁结果请看账号状态。</p>
+</section>
+<script>
+const renderQrReport = (() => {
+  const root = document.getElementById('done');
+  const rows = root.querySelector('.qr-rows');
+  const empty = root.querySelector('.qr-none');
+  const filters = [
+    ['全部', () => true], ['曾通过', a => a.passed > 0],
+    ['未通过', a => !a.passed && !a.active], ['进行中', a => a.active], ['有失败', a => a.failures > 0]
+  ];
+  let selected = 0;
+  let accounts = [];
+  let previous;
+  function el(tag, text, cls) {
+    const item = document.createElement(tag);
+    item.textContent = text;
+    if (cls) item.className = cls;
+    return item;
+  }
+  const buttons = filters.map(([name], index) => {
+    const button = el('button', name);
+    button.onclick = () => { selected = index; filterRows(); };
+    root.querySelector('nav').append(button);
+    return button;
+  });
+  function filterRows() {
+    buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === selected)));
+    accounts.forEach(a => { a.row.hidden = !filters[selected][1](a); });
+    empty.hidden = accounts.some(filters[selected][1]);
+  }
+  const stamp = s => Number(s.resolvedAt || s.claimedAt || s.createdAt || 0);
+  function group(sessions) {
+    const grouped = new Map();
+    for (const s of sessions) {
+      const key = s.accountId || s.email || s.id;
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(s);
+    }
+    return Array.from(grouped, ([key, history]) => {
+      history.sort((a, b) => stamp(b) - stamp(a));
+      const count = status => history.filter(s => s.status === status).length;
+      const latest = history[0];
+      return {key, history, latest, lastPass: history.find(s => s.status === 'confirmed'),
+        active: ['pending','claimed','verifying'].includes(latest.status),
+        passed: count('confirmed'), failures: count('failed') + count('rejected'),
+        expired: count('expired'), aborted: count('aborted')};
+    }).sort((a, b) => stamp(b.latest) - stamp(a.latest));
+  }
+  function state(s) {
+    const label = s.status === 'confirmed' ? '已通过' : smarks[s.status]?.[2] || '未知';
+    const span = el('span', label, 'qr-state');
+    span.dataset.status = s.status;
+    return span;
+  }
+  function time(s) {
+    if (!stamp(s)) return el('time','—');
+    const d = new Date(stamp(s));
+    const part = n => String(n).padStart(2,'0');
+    const item = el('time', `${part(d.getMonth()+1)}/${part(d.getDate())} ${part(d.getHours())}:${part(d.getMinutes())}`);
+    item.title = d.toLocaleString();
+    return item;
+  }
+  function cell(label, text, cls) {
+    const item = el('span', text, cls);
+    item.dataset.label = label;
+    item.setAttribute('aria-label', label + ' ' + text);
+    return item;
+  }
+  function accountRow(a) {
+    const {latest, lastPass, history} = a;
+    const row = document.createElement('details');
+    const summary = el('summary', '', 'qr-line');
+    const owner = cell('最近通过者', lastPass ? lastPass.owner || '未认领' : '—', 'qr-owner');
+    if (lastPass) owner.title = '最近通过 ' + time(lastPass).title;
+    summary.append(el('span', latest.email || a.key, 'qr-email'), state(latest), owner,
+      cell('通过', `${a.passed} / ${history.length}`, 'qr-total ' + (a.passed ? 'qr-pass' : 'qr-zero')),
+      cell('失败', a.failures, a.failures ? 'qr-failures' : 'qr-failures qr-zero'),
+      cell('过期', a.expired, a.expired ? '' : 'qr-zero'),
+      cell('终止', a.aborted, a.aborted ? 'qr-aborted' : 'qr-aborted qr-zero'), time(latest));
+    const list = document.createElement('ol');
+    for (const s of history) {
+      const li = document.createElement('li');
+      const note = ['第' + (Number(s.refreshIdx || 0) + 1) + '码', vias[s.via] || s.via, s.detail];
+      li.append(time(s), state(s), el('span', s.owner || '未认领'), el('small', note.filter(Boolean).join(' · ')));
+      list.append(li);
+    }
+    row.append(summary, list);
+    return row;
+  }
+  return sessions => {
+    const snapshot = JSON.stringify(sessions);
+    if (snapshot === previous) return;
+    const open = new Set(accounts.filter(a => a.row.open).map(a => a.key));
+    const focused = accounts.find(a => a.row.contains(document.activeElement))?.key;
+    accounts = group(sessions);
+    root.hidden = !sessions.length;
+    root.querySelector('header small').textContent = `${accounts.length} 个账号 · 最近 ${sessions.length} 条会话`;
+    filters.forEach(([name, match], i) => { buttons[i].textContent = name + ' ' + accounts.filter(match).length; });
+    for (const a of accounts) {
+      a.row = accountRow(a);
+      a.row.open = open.has(a.key);
+    }
+    rows.replaceChildren(...accounts.map(a => a.row));
+    filterRows();
+    accounts.find(a => a.key === focused)?.row.querySelector('summary').focus({preventScroll:true});
+    previous = snapshot;
+  };
+})();
+</script>

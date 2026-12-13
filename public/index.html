@@ -34,6 +34,7 @@
                 <button class="btn ghost" id="btn-refresh">刷新</button>
                 <a class="btn ghost" href="/qrc" target="_blank" style="text-decoration:none" title="待扫码 QR 队列：所有解锁流程产出的码聚合在这里，可直接扫码/确认/换新">扫码队列</a>
                 <button class="btn ghost" id="btn-pool" title="子号池容器集群：不与母号绑定的独立窗口，容量 10/窗，超容自动新开">池容器</button>
+                <button class="btn ghost" id="btn-external" title="外部使用账号：导出交付后从系统视野抽走的号——不进列表、不参与批量/拉子号/自动化，点这里专门查看">外部</button>
                 <button class="btn ghost" id="btn-export">导出</button>
                 <button class="btn primary" id="btn-import">导入账号</button>
               </div>
@@ -71,8 +72,10 @@
                   <option value="cpa-1">cpa-1</option>
                 </select>
                 <button class="btn ghost sm" id="btn-export-cpa" title="勾选账号 → 按所选格式每号导出一个凭证 JSON（逐号刷新 access token；单号直存 .json，多号打 zip）">导出CPA</button>
+                <button class="btn ghost sm" id="btn-push" title="勾选账号 → 把授权凭证（refresh_token）经 API 推送到配置的号池目标（MatrixRouter 等），自动带去重与代理">推送</button>
                 <span class="tb-sep"></span>
                 <button class="btn ghost sm" id="btn-batch-dead" title="将已勾选的账号手动标记为死号（若已勾选的全是死号则批量解除死号）">标死号</button>
+                <button class="btn ghost sm danger" id="btn-batch-del" title="批量假删除：勾选账号标已删除藏出列表——Roxy 窗口与窗内登录会话完全不动，记录留库可经 API 恢复">删除</button>
               </div>
             </section>
 
@@ -173,6 +176,89 @@
             </div>
           </section>
 
+          <!-- ==================== 自动化页 ==================== -->
+          <section class="page" id="page-automation" hidden>
+            <div class="page-head">
+              <h2>自动化</h2>
+            </div>
+
+            <div class="page-body">
+              <!-- 每条自动化流程一张 auto-card：头=名称+总开关，体=参数，脚=状态+保存 -->
+              <div class="auto-card">
+                <div class="auto-head">
+                  <span class="auto-name">导入流水线</span>
+                  <label class="row-check"><input type="checkbox" id="cfg-autoimport-enabled" /> 启用</label>
+                </div>
+                <div class="hint">
+                  新导入的账号自动入队「登录 → 授权反重力 → 解锁GCP」链路：每步成功才续跑，失败/复核态自动断链。
+                  解锁撞到人工扫码时自动进 <a href="/qrc" target="_blank" style="color:var(--acc)">扫码台</a> 队列（3 次换新未扫判负）。
+                  只对本次新增账号生效；导入弹窗手动选的动作优先。
+                </div>
+                <div class="grid2">
+                  <label>作用范围
+                    <select id="cfg-autoimport-scope" class="input">
+                      <option value="all">全部新导入账号</option>
+                      <option value="children">仅子号</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="auto-foot">
+                  <span class="hint" id="autoimport-status">—</span>
+                  <button class="btn primary sm" id="btn-autoimport-save">保存</button>
+                </div>
+              </div>
+
+              <div class="auto-card">
+                <div class="auto-head">
+                  <span class="auto-name">母号自动拉子号</span>
+                  <label class="row-check"><input type="checkbox" id="cfg-autoassign-enabled" /> 启用</label>
+                </div>
+                <div class="hint">
+                  挂在「周期死号清理」之后接力：清理完 → 找空闲母号 → 每位母号分配子号执行「邀请并加入」→ 收尾把已进家庭的活跃账号推送号池。<br>
+                  空闲母号三条件：①活着（<b>分级测活</b>——未解锁 GCP 的只查掉登录不打探测；已解锁的打反重力请求探测，429 也算通）
+                  ②同步成员后 ≥1 空席（成员+待处理邀请共占 5 席）③有活着且未进任何家庭的子号可拉（不重查子号存活，沿用存量判定；
+                  与拉子号弹窗同闸——未过 GCP 解锁的不拉；挂在其他活母号下的不抢）。
+                </div>
+                <div class="grid2">
+                  <label>每个空闲母号分配子号数
+                    <input id="cfg-autoassign-per" class="input" type="number" min="1" max="5" placeholder="1" />
+                  </label>
+                  <label>推送目标号池
+                    <select id="cfg-autoassign-pushtarget" class="input">
+                      <option value="all">全部启用的目标</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="auto-foot">
+                  <span class="hint" id="autoassign-status">—</span>
+                  <button class="btn primary sm" id="btn-autoassign-save">保存</button>
+                </div>
+              </div>
+
+              <div class="auto-card">
+                <div class="auto-head">
+                  <span class="auto-name">周期死号清理</span>
+                  <label class="row-check"><input type="checkbox" id="cfg-autoprobe-enabled" /> 启用</label>
+                </div>
+                <div class="hint">
+                  对所有有授权的账号周期跑反重力探测；命中死号口径（掉登录/人机/封禁）自动清理——有母号的子号经母号协议踢出，其余直删。母号永不自动删。
+                </div>
+                <div class="grid2">
+                  <label>探测间隔（分钟）
+                    <input id="cfg-autoprobe-interval" class="input" type="number" min="5" max="1440" placeholder="60" />
+                  </label>
+                  <label class="row-check">
+                    <input type="checkbox" id="cfg-autoprobe-clean" /> 探测到死号自动清理
+                  </label>
+                </div>
+                <div class="auto-foot">
+                  <span class="hint" id="autoprobe-status">—</span>
+                  <button class="btn primary sm" id="btn-autoprobe-save">保存</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <!-- ==================== 设置页 ==================== -->
           <section class="page" id="page-settings" hidden>
             <div class="page-head">
@@ -211,6 +297,10 @@
                     <label>Roxy API Key
                       <input id="cfg-roxy-key" class="input" type="password" placeholder="只存本机 config，不进日志" autocomplete="off" />
                     </label>
+                    <div class="span2" style="display:flex;align-items:center;gap:10px">
+                      <button class="btn ghost sm" id="btn-roxy-probe" type="button">测试连通性</button>
+                      <span class="hint" id="cfg-roxy-probe-result">验证 网络可达 + API Key + 团队存在，可先测后存</span>
+                    </div>
                     <label>AdsPower API 地址
                       <input id="cfg-ads-base" class="input" placeholder="192.168.1.120:50325" />
                     </label>
@@ -245,24 +335,6 @@
                     </label>
                     <label class="span2">家庭邀请目标邮箱（逗号分隔）
                       <input id="cfg-invitees" class="input" placeholder="a@x.com,b@x.com" />
-                    </label>
-                  </div>
-                </div>
-
-                <div class="cfg-card">
-                  <div class="cfg-section-head">
-                    <span>反重力周期探测</span>
-                    <span class="hint">对有授权的账号周期跑探测；命中死号口径（掉登录/人机/封禁）自动清理</span>
-                  </div>
-                  <div class="grid2">
-                    <label class="row-check span2">
-                      <input type="checkbox" id="cfg-autoprobe-enabled" /> 启用周期探测
-                    </label>
-                    <label>探测间隔（分钟）
-                      <input id="cfg-autoprobe-interval" class="input" type="number" min="5" max="1440" placeholder="60" />
-                    </label>
-                    <label class="row-check">
-                      <input type="checkbox" id="cfg-autoprobe-clean" /> 探测到死号自动清理（母号永不自动删）
                     </label>
                   </div>
                 </div>
@@ -311,6 +383,34 @@
                     </span>
                   </div>
                 </div>
+
+                <div class="cfg-card">
+                  <div class="cfg-section-head">
+                    <span>账号推送目标 · MatrixRouter</span>
+                    <span class="hint">勾选账号的授权凭证（refresh_token）经 API 推入号池并自动建渠道；列表勾选处点「推送」</span>
+                  </div>
+                  <div class="grid2">
+                    <label class="row-check span2">
+                      <input type="checkbox" id="cfg-push-enabled" /> 启用该推送目标
+                    </label>
+                    <label>API 基址
+                      <input id="cfg-push-base" class="input" placeholder="https://matrixrouter.ai/sd2" />
+                    </label>
+                    <label>Admin Token
+                      <input id="cfg-push-token" class="input" type="password" placeholder="x-admin-token，只存本机 config" autocomplete="off" />
+                    </label>
+                    <label>渠道分组
+                      <select id="cfg-push-group" class="input">
+                        <option value="shared">shared（默认）</option>
+                        <option value="private">private</option>
+                      </select>
+                    </label>
+                    <div class="span2" style="display:flex;align-items:center;gap:10px">
+                      <button class="btn ghost sm" id="btn-push-probe" type="button">测试连通性</button>
+                      <span class="hint" id="cfg-push-probe-result">验证 网络可达 + token 有效 + 拉取账号列表，可先测后存</span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </section>
@@ -336,6 +436,12 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
           </span>
           <span class="nav-txt">代理</span>
+        </button>
+        <button class="nav-btn" data-page="automation">
+          <span class="nav-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          </span>
+          <span class="nav-txt">自动化</span>
         </button>
         <button class="nav-btn" data-page="settings">
           <span class="nav-ico" aria-hidden="true">
@@ -398,6 +504,8 @@
                   <option value="">不执行</option>
                   <option value="warmup">预热访问</option>
                   <option value="login">登录</option>
+                  <option class="imp-act-child" value="login_agauth" disabled hidden>登录 + 授权反重力</option>
+                  <option class="imp-act-child" value="login_agauth_gcp" disabled hidden>登录 + 授权反重力 + 解锁GCP</option>
                 </select>
               </label>
               <label>子号存储位置（容量 10/窗，超容自动新开容器）
@@ -485,8 +593,44 @@
           <p class="hint">格式：<code>邮箱----密码----辅助邮箱----2fa----RT</code>（空字段/未授权输出 null），共 <b id="export-count">0</b> 个账号</p>
           <textarea id="export-text" class="input area" rows="12" readonly spellcheck="false"></textarea>
           <div class="modal-foot">
+            <button class="btn ghost" id="btn-export-external" title="复制导出文本并把这批账号标记为「外部使用」——从列表抽走、不参与批量/拉子号/自动化，可在「外部」视图查看或拉回">导出并标记外部</button>
             <button class="btn ghost" data-close>关闭</button>
             <button class="btn primary" id="btn-export-copy">复制全部</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 账号推送弹窗：勾选账号 → 目标号池（凭证格式按目标契约） -->
+    <div class="modal" id="modal-push" hidden>
+      <div class="modal-box">
+        <div class="modal-head">
+          <h2>推送账号到号池</h2>
+          <button class="x" data-close>×</button>
+        </div>
+        <div class="modal-body">
+          <div class="grid2">
+            <label>推送目标
+              <select id="push-target" class="input"></select>
+            </label>
+            <label>凭证格式
+              <select id="push-format" class="input">
+                <option value="antigravity">antigravity 授权（refresh_token）</option>
+              </select>
+            </label>
+            <label class="span2">代理
+              <select id="push-proxy" class="input">
+                <option value="keep">保持当前挂载代理（出口与登录会话一致，推荐）</option>
+                <option value="pool">从代理池随机取（每号一条，避开目标侧已占用的出口）</option>
+                <option value="none">不带代理（走目标默认出口）</option>
+              </select>
+            </label>
+          </div>
+          <p class="hint" id="push-summary">—</p>
+          <div class="imp-lists" id="push-skip-list"></div>
+          <div class="modal-foot">
+            <button class="btn ghost" data-close>取消</button>
+            <button class="btn primary" id="btn-push-confirm">推送</button>
           </div>
         </div>
       </div>

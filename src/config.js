@@ -125,6 +125,21 @@ const DEFAULTS = {
     cancelMinAgeMs: 120000, // 平台规则：取号后 2 分钟内取消会被拒且不退款
     fillNumberAttempts: 2
   },
+  // 账号推送目标（2026-12-14）：把凭证经 API 推到外部号池，src/push.js 按 type 分派契约。
+  // 第一目标 matrixrouter；format=凭证格式（antigravity=refresh_token 授权体）。
+  push: {
+    targets: {
+      matrixrouter: {
+        name: 'MatrixRouter',
+        type: 'matrixrouter',
+        baseUrl: 'https://matrixrouter.ai/sd2',
+        token: '', // x-admin-token，存本机 config/settings.json，不进日志
+        group: 'shared', // auto_provision 分组（shared/private，2026-12-14 用户裁决默认 shared）
+        format: 'antigravity',
+        enabled: true
+      }
+    }
+  },
   fingerprint: {
     uaOverrideMajor: null,
     forceTimezone: null,

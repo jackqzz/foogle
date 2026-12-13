@@ -212,6 +212,32 @@ check('splitTokens 返回 {tokens, sep}', () => {
   const s = splitTokens('a@gmail.com----pw');
   assert.deepStrictEqual(s, { tokens: ['a@gmail.com', 'pw'], sep: 'dash' });
 });
+check('混合破折号统一分隔（2026-12-14 gray26220 实证）', () => {
+  // 中文输入法混排 —- / —— / ----：旧逻辑只按 — 切 → 密码带前导 -、尾段粘死
+  const r = parseImportLine('gray26220@gmail.com—-fdgfdgdfg322!——7ta2h3uaiswraskeo56teha3kifc6bba----1//05SBq1-e6eroBCgYIARAAGAUSSQF-L9Irn66VKSvQOqxwS5AIjxS3h8eZhSLRr-BnA9yTMofIUtO7r3jlak4t4vXs3dWR1Uzz67Ro90kWRw5tWDz6BexpZH2Nu-A');
+  assert.strictEqual(r.email, 'gray26220@gmail.com');
+  assert.strictEqual(r.password, 'fdgfdgdfg322!', '密码不能粘前导破折号');
+  assert.strictEqual(r.totp, '7ta2h3uaiswraskeo56teha3kifc6bba', '32 位 base32 应落 totp');
+  assert.strictEqual(r.refreshToken, '1//05SBq1-e6eroBCgYIARAAGAUSSQF-L9Irn66VKSvQOqxwS5AIjxS3h8eZhSLRr-BnA9yTMofIUtO7r3jlak4t4vXs3dWR1Uzz67Ro90kWRw5tWDz6BexpZH2Nu-A', 'RT 不能被切碎或滑进 recovery');
+  assert.strictEqual(r.recovery, '');
+  // -— 反向混排同样是一刀
+  assert.deepStrictEqual(splitTokens('a@gmail.com-—pw——totp').tokens, ['a@gmail.com', 'pw', 'totp']);
+  // 单个 - 仍不拆（密码内连字符/分组密钥）
+  assert.strictEqual(splitTokens('x-my-pass').tokens.length, 1);
+});
+check('refreshToken 字段识别（导出第 5 段回导）', () => {
+  const rt = '1//0gAAAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+  const r = parseImportLine(`a@gmail.com----pw----rec----JBSWY3DPEHPK3PXP----${rt}`);
+  assert.strictEqual(r.password, 'pw');
+  assert.strictEqual(r.recovery, 'rec');
+  assert.strictEqual(r.totp, 'JBSWY3DPEHPK3PXP');
+  assert.strictEqual(r.refreshToken, rt);
+  // 两行式 email----rt：RT 先于「第一位默认密码」，不会错落到 password
+  assert.strictEqual(parseImportLine(`b@gmail.com----${rt}`).refreshToken, rt);
+  assert.strictEqual(parseImportLine(`b@gmail.com----${rt}`).password, '');
+  // 显式键值
+  assert.strictEqual(parseImportLine(`c@gmail.com----pw refresh_token=${rt}`).refreshToken, rt);
+});
 
 /* ---------------------------- 2.2 空占位 ---------------------------- */
 console.log('\n=== 空占位归一化 ===');

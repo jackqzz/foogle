@@ -261,7 +261,8 @@ const KV_MAP = [
   [['label', 'tag', 'note', '备注', '标签', '标记'], 'label'],
   [['role', '角色', '身份'], 'role'],
   [['parent', 'master', 'parentemail', '母号', '父', '上级', '主号'], 'parentEmail'],
-  [['group', 'groupkey', '分组', '组', '标签组'], 'groupKey']
+  [['group', 'groupkey', '分组', '组', '标签组'], 'groupKey'],
+  [['refreshtoken', 'refresh_token', 'rtoken', 'agyrt', '刷新令牌', '授权令牌'], 'refreshToken']
 ];
 
 const KV_LOOKUP = new Map();
@@ -275,7 +276,7 @@ export function parseKeyValue(tok) {
   const field = KV_LOOKUP.get(m[1].trim().toLowerCase());
   if (!field) return null;
   let value = normalizeToken(m[2]);
-  if (/^[=\-—–/\\|]+$/.test(value)) value = ''; // 只剩分隔符残渣，当空值
+  if (/^[=\-—–―−‒‑/\\|]+$/.test(value)) value = ''; // 只剩分隔符残渣，当空值
   return { key: field, value, rawKey: m[1].trim(), raw };
 }
 
@@ -290,7 +291,7 @@ function extractKeyValues(raw) {
   // key 允许以数字开头（2fa / 2FA），也允许中文
   // 前缀除了空白/常见分隔符，还接受「≥2 个连写分隔符」的残渣（`----role=child`），
   // 单个 '-' 不算前缀，避免把 `my-password=x` 这种正文误当键值
-  const re = /(^|[\s|｜;；,，、:\t]|[-–—=]{2,})([A-Za-z0-9\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5_-]{0,23})\s*([:=])\s*/g;
+  const re = /(^|[\s|｜;；,，、:\t]|[-–—―−‒‑=]{2,})([A-Za-z0-9\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5_-]{0,23})\s*([:=])\s*/g;
   let rest = '';
   let last = 0;
   let m;
@@ -399,9 +400,12 @@ function splitOnEquals(s) {
 }
 
 const SEPARATORS = [
-  { name: 'dash', prio: 1, re: /-{2,}/ },
-  { name: 'emdash', prio: 1, re: /—+/ },
-  { name: 'endash', prio: 1, re: /–+/ },
+  /* 破折号统一类（2026-12-14 混合破折号实证 gray26220）：中文输入法产的 ---- 常混进
+     全角/变体破折号（—-、——、-—），旧的三类各扫各的——detectSeparator 只会挑一类切，
+     `a—-pw——rec----tok` 只按 — 切 → 密码变 `-pw`、尾段 `rec----tok` 粘死 → 密码错+2FA 丢。
+     ≥2 个破折号字符（半角-/全角—/en–/水平线―/数学减−/数字线‒/不断行‑）的任意混排是一个分隔符；
+     单个 - 留给密钥分组与密码内连字符，单个非半角破折号仍是老式单分隔符（email—pw 实证）。 */
+  { name: 'dash', prio: 1, re: /[-–—―−‒‑]{2,}|[—–―−‒‑]/ },
   { name: 'equals', prio: 1, re: null },
   { name: 'tab', prio: 2, re: /\t/ },
   { name: 'pipe', prio: 3, re: /[|｜]/ },
@@ -597,6 +601,13 @@ export function normalizeTotpValue(tok) {
   return out;
 }
 
+/** Google OAuth refresh token：`1//` 前缀 + 长 base64url 体（1//05SBq1-… / 1//0gAAA…）。
+   导出格式第五段就是这个——回导时必须认出来落 agy.refreshToken，否则按 leftover
+   滑进 recovery/label，授权凭证静默丢失（2026-12-14 用户实证）。 */
+function looksLikeRefreshToken(tok) {
+  return /^1\/\/[A-Za-z0-9_\-.]{20,}$/.test(String(tok ?? '').trim());
+}
+
 /** split 之后的安全网：连续 ≥4 段 4-8 位 base32 碎片重拼回一个密钥 */
 function mergeBase32Fragments(tokens) {
   const out = [];
@@ -668,6 +679,7 @@ const blank = () => ({
   email: '',
   password: '',
   totp: '',
+  refreshToken: '',
   proxy: '',
   recovery: '',
   label: '',
@@ -770,6 +782,11 @@ function parseLineDetailed(line) {
   } else {
     for (let k = 0; k < others.length; k++) {
       const tok = others[k];
+      // RT 形态无歧义（1//…），先于「第一位默认密码」——email----1//0x 两行式也要落对
+      if (looksLikeRefreshToken(tok)) {
+        if (!rec.refreshToken) rec.refreshToken = tok;
+        continue;
+      }
       if (k === 0) {
         if (/^otpauth:\/\//i.test(tok)) {
           rec.totp = normalizeTotpValue(tok);
@@ -801,6 +818,7 @@ function parseLineDetailed(line) {
   if (fields.email) rec.email = String(fields.email).toLowerCase();
   if (fields.password) rec.password = fields.password;
   if (fields.totp) rec.totp = fields.totp;
+  if (fields.refreshToken) rec.refreshToken = fields.refreshToken;
   if (fields.proxy) rec.proxy = fields.proxy;
   if (fields.recovery) rec.recovery = fields.recovery;
   if (fields.label) rec.label = fields.label;
@@ -851,6 +869,7 @@ const JSON_ALIASES = {
   email: ['email', 'mail', 'user', 'username', '账号', '帐号', '邮箱'],
   password: ['password', 'pass', 'passwd', 'pwd', '密码'],
   totp: ['totp', 'secret', 'twofa', '2fa', 'otp', '密钥'],
+  refreshToken: ['refreshtoken', 'refresh_token', 'rtoken', 'agyrt', '刷新令牌'],
   proxy: ['proxy', 'proxyurl', 'proxyUrl', '代理', 'ip'],
   recovery: ['recovery', 'recover', 'backup', '辅助邮箱'],
   label: ['label', 'note', '备注', 'tag'],
@@ -879,6 +898,7 @@ function jsonRecord(o, { depth = 0, parent = '' } = {}) {
     email,
     password: String(pick(o, JSON_ALIASES.password) || ''),
     totp: String(pick(o, JSON_ALIASES.totp) || ''),
+    refreshToken: String(pick(o, JSON_ALIASES.refreshToken) || ''),
     proxy: String(pick(o, JSON_ALIASES.proxy) || ''),
     recovery: String(pick(o, JSON_ALIASES.recovery) || ''),
     label: String(pick(o, JSON_ALIASES.label) || ''),
@@ -1180,7 +1200,8 @@ function makeAccount(seed = {}, defaults = {}) {
         : defaults.parentEmail
           ? String(defaults.parentEmail).toLowerCase()
           : '';
-  return {
+  const refreshToken = String(seed.refreshToken || defaults.refreshToken || '').trim();
+  const acc = {
     id,
     email,
     password: seed.password || defaults.password || '',
@@ -1210,6 +1231,9 @@ function makeAccount(seed = {}, defaults = {}) {
     createdAt: now,
     updatedAt: now
   };
+  // RT 落 agy 而非顶层字段——与 patchAccount 的 {agy:{refreshToken}} 同构
+  if (refreshToken) acc.agy = { refreshToken, authorizedAt: now, state: 'unknown' };
+  return acc;
 }
 
 const FILL_KEYS = ['password', 'totp', 'proxy', 'recovery', 'label', 'groupKey'];
@@ -1265,6 +1289,7 @@ export async function importAccounts(text, defaults = {}, opts = {}) {
         continue;
       }
       for (const k of FILL_KEYS) if (!prev[k] && r[k]) prev[k] = r[k];
+      if (!prev.refreshToken && r.refreshToken) prev.refreshToken = r.refreshToken;
       if (r.role === 'master' && prev.role !== 'master') {
         prev.role = 'master';
         prev.parentEmail = '';
@@ -1424,12 +1449,32 @@ export async function importAccounts(text, defaults = {}, opts = {}) {
 
       if (existing) {
         let changed = false;
+        /* 重新导入已软删的号 = 复活信号（2026-12-14）：不然「导了却不出现」
+           是最难排查的困惑——deleted 记录仍占着 email 位，不清标记永远隐身。 */
+        if (existing.deleted) {
+          existing.deleted = false;
+          existing.deletedAt = 0;
+          changed = true;
+        }
+        /* 重新导入已标外部的号 = 拉回系统（同 deleted 复活语义） */
+        if (existing.external) {
+          existing.external = false;
+          existing.externalAt = 0;
+          existing.externalBy = '';
+          changed = true;
+        }
         for (const k of FILL_KEYS) {
           const v = String(r[k] || defaults[k] || '').trim();
           if (v && !existing[k]) {
             existing[k] = v;
             changed = true;
           }
+        }
+        // RT 是嵌套字段（agy.refreshToken），不进 FILL_KEYS 顶层循环——只填空位不覆盖
+        const fillRt = String(r.refreshToken || defaults.refreshToken || '').trim();
+        if (fillRt && !existing.agy?.refreshToken) {
+          existing.agy = { ...(existing.agy || {}), refreshToken: fillRt, authorizedAt: existing.agy?.authorizedAt || now };
+          changed = true;
         }
         // 角色/关系字段：只在空位补，不动已有绑定
         if (r.role === 'master' && existing.role !== 'master') {
@@ -1469,6 +1514,7 @@ export async function importAccounts(text, defaults = {}, opts = {}) {
           email: r.email,
           password: r.password,
           totp: r.totp,
+          refreshToken: r.refreshToken,
           proxy: r.proxy,
           recovery: r.recovery,
           label: r.label,
@@ -1582,6 +1628,13 @@ export async function importAccounts(text, defaults = {}, opts = {}) {
 export function listAccounts(filter = {}) {
   const d = db();
   let arr = Object.values(d.accounts);
+  /* 软删默认隐身（2026-12-14 用户裁决）：deleted 标记的账号对列表/批量/自动分配
+     一律不可见不参选，记录留在库里供 getAccount(id) 找回/恢复。 */
+  if (!filter.includeDeleted) arr = arr.filter((a) => !a.deleted);
+  /* 外部使用（2026-12-14 用户裁决）：导出交付的号标 external 从系统视野抽走——
+     不进列表/不参与批量、母号拉子号、自动分配、巡检清理；记录留库，专属视图可拉回。 */
+  if (filter.onlyExternal) arr = arr.filter((a) => a.external && !a.deleted);
+  else if (!filter.includeExternal) arr = arr.filter((a) => !a.external);
   if (filter.status) {
     const set = new Set(String(filter.status).split(','));
     // 伪状态（不是 acc.status 字段值）：按关联字段过滤，先摘出再走普通状态匹配
@@ -1626,7 +1679,7 @@ export function getAccount(id) {
 
 export function stats() {
   const d = db();
-  const arr = Object.values(d.accounts);
+  const arr = Object.values(d.accounts).filter((a) => !a.deleted && !a.external);
   const byStatus = {};
   for (const a of arr) byStatus[a.status] = (byStatus[a.status] || 0) + 1;
   const kids = new Map();
@@ -1713,21 +1766,31 @@ export async function bumpStat(id, key, delta = 1) {
  * 扫码台身份统计（2026-12-12）：按操作员身份记录「完成」的扫码。
  * 完成口径 = shellunlock 复核确认（manual_confirmed），不是点「已扫完」的点击数。
  * 归属：认领者（qr-claim 写入 shell.scanOwner），人工确认可覆盖。访客令牌也算一个身份。
+ *
+ * 全量明细（2026-12-14）：复核的每种结局都入账——result=
+ * confirmed(复核通过·计数) / rejected(扫了但 Verify 门仍在·换码) / failed(终局失败)
+ * / aborted(人工终止)。log 带 detail/refresh/via，扫码台据此回放「谁扫了哪张码、判了什么」。
+ * counts 仍只记 confirmed——徽章数字=真解锁数。
  * ------------------------------------------------------------------ */
-export async function recordQrScan(owner, { accountId = '', email = '' } = {}) {
-  const who = String(owner || '').slice(0, 64);
-  if (!who) return null;
+export async function recordQrScan(owner, { accountId = '', email = '', result = 'confirmed', detail = '', refresh = 0, via = '' } = {}) {
+  const who = String(owner || '').slice(0, 64) || '未认领';
   let out = null;
   await lock(async () => {
     const d = db();
     d.qrStats = d.qrStats || { counts: {}, log: [] };
     d.qrStats.counts = d.qrStats.counts || {};
     d.qrStats.log = Array.isArray(d.qrStats.log) ? d.qrStats.log : [];
-    d.qrStats.counts[who] = (d.qrStats.counts[who] || 0) + 1;
-    d.qrStats.log.push({ owner: who, accountId, email, at: Date.now() });
+    if (result === 'confirmed') d.qrStats.counts[who] = (d.qrStats.counts[who] || 0) + 1;
+    d.qrStats.log.push({
+      owner: who, accountId, email, at: Date.now(),
+      result: String(result || 'confirmed'),
+      detail: String(detail || '').slice(0, 200),
+      refresh: Number(refresh || 0),
+      via: String(via || '').slice(0, 40)
+    });
     if (d.qrStats.log.length > 300) d.qrStats.log = d.qrStats.log.slice(-300);
     persist(d);
-    out = { owner: who, count: d.qrStats.counts[who] };
+    out = { owner: who, count: d.qrStats.counts[who] || 0 };
   });
   return out;
 }
@@ -1736,6 +1799,163 @@ export function qrStatsSnapshot() {
   const d = db();
   const s = d.qrStats || {};
   return { counts: { ...(s.counts || {}) }, log: [...(s.log || [])].slice(-50) };
+}
+
+/* ---------------- QR 扫码会话（2026-12-14 ScanSession 化） ----------------
+ * 一张 QR 码一条 session：产码 open → 认领 claim → 复核 verifying → 终态 resolve。
+ * status 活动集 pending|claimed|verifying；终态 confirmed|rejected|aborted|failed|expired（幂等）。
+ * 每账号同时只许一条活动 session（open 时把旧活动标 expired）——幽灵双卡从机制上消失。
+ * 明细账=qrSessions 本身；qrStats.counts 继续累计 confirmed 给身份徽章。 */
+const QR_SESSION_CAP = 500;
+const QR_ACTIVE = new Set(['pending', 'claimed', 'verifying']);
+const QR_TERMINAL = new Set(['confirmed', 'rejected', 'aborted', 'failed', 'expired']);
+
+function qrSessionsArr(d) {
+  d.qrSessions = Array.isArray(d.qrSessions) ? d.qrSessions : [];
+  return d.qrSessions;
+}
+
+export function qrSessionActive(accountId) {
+  return qrSessionsArr(db()).find((s) => s.accountId === accountId && QR_ACTIVE.has(s.status)) || null;
+}
+
+export function qrSessionList(limit = 60) {
+  return qrSessionsArr(db()).slice(-Math.max(1, limit)).reverse();
+}
+
+/* 收养在飞码（迁移兜底）：shell.state 活动但 qrSessions 无记录时按 shell 现场补建一条。
+   覆盖旧进程产码→新代码重启的场景——不然 claim/resolve 全部 409，在飞码变死卡。
+   只能在 lock 内调用（同步改 d，由调用方 persist）。 */
+function qrAdoptActive(d, accountId) {
+  let s = qrSessionsArr(d).find((x) => x.accountId === accountId && QR_ACTIVE.has(x.status));
+  if (s) return s;
+  const acc = d.accounts?.[accountId];
+  const sh = acc?.agy?.shell || {};
+  if (!acc || !['manual_qr', 'manual_checking', 'unlocking'].includes(sh.state || '')) return null;
+  const owner = String(sh.scanOwner || '').slice(0, 64);
+  s = {
+    id: `qr${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    accountId, email: acc.email, refreshIdx: Number(sh.refresh || 0),
+    createdAt: Number(sh.checkedAt || Date.now()),
+    status: ['manual_checking', 'unlocking'].includes(sh.state) ? 'verifying' : (owner ? 'claimed' : 'pending'),
+    owner, claimedAt: owner ? Number(sh.checkedAt || Date.now()) : 0,
+    via: '', verdict: '', detail: '收编迁移前的在飞码', resolvedAt: 0
+  };
+  qrSessionsArr(d).push(s);
+  return s;
+}
+
+/** 队列页读路径用：给壳层活动账号补 session（幂等），返回收编的 session 或 null。 */
+export async function qrSessionEnsure(acc) {
+  return lock(async () => {
+    const d = db();
+    const s = qrAdoptActive(d, acc?.id);
+    if (s) persist(d);
+    return s;
+  });
+}
+
+export async function qrSessionOpen(acc, { refreshIdx = 0, owner = '' } = {}) {
+  return lock(async () => {
+    const d = db();
+    const ss = qrSessionsArr(d);
+    for (const s of ss) {
+      if (s.accountId === acc.id && QR_ACTIVE.has(s.status)) {
+        s.status = 'expired';
+        s.verdict = 'expired';
+        s.resolvedAt = Date.now();
+        if (!s.detail) s.detail = '被新码顶替';
+      }
+    }
+    /* 上轮判决继承：过了验证门又出新码 = Google 连环挑战（API 探测仍要验证），
+       在新码 session 上写明因果——不然「通过了还让你扫」读成矛盾（2026-12-14 反馈） */
+    let prevVerdict = '';
+    for (let i = ss.length - 1; i >= 0; i--) {
+      const t = ss[i];
+      if (t.accountId === acc.id && QR_TERMINAL.has(t.status)) { prevVerdict = t.verdict || t.status; break; }
+    }
+    const who = String(owner || '').slice(0, 64);
+    const s = {
+      id: `qr${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      accountId: acc.id, email: acc.email, refreshIdx: Number(refreshIdx) || 0,
+      createdAt: Date.now(), status: who ? 'claimed' : 'pending',
+      owner: who, claimedAt: who ? Date.now() : 0, via: '', verdict: '',
+      detail: prevVerdict === 'confirmed' ? '上轮验证门已过、账号仍未解锁——Google 重新挑战，需再扫一轮' : '',
+      resolvedAt: 0
+    };
+    ss.push(s);
+    if (ss.length > QR_SESSION_CAP) ss.splice(0, ss.length - QR_SESSION_CAP);
+    persist(d);
+    return s;
+  });
+}
+
+/** 认领：无持有/本人续租/租约过期可接管。返回 {ok, session?, error?, claimedBy?} */
+export async function qrSessionClaim(accountId, owner, { leaseMs = 120_000 } = {}) {
+  return lock(async () => {
+    const d = db();
+    const s = qrAdoptActive(d, accountId);
+    if (!s) return { ok: false, error: '当前没有待扫码的会话' };
+    const who = String(owner || '').slice(0, 64) || 'anon';
+    if (s.owner && s.owner !== who && Date.now() - s.claimedAt < leaseMs) {
+      return { ok: false, error: '该 QR 已被其他操作者认领', claimedBy: s.owner, claimAgoMs: Date.now() - s.claimedAt };
+    }
+    s.owner = who;
+    s.claimedAt = Date.now();
+    if (s.status === 'pending') s.status = 'claimed'; // verifying 中续租不降状态
+    persist(d);
+    return { ok: true, session: s };
+  });
+}
+
+export async function qrSessionRelease(accountId, owner) {
+  return lock(async () => {
+    const d = db();
+    const s = qrAdoptActive(d, accountId);
+    if (s && s.owner === String(owner || '')) {
+      s.owner = '';
+      s.claimedAt = 0;
+      if (s.status === 'claimed') s.status = 'pending'; // verifying 中释放不回退
+      persist(d);
+      return { ok: true, session: s };
+    }
+    return { ok: false };
+  });
+}
+
+export async function qrSessionVerifying(accountId, via = '') {
+  return lock(async () => {
+    const d = db();
+    const s = qrAdoptActive(d, accountId);
+    if (!s) return null;
+    s.status = 'verifying';
+    if (via) s.via = String(via).slice(0, 40);
+    persist(d);
+    return s;
+  });
+}
+
+/** 终局写入：幂等——已终态的 session 不再写（晚到的信号不覆盖先到的判决）。 */
+export async function qrSessionResolve(accountId, { result, via = '', detail = '', owner = '' } = {}) {
+  return lock(async () => {
+    const d = db();
+    const s = qrAdoptActive(d, accountId);
+    if (!s || !QR_TERMINAL.has(result)) return null;
+    s.status = result;
+    s.verdict = result;
+    if (via) s.via = String(via).slice(0, 40);
+    if (detail) s.detail = String(detail).slice(0, 200);
+    if (owner) s.owner = String(owner).slice(0, 64);
+    s.resolvedAt = Date.now();
+    if (result === 'confirmed') {
+      d.qrStats = d.qrStats || { counts: {}, log: [] };
+      d.qrStats.counts = d.qrStats.counts || {};
+      const who = s.owner || '未认领';
+      d.qrStats.counts[who] = (d.qrStats.counts[who] || 0) + 1;
+    }
+    persist(d);
+    return s;
+  });
 }
 
 /** 删除账号；删母号时其子号降级为 standalone 并写一条 history */
@@ -1928,6 +2148,60 @@ export async function removeAccountsEx(ids, opts = {}) {
 export async function removeAccounts(ids) {
   const r = await removeAccountsEx(ids, {});
   return r.removed;
+}
+
+/**
+ * 软删（2026-12-14 用户裁决）：只把账号标记 deleted 从系统视野移除——
+ * 记录留在 db 供审计/恢复，绝不碰 Roxy 窗口与窗内登录会话。
+ * 顺带的系统侧收尾：poolContainerId 置空（不占池槽位）、直绑代理回池
+ * （账号都删了还占着代理=泄漏；窗口内嵌的代理配置不受影响）。
+ * 返回 {removed}
+ */
+export async function softRemoveAccounts(ids = []) {
+  let removed = 0;
+  const now = Date.now();
+  for (const id of ids) {
+    const acc = getAccount(id);
+    if (!acc || acc.deleted) continue;
+    if (acc.proxy) {
+      const px = Object.values(db().proxies || {}).find((x) => x.url === acc.proxy);
+      if (px) await unassignProxy(px.id, acc.id);
+    }
+    await patchAccount(id, { deleted: true, deletedAt: now, poolContainerId: '' });
+    removed++;
+  }
+  if (removed) bus.emit('accounts', listAccounts());
+  return { removed };
+}
+
+/** 外部使用标记（2026-12-14 用户裁决）：导出交付的号标 external 从系统视野抽走——
+ * 不进列表/不参与批量、母号拉子号、自动分配、巡检清理（全走 listAccounts 默认过滤）。
+ * 与 deleted 不同：号没死、记录留档，专属「外部」视图可查可拉回（on=false）。
+ * 纯标记——不碰窗口/会话/代理绑定/池归属（拉回时原样回来）。 */
+export async function markAccountsExternal(ids = [], { on = true, by = 'manual' } = {}) {
+  let marked = 0;
+  const now = Date.now();
+  for (const id of ids) {
+    const acc = getAccount(id);
+    if (!acc || acc.deleted || Boolean(acc.external) === on) continue;
+    await patchAccount(id, { external: on, externalAt: on ? now : 0, externalBy: on ? String(by || '').slice(0, 40) : '' });
+    marked++;
+  }
+  if (marked) bus.emit('accounts', listAccounts());
+  return { marked };
+}
+
+/** 软删恢复：清标记回列表（API 兜底，UI 暂无入口） */
+export async function restoreAccounts(ids = []) {
+  let restored = 0;
+  for (const id of ids) {
+    const acc = getAccount(id);
+    if (!acc?.deleted) continue;
+    await patchAccount(id, { deleted: false, deletedAt: 0 });
+    restored++;
+  }
+  if (restored) bus.emit('accounts', listAccounts());
+  return { restored };
 }
 
 /* ------------------------------------------------------------------ *
@@ -2329,6 +2603,23 @@ export function deadReasonOf(acc) {
 
 export function isDeadAccount(acc) {
   return Boolean(deadReasonOf(acc));
+}
+
+/** 「已过 GCP 解锁」判据（服务端版，与前端 agyUnlockSummary.unlocked 同口径）：
+ *  requestProbe.ok / unlock.state=unlocked / shell=clean 任一证明，验证门信号会扣掉。
+ *  拉子号与自动拉子号共用这道闸——未测/未解锁/复核中/复核失败/不可解锁全算没过。 */
+export function agyUnlockedOf(acc) {
+  const agy = acc?.agy || {};
+  const un = agy.unlock || {};
+  const req = agy.requestProbe || {};
+  const sh = agy.shell || {};
+  const verifyText = `${req.error || ''} ${req.detail || ''}`.toLowerCase();
+  const verifyNeeded =
+    /verify your account|validation_required|further action is required|verify=/.test(verifyText) ||
+    un.state === 'eligible' ||
+    (un.state !== 'unlocked' && req.ok !== true && ['verify', 'manual_qr', 'manual_checking', 'unlocking', 'manual_confirmed', 'qr_failed', 'sms_failed'].includes(sh.state));
+  const banned = agy.state === 'banned' || sh.state === 'disabled';
+  return !banned && (req.ok === true || (un.state === 'unlocked' && !verifyNeeded) || (sh.state === 'clean' && !verifyNeeded));
 }
 
 /** 池容器占用数 = poolContainerId 指向它的**可登录**子号数（硬容量闸门的数据源）。

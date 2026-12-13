@@ -790,3 +790,27 @@ tr.px-checked td { background: var(--acc-bg); }
 .acc-cred { display: flex; align-items: center; gap: 4px; margin-top: 2px; }
 .cred-pw { font-size: 11px; opacity: 0.75; user-select: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cred-copy { padding: 0 5px !important; font-size: 10px !important; line-height: 16px !important; height: 18px !important; }
+
+/* 额度卡片网格（抽屉·反重力/GCP 区）：模型×窗口 2 列卡片，大字 pct + 进度条 + 重置倒计时 */
+.quota-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
+.quota-card { background: var(--bg-subtle); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.quota-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.quota-name { font-size: 12px; color: var(--txt-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quota-pct { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.quota-card.ok .quota-pct { color: var(--ok); }
+.quota-card.warn .quota-pct { color: var(--warn); }
+.quota-card.bad .quota-pct { color: var(--err); }
+.quota-bar { height: 5px; border-radius: 3px; background: var(--neutral-bg); margin: 8px 0 7px; overflow: hidden; }
+.quota-bar i { display: block; height: 100%; border-radius: 3px; transition: width .3s; }
+.quota-card.ok .quota-bar i { background: var(--ok); }
+.quota-card.warn .quota-bar i { background: var(--warn); }
+.quota-card.bad .quota-bar i { background: var(--err); }
+.quota-reset { font-size: 11px; color: var(--dim); }
+
+/* 自动化页：每条流程一张 auto-card（头=名称+开关，体=参数，脚=状态+保存） */
+.auto-card { background: var(--bg-elev); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+.auto-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.auto-name { font-size: 14px; font-weight: 600; }
+.auto-card .hint { display: block; font-size: 11px; color: var(--dim); line-height: 1.6; margin-bottom: 10px; }
+.auto-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.auto-foot .hint { margin-bottom: 0; }

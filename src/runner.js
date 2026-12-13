@@ -5,9 +5,9 @@ import { config } from './config.js';
 import { logger } from './util/log.js';
 import { sleep } from './util/fsx.js';
 import { getAccount, setStatus, patchAccount, addHistory, bumpStat, listAccounts, sessionKeyOf, importAccounts, idForEmail } from './store.js';
-import { getPoolContainer, effectiveProxyOf, deadReasonOf, removeAccountsEx, recordQrScan, poolOccupancy } from './store.js';
+import { getPoolContainer, effectiveProxyOf, deadReasonOf, removeAccountsEx, poolOccupancy, qrSessionOpen, qrSessionVerifying, qrSessionResolve } from './store.js';
 import { poolPseudoAccount, assignChildToPool, markPoolFull } from './pool.js';
-import { openProfile, getSession, closeSession, closeAllSessions, isSessionAlive, focusSession, liveSessions, ensureChildrenEnv } from './browser.js';
+import { openProfile, getSession, closeSession, closeAllSessions, isSessionAlive, focusSession, liveSessions, ensureChildrenEnv, destroyAccountEnvs } from './browser.js';
 import { proxyPolicyFor, describePolicy, PROXY_REQUIRED_ACTIONS } from './proxy-policy.js';
 import { probeLogin, saveStorageState, readSignedInEmails, listBrowserAccountsProto } from './google/session.js';
 import { loginGoogle, watchForLogin } from './google/login.js';
@@ -448,7 +448,7 @@ export class Runner {
     for (const e of this.qrQueue) {
       const acc = getAccount(e.accountId);
       const sh = acc?.agy?.shell || {};
-      if (sh.state !== 'manual_qr' && sh.state !== 'manual_checking') continue;
+      if (!['manual_qr', 'manual_checking', 'unlocking'].includes(sh.state)) continue;
       keep.push(e);
       out.push({ accountId: e.accountId, at: e.at, email: acc?.email || '', shell: sh });
     }
@@ -585,7 +585,11 @@ export class Runner {
       const result = await this.handle(job.action, account, job);
       job.result = result;
       const review = ['login', 'verify'].includes(job.action) && result?.state === 'session_unconfirmed';
-      job.state = result?.ok ? 'done' : review ? 'review' : 'failed';
+      /* QR 人工链路不是失败（2026-12-14 用户裁决）：manual_qr/manual_checking/manual_confirmed
+         是「等人工/等复核」的进行中态——归 review（待核对），failed 只留给终局判负
+         （qr_failed/disabled/3 次换新耗尽）。否则任务刚确认扫码就显示失败。 */
+      const qrManual = ['manual_qr', 'manual_checking', 'unlocking', 'manual_confirmed'].includes(result?.state);
+      job.state = result?.ok ? 'done' : review || qrManual ? 'review' : 'failed';
       job.error = job.state === 'failed' ? result?.detail || '' : '';
     } catch (e) {
       job.state = 'failed';
@@ -636,6 +640,10 @@ export class Runner {
               } catch { /* 该母号已有踢出任务在跑 */ }
               continue;
             }
+            /* 独立号有自己的 Roxy 环境——真删前连带清窗（子号走池窗不可动） */
+            if (fresh.role !== 'child') {
+              await destroyAccountEnvs(fresh).catch((e) => logger.dim(`清窗失败（不阻断删号）: ${String(e?.message || e).slice(0, 100)}`));
+            }
             await removeAccountsEx([fresh.id], {});
             logger.info(`自动清理死号: ${fresh.email}（${reason}）· 触发任务 ${job.action}`);
           }
@@ -643,6 +651,56 @@ export class Runner {
           logger.warn(`自动清理判定异常: ${String(e.message || e).slice(0, 120)}`);
         }
       }
+      /* 任务接力链（2026-12-14 导入连动）：params.then=['agauth','gcpunlock'] ——
+         本任务 done 才把下一棒入队并捎上剩余链；failed/review 一律断链。
+         下一棒已在队列时把剩余链并入它的 params.then，链不因此断掉。 */
+      if (job.state === 'done' && Array.isArray(job.params?.then) && job.params.then.length) {
+        const [next, ...rest] = job.params.then.filter((a) => ACTIONS.includes(a));
+        const fresh = getAccount(job.accountId);
+        if (next && fresh && !fresh.deleted && !fresh.external) {
+          try {
+            this.submit({ accountId: job.accountId, action: next, params: { then: rest, chainedFrom: job.action } });
+            logger.info(`[${account.email}] 链路接力: ${job.action} → ${next}${rest.length ? `（后续 ${rest.join('→')}）` : ''}`);
+          } catch (e) {
+            if (e.code === 'DUPLICATE_JOB') {
+              const exist = this.jobs.get(e.existingJobId);
+              if (exist) {
+                const merged = [...(exist.params?.then || [])];
+                for (const a of rest) if (!merged.includes(a)) merged.push(a);
+                exist.params = { ...(exist.params || {}), then: merged };
+                logger.dim(`[${account.email}] 链路接力: ${next} 已在队列，剩余链并入其后`);
+              }
+            } else {
+              logger.warn(`[${account.email}] 链路接力 ${next} 入队失败: ${String(e?.message || e).slice(0, 120)}`);
+            }
+          }
+        }
+      }
+      /* QR 流程收口（2026-12-14，双闸）：
+         ① 任务判负/异常但 shell 仍挂 manual_qr/manual_checking——早期 return、
+            页面崩死、重启残留都走不到 finishFailed → 扫码台会一直挂「待扫描」幽灵卡。
+            归一 qr_failed + 清截图，让卡片立刻死掉；
+         ② result.state=manual_confirmed → 补交 gcpunlock 做探测复核——confirmScanned
+            内部的自提交被 DUPLICATE_JOB 吞掉（当时本 job 还在 running），
+            兜底复核轮的 confirmed 因此永远等不到复核（实证缺陷）。 */
+      try {
+        const accNow = getAccount(job.accountId);
+        const shNow = accNow?.agy?.shell || {};
+        if (job.state === 'failed' && ['manual_qr', 'manual_checking', 'unlocking'].includes(shNow.state)) {
+          await this.markShellState(accNow, 'qr_failed', `任务 ${job.action} 已结束，扫码流程终止`, 'auto').catch(() => {});
+          await qrSessionResolve(job.accountId, { result: 'failed', detail: `任务 ${job.action} 已结束，扫码流程终止` }).catch(() => {});
+          const fsm = await import('node:fs');
+          fsm.unlink(`${process.cwd()}/data/qr/${job.accountId}.png`, () => {});
+        }
+        if (job.result?.state === 'manual_confirmed') {
+          try {
+            this.submit({ accountId: job.accountId, action: 'gcpunlock', params: { chainedFrom: job.action } });
+            logger.info(`[${account.email}] 扫码复核已通过，接力 gcpunlock 探测复核`);
+          } catch (e) {
+            if (e?.code !== 'DUPLICATE_JOB') logger.warn(`[${account.email}] 复核接力失败: ${String(e?.message || e).slice(0, 120)}`);
+          }
+        }
+      } catch { /* 收口失败不遮蔽原任务结果 */ }
       this.emit('job', job);
       this.emit('accounts', listAccounts());
     }
@@ -2155,7 +2213,7 @@ export class Runner {
        那说明上次没走完，允许重跑复核。 */
     const agy = account.agy || {};
     const shellSt = agy.shell?.state || '';
-    const inVerifyFlow = ['verify', 'manual_qr', 'manual_checking', 'manual_confirmed', 'qr_failed', 'probe_failed', 'sms_failed'].includes(shellSt);
+    const inVerifyFlow = ['verify', 'manual_qr', 'manual_checking', 'unlocking', 'manual_confirmed', 'qr_failed', 'probe_failed', 'sms_failed'].includes(shellSt);
     const proven = agy.unlock?.state === 'unlocked' || agy.requestProbe?.ok === true;
     if (proven && !inVerifyFlow) {
       const detail = `已解锁，跳过（unlock=${agy.unlock?.state || '-'}${agy.requestProbe?.ok ? ' · 最近探测成功' : ''}）`;
@@ -2174,7 +2232,7 @@ export class Runner {
     const needsVerify =
       /verify your account|validation_required|further action is required|verify=/.test(evidence) ||
       first?.unlock === 'eligible' ||
-      ['verify', 'manual_qr', 'manual_checking', 'manual_confirmed', 'qr_failed', 'sms_failed'].includes(shellState);
+      ['verify', 'manual_qr', 'manual_checking', 'unlocking', 'manual_confirmed', 'qr_failed', 'sms_failed'].includes(shellState);
     if (!needsVerify) {
       const detail = `探测失败但未见验证门（${first?.detail || '未知错误'}） | 解锁=${first?.unlock || 'unknown'}: ${first?.unlockDetail || ''}`;
       await addHistory(account.id, { action: 'gcpunlock', ok: false, detail });
@@ -2216,13 +2274,32 @@ export class Runner {
          再弹 QR = 真锁（操作者可在扫码台当场再扫一轮）。 */
       const retry = await this.doShellUnlock(account);
       if (retry?.ok || retry?.state === 'clean') {
-        const detail = `复核探测 3 连败，重拉验证门未再弹 QR（shell 转 clean）→ 判已解锁 | ${retry?.detail || ''}`;
-        await this.markShellState(account, 'clean', detail, 'auto').catch(() => {});
-        await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
+        /* 门没再弹 ≠ API 放行（2026-12-14 rh7rmi7a 实证）：判 clean 必须终判再打一探测——
+           doAgProbe 自己回写 requestProbe/unlock/shell，两边一致才算解锁；
+           否则 shell=clean 与残留 403 并存，agyUnlockedOf 读成「已解锁但未解锁」的矛盾态。
+           终探测仍 403 = Google 连环挑战没撤，诚实落盘：shell 记 clean（门确实没弹），
+           账号维持未解锁，留给下一轮重拉/探测去收敛。 */
+        await sleep(5000);
+        const finalProbe = await this.doAgProbe(account);
+        probes.push(finalProbe);
+        if (finalProbe?.ok) {
+          const detail = `复核探测 3 连败，重拉验证门未再弹 QR → 终探测通过，判已解锁 | ${retry?.detail || ''}`;
+          await this.markShellState(account, 'clean', detail, 'auto').catch(() => {});
+          await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
+          return {
+            ok: true, state: 'clean', detail,
+            keepOpen: retry?.keepOpen !== false,
+            shell: retry, probe: finalProbe, probeAttempts: probes
+          };
+        }
+        const fpErr = String(finalProbe?.detail || finalProbe?.probe?.error || '未知错误').slice(0, 120);
+        const detail = `复核探测 3 连败，重拉验证门未再弹 QR——但终探测仍未放行：${fpErr}（shell=clean 但 API 仍要求验证，维持未解锁）`;
+        await this.markShellState(account, 'clean', `重拉验证门未再弹（shell=clean）；API 探测仍未放行：${fpErr}`, 'auto').catch(() => {});
+        await addHistory(account.id, { action: 'gcpunlock', ok: false, detail });
         return {
-          ok: true, state: 'clean', detail,
+          ok: false, state: 'probe_failed', detail,
           keepOpen: retry?.keepOpen !== false,
-          shell: retry, probe, probeAttempts: probes
+          shell: retry, probe: finalProbe, probeAttempts: probes
         };
       }
       if (retry?.state === 'manual_confirmed') {
@@ -2554,7 +2631,9 @@ export class Runner {
           ...(prevSh.scanOwner ? { scanOwner: prevSh.scanOwner } : {}),
           ...extra
         }).catch(() => {});
-        // 产码即入队：扫码台页面据 /api/qr-queue 消费
+        // 产码即开新扫码会话（ScanSession）+ 入队：扫码台页面据 /api/qr-queue 消费。
+        // 认领人随码继承——确认无效回炉/换新后操作员不用重新认领（2026-12-14 v2）。
+        await qrSessionOpen(account, { refreshIdx: refreshCount, owner: prevSh.scanOwner }).catch(() => {});
         this.qrPush(account.id);
       };
       const closeChallenge = async () => {
@@ -2565,6 +2644,8 @@ export class Runner {
         logger.step(`  [${account.email}] ${detail}`);
         await this.markShellState(account, 'clean', detail, 'auto').catch(() => {});
         await addHistory(account.id, { action: 'shellunlock', ok: true, detail });
+        /* 直通 clean：活动扫码会话一并判 confirmed（解锁成立，码的使命完成） */
+        await qrSessionResolve(account.id, { result: 'confirmed', detail: String(detail || '').slice(0, 140) }).catch(() => {});
         fs.unlink(qrPath, () => {});
         await closeChallenge();
         return { ok: true, state: 'clean', detail, keepOpen: keepAlive };
@@ -2572,6 +2653,8 @@ export class Runner {
       const finishFailed = async (state, detail) => {
         await this.markShellState(account, state, detail, 'auto').catch(() => {});
         await addHistory(account.id, { action: 'shellunlock', ok: false, detail });
+        /* 终局入账：扫码会话判负（owner 从 session 取，不用回读 shell.scanOwner） */
+        await qrSessionResolve(account.id, { result: 'failed', detail: String(detail || '').slice(0, 140) }).catch(() => {});
         fs.unlink(qrPath, () => {});
         await closeChallenge();
         return { ok: false, state, detail, keepOpen: keepAlive, manual: true };
@@ -2641,81 +2724,105 @@ export class Runner {
           await sleep(900);
         }
       };
-      /* 扫码确认复核（2026-12-12 用户裁决）：任何确认信号（人工点击/页面自跳/unlocking/
-         挑战页被关）都不直达 manual_confirmed——先复核挑战页+gate 页：
-           ① 人工确认(manual_checking)：等 ~10s 看挑战页变化（跳走/关闭/unlocking）；
-              无变化 → 主动重新拉起 gcp QR 页（重载 gate）
-           ② 终判看 gate 的 Verify 按钮：Verify 再现 = 解锁失败 → 顺手刷新新 QR 回 manual_qr；
-              Verify 不再现 = gcp shell 已解锁 → 记扫码归属 → manual_confirmed → 探测复核接力
+      /* 扫码确认复核（2026-12-14 v2 用户裁决）：权威信号 = 挑战页行为本身。
+         Google 扫码成功后挑战页转 "unlocking" 转圈——解锁就发生在那张页面上，
+         中途关页 = 掐断解锁（实证「确认过了仍 403」的根因）。新模型：
+           ① 人工确认(manual_checking)：~10s 观察窗等 unlocking 信号（detail 带倒计时
+              反馈「检查中 Ns」）；窗内无信号 → rejected 回 manual_qr 提示码过期换新；
+           ② 捕到 unlocking → 转 'unlocking' 态等挑战页自己跑完（跳走/自关/文案消失，
+              上限 120s）——这期间绝不碰 curCh；
+           ③ 页面完成 = 解锁完成 → confirmed → 此刻才 closeChallenge，接力 gcpunlock
+              收敛账号态（不重载 gate、不查 Verify 门——那是连环码的病根）。
          返回 'confirmed' | 'retry' | 'aborted' | {state,...}（finishFailed 终态结果） */
       const confirmScanned = async (origin) => {
         const who = origin === 'manual_checking' ? '人工确认扫码' : `扫码信号(${origin === 'scan_unlocking' ? 'unlocking 文案' : origin === 'scan_closed' ? '验证页关闭' : '验证页跳转'})`;
         /* 复核态即刻落库——/qrc 卡片与 /qr/:id 页靠 manual_checking 给出「系统正在复核」反馈；
-           否则自动信号复核的 ~20s 窗口里扫码侧仍是陈旧「等待扫码」（2026-12-14 反馈断点修复）。 */
+           否则自动信号复核的窗口里扫码侧仍是陈旧「等待扫码」（2026-12-14 反馈断点修复）。 */
         const prevSh = getAccount(account.id)?.agy?.shell || {};
-        await this.markShellState(account, 'manual_checking', `${who}：复核挑战页与验证门…`, origin === 'manual_checking' ? 'manual' : 'auto', {
+        const ownerKeep = prevSh.scanOwner ? { scanOwner: prevSh.scanOwner } : {};
+        const srcKind = origin === 'manual_checking' ? 'manual' : 'auto';
+        await this.markShellState(account, 'manual_checking', `${who}：等待解锁信号…`, srcKind, {
           refresh: refreshCount,
           refreshLimit: QR_REFRESH_LIMIT,
-          ...(prevSh.scanOwner ? { scanOwner: prevSh.scanOwner } : {})
+          ...ownerKeep
         }).catch(() => {});
-        /* ① 观察窗：人工点击给 ~10s 看挑战页推进；自动信号本身即变化免等 */
-        if (origin === 'manual_checking') {
+        await qrSessionVerifying(account.id, origin).catch(() => {});
+        const chAlive = () => Boolean(curCh && !curCh.isClosed());
+        const chUnlocking = async () => chAlive() && /unlocking/i.test(await pageText(curCh).catch(() => ''));
+        const inFlight = (st) => ['manual_checking', 'unlocking', 'manual_qr'].includes(st);
+        /* ① 取信号：任何来源都给观察窗等 unlocking 现身——URL 跳转(scan_nav)很可能
+              正是「QR 页跳入 unlocking 页」，绝不能当完成信号（实证秒关根因）；
+              只有页面自关(scan_closed)无可等之物才直接判完成（relay 会复核真伪）。 */
+        let pageDone = origin === 'scan_closed';
+        let unlocking = origin === 'scan_unlocking';
+        if (!pageDone && !unlocking) {
           const dl = Date.now() + 10_000;
-          const base = curCh && !curCh.isClosed() ? curCh.url() : '';
-          let observed = false;
-          while (Date.now() < dl && !observed) {
+          let navBase = chAlive() ? curCh.url() : '';
+          let navMoved = false;
+          while (Date.now() < dl) {
             const st = getAccount(account.id)?.agy?.shell?.state || '';
-            if (st !== 'manual_checking' && st !== 'manual_qr') return 'aborted';
-            if (curCh?.isClosed?.()) { observed = true; break; }
-            const u = curCh?.url() || '';
-            if (base && u && u !== base && !u.startsWith('about:')) { observed = true; break; }
-            const ct = await pageText(curCh).catch(() => '');
-            if (/unlocking/i.test(ct)) { observed = true; break; }
+            if (!inFlight(st)) return 'aborted';
+            if (!chAlive()) { pageDone = true; break; }
+            if (await chUnlocking()) { unlocking = true; break; }
+            const u = curCh.url() || '';
+            /* 跳走不等于完成——目标很可能就是 unlocking 页本身，记下「动过」继续等文案 */
+            if (u && navBase && u !== navBase && !u.startsWith('about:')) { navMoved = true; navBase = u; }
+            if (origin === 'manual_checking') {
+              const left = Math.max(0, Math.ceil((dl - Date.now()) / 1000));
+              await this.markShellState(account, 'manual_checking', `${who}：检查中…${left}s（等待页面解锁跳转）`, srcKind, {
+                refresh: refreshCount, refreshLimit: QR_REFRESH_LIMIT, ...ownerKeep
+              }).catch(() => {});
+            }
             await sleep(1200);
           }
-        }
-        /* gate 重载拿实况——「无变化主动重拉 gcp QR 页」与「有变化读终态」都走这一步 */
-        if (!gatePage?.isClosed?.()) {
-          await gatePage.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-          await sleep(4000);
-        }
-        /* ② 终判：Verify 按钮（页面过渡给 ~12s 缓冲） */
-        let verifySeen = false;
-        for (let i = 0; i < 4 && !verifySeen; i++) {
-          /* 复核途中被外部改态（终止/超时清扫）→ 放弃复核交给外层终态分支 */
-          const st = getAccount(account.id)?.agy?.shell?.state || '';
-          if (st !== 'manual_checking' && st !== 'manual_qr') return 'aborted';
-          if (gatePage?.isClosed?.()) {
-            return finishFailed('qr_failed', '浏览器或验证页面已被关闭，QR 流程结束');
+          if (!unlocking && !pageDone) {
+            if (origin === 'manual_checking' && !navMoved) {
+              /* 人工确认：10s 内页面纹丝不动（没跳走也没 unlocking）= 码大概率已过期
+                 → rejected 回等待位引导换新重扫 */
+              await qrSessionResolve(account.id, { result: 'rejected', via: origin, detail: `${who}后 10s 未检出解锁跳转——码可能已过期` }).catch(() => {});
+              await setManualQr('确认后 10s 未检测到解锁跳转——码大概率已过期，请点「换一张」换新码再扫');
+              return 'retry';
+            }
+            /* 页面动过(跳走/自关)或自动信号超时未捕获 unlocking = 挑战流程已走完
+               落到了非解锁的后续页 → 判完成 */
+            pageDone = true;
           }
-          const vb = gatePage.locator('button:has-text("Verify"), [role="button"]:has-text("Verify"), a:has-text("Verify")').first();
-          verifySeen = await vb.isVisible().catch(() => false);
-          if (verifySeen) break;
-          const cls = classifyCloudShellPage(gatePage.url(), await pageText(gatePage).catch(() => ''));
-          if (cls === 'disabled') return finishFailed('disabled', 'Google 云服务 TOS 禁用（扫码复核时检出）');
-          if (cls === 'clean') break;
-          await sleep(3000);
         }
-        if (verifySeen) {
-          /* Verify 还在 = 解锁失败：顺手刷新出新 QR 回等待位 */
-          if (refreshCount >= QR_REFRESH_LIMIT) {
-            return finishFailed('qr_failed', `扫码后 Verify 门仍在（已换新 ${QR_REFRESH_LIMIT} 次），自动结束`);
+        /* ② unlocking 进行中：强制保底等待 10s（转圈期任何信号都不判完成），
+              之后才接受「自关/跳走/文案消失两连读」为完成，上限 120s。
+              这期间绝不碰 curCh——关它 = 掐断解锁（旧模型病根）。 */
+        if (!pageDone) {
+          let navBase = curCh.url() || '';
+          await this.markShellState(account, 'unlocking', `${who}：解锁中——等待验证页完成跳转…`, 'auto', {
+            refresh: refreshCount, refreshLimit: QR_REFRESH_LIMIT, ...ownerKeep
+          }).catch(() => {});
+          const minWait = Date.now() + 10_000;
+          const dl = Date.now() + 120_000;
+          let emptyStreak = 0;
+          while (Date.now() < dl && !pageDone) {
+            const st = getAccount(account.id)?.agy?.shell?.state || '';
+            if (!inFlight(st)) return 'aborted';
+            if (!chAlive()) { pageDone = true; break; }
+            if (Date.now() >= minWait) {
+              const u = curCh.url() || '';
+              const navOff = u && navBase && u !== navBase && !u.startsWith('about:');
+              if (await chUnlocking()) {
+                emptyStreak = 0;
+                if (navOff) navBase = u; // unlocking 中的内部跳页——更新基准继续等
+              } else if (navOff || ++emptyStreak >= 2) {
+                pageDone = true; // 跳走且无 unlocking 文案 / 文案连续消失 → 完成
+              }
+            }
+            if (!pageDone) await sleep(1200);
           }
-          fs.unlink(qrPath, () => {});
-          const r = await regenQr(`${who}但 Verify 门仍在——判解锁失败`);
-          if (!r.ok) {
-            if (r.aborted) return { ok: false, state: 'qr_failed', detail: r.error, keepOpen: keepAlive, manual: true };
-            if (r.state === 'clean') return finishClean('复核后重拉：验证门未再出现（已解锁）');
-            if (r.state === 'disabled') return finishFailed('disabled', '复核后重拉检出 TOS 禁用');
-            return finishFailed('qr_failed', `扫码复核后换新失败：${r.error}`);
+          if (!pageDone) {
+            return finishFailed('qr_failed', '解锁页 120s 未完成跳转——验证流程疑似卡死，QR 流程结束');
           }
-          await addHistory(account.id, { action: 'shellunlock', ok: false, detail: `${who}复核：Verify 门仍在，解锁失败，已换新 QR` });
-          return 'retry';
         }
-        /* Verify 不再现 = 已解锁 → 记扫码归属 → manual_confirmed → 探测复核接力 */
-        const owner = String(getAccount(account.id)?.agy?.shell?.scanOwner || '').slice(0, 64);
-        if (owner) await recordQrScan(owner, { accountId: account.id, email: account.email }).catch(() => {});
-        const detail = `${who}：复核通过（Verify 门未再现）${owner ? ` · 操作员 ${owner}` : ''}，等待探测复核`;
+        /* ③ 页面完成 = 解锁完成 → confirmed → 此刻关页才安全 → 接力收敛账号态 */
+        const rs = await qrSessionResolve(account.id, { result: 'confirmed', via: origin, detail: `${who}：验证页完成跳转（解锁流程走完）` }).catch(() => null);
+        const owner = rs?.owner || String(getAccount(account.id)?.agy?.shell?.scanOwner || '').slice(0, 64);
+        const detail = `${who}：解锁页完成${owner ? ` · 操作员 ${owner}` : ''}，接力收敛账号解锁态`;
         await this.markShellState(account, 'manual_confirmed', detail, 'auto').catch(() => {});
         await addHistory(account.id, { action: 'shellunlock', ok: true, detail });
         fs.unlink(qrPath, () => {});
@@ -2774,6 +2881,7 @@ export class Runner {
           return verdict; // finishFailed 终态结果
         }
         if (manualState && manualState !== 'refresh_now') {
+          await qrSessionResolve(account.id, { result: 'aborted', via: manualState, detail: `人工确认终止：${manualState}` }).catch(() => {});
           fs.unlink(qrPath, () => {});
           await closeChallenge();
           return { ok: false, state: manualState, detail: `人工确认终止：${manualState}`, keepOpen: keepAlive, manual: true };
@@ -3294,6 +3402,32 @@ export class Runner {
     }
   }
 
+  /** joined 归属复核（2026-12-14）：在子号 details 渲染态找「Family manager/管理员」行
+   *  → 打开其成员页抓管理员邮箱 → 与本母号邮箱比对。
+   *  返回 {foreign, managerEmail}；拿不到证据返回 null（不判，避免误杀）。 */
+  async checkForeignFamily(wp, account, masterId, authuser) {
+    const master = masterId ? getAccount(masterId) : null;
+    if (!master) return null;
+    await wp.goto(`https://myaccount.google.com/u/${authuser}/family/details?hl=en`, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    await wp.waitForSelector('a[href*="family/member/"]', { timeout: 8000 }).catch(() => {});
+    await sleep(1500);
+    const mgrId = await wp.evaluate(() => {
+      for (const a of document.querySelectorAll('a[href*="family/member/"]')) {
+        const text = (a.innerText || a.textContent || '');
+        if (!/manager|管理员/i.test(text)) continue;
+        const m = (a.getAttribute('href') || '').match(/family\/member\/g\/(-?\d+)/);
+        if (m) return m[1];
+      }
+      return '';
+    }).catch(() => '');
+    if (!mgrId) return null;
+    const { probeMemberEmailsRpc } = await import('./google/family-proto.js');
+    const info = await probeMemberEmailsRpc(wp, [mgrId], { authuser }).catch(() => ({}));
+    const managerEmail = (info?.[mgrId]?.emails || []).find((e) => !sameGoogleAccount(e, account.email));
+    if (!managerEmail) return null;
+    return { foreign: !sameGoogleAccount(managerEmail, master.email), managerEmail };
+  }
+
   async doFamilyAccept(account, job) {
     const masterId = String(job?.params?.masterId || account.parentId || '');
     const { session, opened } = await this.ensureSession(account, 'familyaccept');
@@ -3362,6 +3496,19 @@ export class Runner {
 
       let inviteState = null;
       if (r.state === 'joined') {
+        /* 归属复核（2026-12-14）：joined 只证明「在组」，不证明是「本母号的组」——
+           进组前已在别家（before.joined 短路）或 pending 页多邀请并存兑到别家 token，
+           都会误标 joined。渲染态找管理员行 → 成员页抓管理员邮箱 → 与本母号比对。 */
+        const foreign = await this.checkForeignFamily(wp, account, masterId, au).catch(() => null);
+        if (foreign?.foreign) {
+          inviteState = 'conflict';
+          const detail = `已在其他家庭（管理员 ${foreign.managerEmail}），非本母号家庭`;
+          await patchAccount(account.id, { inviteState, lastCheckAt: Date.now() });
+          await setStatus(account.id, 'logged_in', `家庭邀请: ${detail}`);
+          await addHistory(account.id, { action: 'familyaccept', ok: false, detail });
+          logger.warn(`[${account.email}] ${detail}`);
+          return { ok: false, state: 'conflict', detail, keepOpen: keepAlive, manual: false };
+        }
         inviteState = 'joined';
         await patchAccount(account.id, { inviteState, lastCheckAt: Date.now() });
         await setStatus(account.id, 'logged_in', `家庭邀请: ${r.detail}`);

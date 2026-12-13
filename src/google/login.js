@@ -1232,6 +1232,22 @@ async function loginGoogleInner(account, page, context, opts = {}) {
   if (addSession && (await isSessionLimitPage(page))) {
     return { state: 'session_limit', ok: false, detail: '容器已达 Google 最大登录账号数（会话上限）' };
   }
+  /* confirmidentifier 重验证页（2026-12-13 用户实证）：上一会话掉登录后 AddSession
+     落在旧号的「验证身份」页——URL 不是 identifier，放下去会被落点门禁打成 verification。
+     逃生路径：点「下一步」→ 下一屏点邮箱 pill（#profileIdentifier，带下拉箭头）
+     → 回标准 identifier 输入页，之后走正常流程。 */
+  if (/confirmidentifier/i.test(page.url())) {
+    logger.step(`[${account.email}] 命中 confirmidentifier 重验证页（上一会话掉登录），走「下一步→邮箱」回 identifier`);
+    await clickFirst(page, ['#identifierNext', 'button:has-text("下一步")', 'button:has-text("Next")'], { timeout: 8000, label: '重验证页 下一步' });
+    await sleep(1600);
+    const pill = await clickFirst(
+      page,
+      ['#profileIdentifier', '[data-profile-identifier]', 'button:has-text("@")', '[role="button"]:has-text("@")'],
+      { timeout: 8000, label: '邮箱pill（回邮箱输入页）' }
+    );
+    await sleep(1600);
+    if (!pill) logger.dim('  未找到邮箱pill——继续按常规流程尝试（可能仍停在挑战页）');
+  }
   if (rowContainerLogin && (parseUrl(page.url())?.origin !== 'https://accounts.google.com' ||
       (!isLoginPageUrl(page.url()) && !isAccountChooser(page.url())))) return unconfirmedSession('verification');
   await dismissPrompts(page, 1);

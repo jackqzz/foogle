@@ -320,6 +320,22 @@ ensureChildrenEnv 前置创建、childenv 动作全部废除（childenv 现在�
 - `data/db.json` 明文存密码，不要提交到任何仓库
 - 明文密钥不出现在日志：TOTP 相关落盘只存 keyHex/码前两位
 
+## 账号推送（2026-12-14）：凭证推到外部号池
+
+- `src/push.js` + `config.push.targets.<id>`：每目标一键，`type` 决定请求契约，`format` 决定凭证格式。
+  第一目标 `matrixrouter`（契约实证见 MatrixRouter-handoff/api-notes.md）
+- **契约**：`POST {base}/admin/oauth/antigravity/import`，`x-admin-token` 头鉴权；
+  body=`{refresh_token, label:email, proxy?, auto_provision:{group}, project_id?}`（group 设置页可选 shared/private，默认 shared——2026-12-14 用户裁决）。
+  `GET {base}/admin/oauth-accounts` 返回已入库名单（兼容数组/data 双重包装）
+- **交接纪律**：①先拉名单按 email/label 去重，拉单失败绝不按空名单继续推（防重复建仓）；
+  ②HTTP503/非 JSON = 网关无活服务，整批停推不归因账号；③duplicate/409 不算失败；
+  ④日志不落 refresh_token/token 原文（推送结果只记 ok/remoteId/error）
+- 代理取 `effectiveProxyOf`（账号直绑→池容器→旧母号），规范化 `proto://u:p@h:port`；
+  `acc.agy.unlock.project` 存在时捎上 `project_id`
+- 结果落 `acc.push.<targetId>={ok,remoteId,providerId,error,at}`（publicAccount 白名单已透）
+- 端点：`GET /api/push/targets`（token 不透出）· `POST /api/push/probe`（表单值优先，先测后存）
+  · `POST /api/push {target,ids,format}`。UI：工具栏「推送」弹窗（勾选账号，无授权自动列跳过名单）
+
 ## 指纹浏览器集成（2026-12-02，Roxy/AdsPower）
 
 - `browserMode: "ads"` = 远端指纹浏览器模式。provider 运行时挑选：**roxy 优先**（`config.roxy`），否则 adspower；两模块导出同名接口（`src/roxy.js` / `src/adspower.js`）
@@ -421,10 +437,19 @@ ensureChildrenEnv 前置创建、childenv 动作全部废除（childenv 现在�
   **身份扫码统计（db.qrStats）**：`{counts:{owner:n}, log:[…300]}`——懒初始化不进迁移
   （夹具缺键一读就迁移落盘会踩「dryRun 不写库」契约）。归属取 `shell.scanOwner`
   （qr-claim 认领落库，qr-resolve done 可覆盖，换新时 setManualQr 保留该字段）；
-  计数口径 = 复核通过转 manual_confirmed，非点击数。`/api/qr-queue` 返回 `stats` 供页头徽章展示，
-  `recent`（末 8 条完成明细）渲染页内「最近完成的扫码」条——卡片复核通过即出队，
-  扫码者靠它确认扫成了 + 记到哪个身份。
+  计数口径 = 复核通过转 manual_confirmed，非点击数。`/api/qr-queue` 返回 `stats` 供页头徽章展示。
+  **全量明细流水（2026-12-14）**：复核的每种结局都入账——log 条目带
+  `{owner, email, at, result, detail, refresh, via}`，result=
+  confirmed(通过·计数)/rejected(扫了但 Verify 仍在·换码)/failed(终局)/aborted(人工终止)；
+  `recent`（末 20 条）渲染台页「扫码明细」区——谁扫了哪张码、第几次换新、判了什么全部可回放。
   `/qrc` 身份预设 `laos/bt/other`（`/qrc/<身份>` 直达），访客令牌也计。
+  **job 语义（2026-12-14 用户裁决）**：result.state∈{manual_qr,manual_checking,manual_confirmed}
+  归 `job.state=review`（待核对）不判 failed——扫码等待/复核中=进行中，failed 只留终局
+  （qr_failed/disabled/3 次换新耗尽）。execute finally 双闸收口：
+  ①任务判负但 shell 仍挂 manual_*（异常/早期 return 没走 finishFailed）→ 归一 qr_failed+清截图，
+  杀「待扫描」幽灵卡；②result.state=manual_confirmed → 补交 gcpunlock 探测复核——
+  confirmScanned 内 submit 被 DUPLICATE_JOB 吞（本 job 还在 running），兜底轮 confirmed
+  曾永远等不到复核。
   **3 连败≠终局（2026-12-11 用户裁决）**：探测面会误报——probe 3 次全败后**重拉一次 gcp 验证门**做权威判定：
   shell 页不再弹 Verify（转 clean）= 已解锁判成功；再弹 QR = 真锁（操作者可当场再扫，扫完回 manual_confirmed
   交下次复核）；TOS 禁用按 disabled 落盘，其余负向归 `probe_failed`。

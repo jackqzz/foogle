@@ -28,6 +28,10 @@ const state = {
   /* 钻取层级：null=母号列表外层；masterId=钻进该母号的子号操作台。
      搜索（state.q 非空）时强制扁平全局结果，跨层级找人不被层级挡住。 */
   masterView: null,
+  /* 外部使用视图（2026-12-14 用户裁决）：导出交付后标 external 的号——
+     不进列表/不参与批量/拉子号/自动化，切到「外部」专门查看，可拉回。 */
+  viewExternal: false,
+  externalAccounts: [],
   kind: 'masters',  /* 2026-12-07 两页拆分：masters=母号页 / children=子号页，同一份表格机械按角色过滤 */
   standaloneOpen: true,
   roleAware: false,
@@ -484,8 +488,10 @@ function renderHead() {
   }
   const all = $('#check-all');
   if (!all) return;
-  /* 全选边界=当前可见行：母号列表里全选只选母号，子号操作台里全选只选子号 */
-  const ids = buildRows().filter((d) => d.acc).map((d) => d.acc.id);
+  /* 全选边界=当前可见行：母号列表里全选只选母号，子号操作台里全选只选子号。
+     外部视图无勾选单元格——全选失效禁用，防止选进看不见的树模型行 */
+  const ids = state.viewExternal ? [] : buildRows().filter((d) => d.acc).map((d) => d.acc.id);
+  all.disabled = state.viewExternal;
   const n = ids.filter((id) => state.selected.has(id)).length;
   all.checked = n > 0 && ids.length > 0 && n === ids.length;
   all.indeterminate = n > 0 && n < ids.length;
@@ -595,11 +601,11 @@ function agyUnlockSummary(acc) {
   const verifyNeeded =
     /verify your account|validation_required|further action is required|verify=/.test(verifyText) ||
     un.state === 'eligible' ||
-    (un.state !== 'unlocked' && req.ok !== true && ['verify', 'manual_qr', 'manual_checking', 'manual_confirmed', 'qr_failed', 'sms_failed'].includes(sh.state));
+    (un.state !== 'unlocked' && req.ok !== true && ['verify', 'manual_qr', 'manual_checking', 'unlocking', 'manual_confirmed', 'qr_failed', 'sms_failed'].includes(sh.state));
   const banned = agy.state === 'banned' || sh.state === 'disabled';
   const unlocked = !banned && (req.ok === true || (un.state === 'unlocked' && !verifyNeeded) || (sh.state === 'clean' && !verifyNeeded));
   const blocked = banned || un.state === 'ineligible';
-  const confirming = !unlocked && !blocked && ['manual_confirmed', 'manual_checking'].includes(sh.state);
+  const confirming = !unlocked && !blocked && ['manual_confirmed', 'manual_checking', 'unlocking'].includes(sh.state);
   const probeFailed = !unlocked && !blocked && sh.state === 'probe_failed';
   const pending = !unlocked && !blocked && verifyNeeded;
   const state = !hasRt
@@ -756,10 +762,12 @@ function actionButtons(acc, isMaster, group) {
     : `反重力探测：RT刷新 → loadCodeAssist → generateContent 最小请求，落盘连通/解锁状态（429 配额耗尽也算通）${req.checkedAt ? `（上次：${req.ok ? '成功' : `失败 ${req.error || req.detail || ''}`} · ${fmtTime(req.checkedAt)}）` : ''}`;
   const probeBtn = `<button class="btn mini ${req.ok === true ? 'ok' : req.ok === false ? 'danger' : ''}" data-act="agprobe" data-id="${esc(acc.id)}"${!hasRt ? ' disabled' : ''} title="${esc(probeTitle)}">探测</button>`;
   const quota = acc.agy?.quota || {};
+  /* 探测中反馈：任务在队列/运行时按钮变「额度…」并禁用——否则点了像没反应（探针最坏 ~45s） */
+  const quotaBusy = (state.jobs || []).some((j) => j.accountId === acc.id && j.action === 'agyquota' && (j.state === 'queued' || j.state === 'running'));
   const quotaTitle = !hasRt
     ? '先完成反重力授权拿 refresh token 后开放'
     : `反重力额度：retrieveUserQuotaSummary 分组 5h/周窗口 + retrieveUserQuota 按模型${quota.checkedAt ? `（上次：${quota.ok ? quota.detail || '成功' : `失败 ${quota.detail || ''}`} · ${fmtTime(quota.checkedAt)}）` : ''}`;
-  const quotaBtn = `<button class="btn mini ${quota.ok === true ? 'ok' : quota.ok === false ? 'danger' : ''}" data-act="agyquota" data-id="${esc(acc.id)}"${!hasRt ? ' disabled' : ''} title="${esc(quotaTitle)}">额度</button>`;
+  const quotaBtn = `<button class="btn mini ${quota.ok === true ? 'ok' : quota.ok === false ? 'danger' : ''}" data-act="agyquota" data-id="${esc(acc.id)}"${!hasRt || quotaBusy ? ' disabled' : ''} title="${esc(quotaBusy ? '额度探测进行中…' : quotaTitle)}">${quotaBusy ? '额度…' : '额度'}</button>`;
   const gcpTitle = !hasRt
     ? '先完成反重力授权拿 refresh token 后开放'
     : gcpDone
@@ -779,6 +787,9 @@ function actionButtons(acc, isMaster, group) {
     quotaBtn,
     gcpBtn,
     deadBtn,
+    !isMaster
+      ? `<button class="btn mini danger ghost" data-soft-del="${esc(acc.id)}" title="假删除：只把账号标已删除藏出列表，不碰 Roxy 窗口与窗内登录会话">删除</button>`
+      : `<button class="btn mini danger ghost" data-hard-del="${esc(acc.id)}" title="真删除：删账号记录并连同指纹浏览器窗口一起删除（子号自动降级独立号），不可恢复">删除</button>`,
     `<button class="btn mini" data-detail="${esc(acc.id)}" title="详情抽屉：全部操作 + 家庭/付款/订阅侦察 + 密钥复制">详情</button>`
   ].join('');
 }
@@ -849,7 +860,7 @@ function buildRows() {
 /* QR 查看链接（人工扫码模式）：列表只给独立 URL，不在行内嵌图/确认按钮 */
 function qrButton(acc) {
   const unlock = agyUnlockSummary(acc);
-  if (unlock.state === 'unlocked' || !['manual_qr', 'manual_checking'].includes(acc.agy?.shell?.state)) return '';
+  if (unlock.state === 'unlocked' || !['manual_qr', 'manual_checking', 'unlocking'].includes(acc.agy?.shell?.state)) return '';
   return `<a class="chip chip-inspect warn" href="/qrc?focus=${acc.id}" target="_blank"
     title="打开扫码队列（已定位到本号的 QR；手动换新，扫码成功自动复核）" style="text-decoration:none;cursor:pointer">📱 QR链接</a>`;
 }
@@ -990,9 +1001,42 @@ function renderUnmanaged() {
   box.hidden = false;
 }
 
+/* 外部使用视图（2026-12-14）：扁平只读表——不进树模型，行内唯一动作「移出外部」。
+   勾选/批量/钻取/母号信息卡全部不适用（这批号不参与系统交互）。 */
+function renderExternalRows() {
+  const tbody = $('#rows');
+  const span = colKeys().length;
+  const mc = $('#master-card'); if (mc) mc.hidden = true;
+  const um = $('#unmanaged-box'); if (um) um.hidden = true;
+  const list = state.externalAccounts || [];
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td colspan="${span}" class="empty">没有外部使用账号——导出时点「导出并标记外部」交付的号会出现在这里（不参与批量/拉子号/自动化）</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = list
+    .map(
+      (a) => `<tr class="tree-row ext-row" data-id="${esc(a.id)}">
+        <td class="c-check"></td>
+        <td class="tree-account">${accountCell(a, 'plain', null)}
+          <div class="dim" style="font-size:10px;margin-top:2px">外部使用${a.externalBy ? ` · ${esc(a.externalBy)}` : ''}${a.externalAt ? ` · ${esc(fmtTime(a.externalAt))}` : ''}</div></td>
+        <td>${statusChip(a)}</td>
+        <td class="mono">${esc(a.proxyMasked || '')}</td>
+        <td>${fingerprintCell(a.fingerprint)}</td>
+        <td><span class="dim">${a.agy?.refreshToken ? '已授权' : '未授权'}${a.agy?.unlock?.state ? ` · ${esc(a.agy.unlock.state)}` : ''}</span></td>
+        <td class="c-actions"><button class="btn mini" data-unext="${esc(a.id)}" title="移出外部标记，拉回系统视野（恢复参与批量/拉子号/自动化）">移出外部</button></td>
+      </tr>`
+    )
+    .join('');
+}
+
 function renderRows() {
   const tbody = $('#rows');
   const span = colKeys().length;
+  if (state.viewExternal) {
+    renderExternalRows();
+    renderHead();
+    return;
+  }
   const rows = buildRows();
   renderMasterCard();
   renderUnmanaged();
@@ -1117,6 +1161,9 @@ function renderAll() {
     sel.textContent = n ? `已选 ${n}` : '批量 · 当前可见';
     sel.classList.toggle('active', n > 0);
   }
+  /* 外部视图=只读档案区：批量工具栏整体隐藏（这批号不参与任何批量/自动化） */
+  const tb = $('.tb-batch');
+  if (tb) tb.hidden = Boolean(state.viewExternal);
 }
 
 /* ------------------------------- 日志 ------------------------------- */
@@ -1159,6 +1206,7 @@ async function loadAccounts() {
   params.set('tree', '1'); // 新契约：树形数据
   if (state.filter) params.set('status', state.filter);
   if (state.q) params.set('q', state.q);
+  if (state.viewExternal) params.set('external', '1');
 
   let data = null;
   try {
@@ -1177,6 +1225,7 @@ async function loadAccounts() {
   state.treeData = state.serverTree ? data.tree : [];
   state.standaloneData = state.serverTree && Array.isArray(data.standalone) ? data.standalone : [];
   state.accounts = flattenResponse(data);
+  state.externalAccounts = state.viewExternal ? (Array.isArray(data.accounts) ? data.accounts : []) : [];
   state.runtime = data.runtime || {};
   if (Array.isArray(data.jobs)) state.jobs = data.jobs;
 
@@ -1243,6 +1292,36 @@ async function loadConfig() {
     $('#cfg-autoprobe-enabled').checked = ap.enabled !== false;
     $('#cfg-autoprobe-interval').value = ap.intervalMin ?? 60;
     $('#cfg-autoprobe-clean').checked = ap.autoClean !== false;
+    /* 上次巡检状态（server meta.autoProbe） */
+    const st = data.meta?.autoProbe || {};
+    $('#autoprobe-status').textContent = st.lastAt
+      ? `上次巡检 ${fmtTime(st.lastAt)}：入队 ${st.queued ?? 0}${st.directDeleted ? ` · 直删 ${st.directDeleted}` : ''}${st.kicked ? ` · 协议踢出 ${st.kicked}` : ''}${st.error ? ` · 失败 ${st.error}` : ''}`
+      : '尚未巡检';
+  }
+  const ai = data.config.autoImport || {};
+  if ($('#cfg-autoimport-enabled')) {
+    $('#cfg-autoimport-enabled').checked = Boolean(ai.enabled);
+    $('#cfg-autoimport-scope').value = ai.scope || 'all';
+    /* 在跑的流水线任务数：自动入队的 login/agauth/gcpunlock */
+    const chainActs = new Set(['login', 'agauth', 'gcpunlock']);
+    const running = (state.jobs || []).filter((j) => chainActs.has(j.action) && j.params?.auto && (j.state === 'queued' || j.state === 'running')).length;
+    $('#autoimport-status').textContent = running ? `流水线进行中：${running} 个自动任务在队/在跑` : '当前无流水线任务';
+  }
+  const aa = data.config.autoAssign || {};
+  if ($('#cfg-autoassign-enabled')) {
+    $('#cfg-autoassign-enabled').checked = Boolean(aa.enabled);
+    $('#cfg-autoassign-per').value = aa.perMaster ?? 1;
+    /* 推送目标下拉：「全部启用的目标」+ config.push.targets 里已配的每个目标 */
+    const ts = Object.entries(data.config.push?.targets || {});
+    const sel = $('#cfg-autoassign-pushtarget');
+    sel.innerHTML =
+      `<option value="all">全部启用的目标${ts.length ? '' : '（暂无——先去设置页配 MatrixRouter）'}</option>` +
+      ts.map(([id, t]) => `<option value="${esc(id)}">${esc(id)}${t.enabled === false ? '（已停用）' : ''}${t.baseUrl ? '' : '（未配基址）'}</option>`).join('');
+    sel.value = aa.pushTarget || 'all';
+    const st = data.meta?.autoAssign || {};
+    $('#autoassign-status').textContent = st.lastAt
+      ? `上轮 ${fmtTime(st.lastAt)}：${st.masters ?? 0} 个母号各分席（共拉 ${st.assigned ?? 0}）· 跳过 ${st.skipped ?? 0} · 推送入库 ${st.pushed ?? 0}${st.error ? ` · 异常 ${st.error}` : ''}`
+      : '尚未运行（随周期死号清理后接力）';
   }
   $('#cfg-invitees').value = (data.config.family?.invitees || []).join(',');
   $('#cfg-attach').value = data.config.attachEndpoint || '';
@@ -1258,6 +1337,13 @@ async function loadConfig() {
     $('#cfg-sms-numbers').value = sms.maxNumbers ?? 2;
     $('#cfg-sms-cancel').checked = sms.autoCancelOnFail !== false;
     loadSmsCountries(false, sms.country ?? 0);
+  }
+  const mr = data.config.push?.targets?.matrixrouter || {};
+  if ($('#cfg-push-enabled')) {
+    $('#cfg-push-enabled').checked = mr.enabled !== false;
+    $('#cfg-push-base').value = mr.baseUrl || '';
+    $('#cfg-push-token').value = mr.token || '';
+    $('#cfg-push-group').value = mr.group || 'shared';
   }
   $('#cfg-meta').textContent = `Node ${data.meta.node} · Chrome ${data.meta.chromeMajor} · 实例 ${data.meta.liveSessions}`;
 }
@@ -1361,7 +1447,7 @@ async function setAccountsDead(ids, dead = true) {
 }
 
 /** 行与抽屉共用的动作分发：挂载/解绑/2FA/标死/数据动作统一走 data-* 契约 */
-function sharedActionClick(e) {
+async function sharedActionClick(e) {
   /* QR 人工确认生命周期（2026-12-10）：done/fail 闭环 */
   const qrBtn = e.target.closest('[data-qr-resolve]');
   if (qrBtn) {
@@ -1416,6 +1502,66 @@ function sharedActionClick(e) {
   const unmarkDead = e.target.closest('button[data-unmark-dead]');
   if (unmarkDead) {
     setAccountsDead([unmarkDead.dataset.unmarkDead], false);
+    return;
+  }
+  /* 移出外部标记：拉回系统视野（恢复参与批量/拉子号/自动化） */
+  const unext = e.target.closest('button[data-unext]');
+  if (unext) {
+    const id = unext.dataset.unext;
+    const email = (state.externalAccounts || []).find((a) => a.id === id)?.email || id;
+    try {
+      const r = await api('/api/accounts/external', { method: 'POST', body: { ids: [id], on: false, by: 'manual' } });
+      toast(`已移出外部标记：${email}`, 'ok');
+      await loadAccounts();
+    } catch (err) {
+      toast(`操作失败：${err.message}`, 'error');
+    }
+    return;
+  }
+  const hardDel = e.target.closest('button[data-hard-del]');
+  if (hardDel) {
+    const id = hardDel.dataset.hardDel;
+    const email = (state.accounts || []).find((a) => a.id === id)?.email || id;
+    const kids = (state.accounts || []).filter((a) => a.parentId === id).length;
+    if (
+      !confirm(
+        `真删除母号「${email}」？\n\n· 账号记录从系统删除（不可恢复，假删除请用子号行的假删除）\n· 指纹浏览器窗口一并删除（个人窗+旧子号容器），窗内登录会话随之销毁\n· 占用代理释放回池${kids ? `\n· ${kids} 个子号自动降级为独立号（子号记录与池窗不动）` : ''}`
+      )
+    ) {
+      return;
+    }
+    try {
+      const r = await api(`/api/accounts/${id}`, { method: 'DELETE' });
+      const envNote = r.envs?.deletedWindows ? `，已删 ${r.envs.deletedWindows} 个指纹窗口` : '';
+      const envErr = r.envs?.errors?.length ? `，${r.envs.errors.length} 个窗口删除失败` : '';
+      toast(`已删除 ${email}${envNote}${envErr}`, r.envs?.errors?.length ? 'warn' : 'ok');
+      appendLog({ ts: Date.now(), level: 'ok', msg: `真删除母号 ${email}${envNote}${envErr ? `（${r.envs.errors.join('；')}）` : ''}` });
+      await loadAccounts();
+      scheduleRefresh(300);
+    } catch (err) {
+      toast(`删除失败：${err.message}`, 'error');
+    }
+    return;
+  }
+  const softDel = e.target.closest('button[data-soft-del]');
+  if (softDel) {
+    const id = softDel.dataset.softDel;
+    const acc = (state.accounts || []).find((a) => a.id === id);
+    const email = acc?.email || id;
+    if (
+      confirm(
+        `假删除「${email}」？\n\n· 账号从列表消失（记录保留在库中，API 可恢复）\n· Roxy 窗口与窗内登录会话完全不动\n· 占用代理/池槽位会释放回池`
+      )
+    ) {
+      try {
+        await api(`/api/accounts/${id}?soft=1`, { method: 'DELETE' });
+        toast(`已假删除 ${email}`, 'ok');
+        await loadAccounts();
+        scheduleRefresh(300);
+      } catch (err) {
+        toast(`删除失败：${err.message}`, 'error');
+      }
+    }
     return;
   }
   const totpBtn = e.target.closest('button[data-totp]');
@@ -1762,17 +1908,26 @@ function drawerAgy(acc) {
       `<div class="state-line"><span class="chip chip-inspect ${quota.ok ? 'ok' : 'bad'}">${quota.ok ? '额度' : '额度查询失败'}</span>` +
       `<span class="desc" style="color:var(--dim);font-size:11px">${esc(quota.detail || '')} · ${fmtTime(quota.checkedAt)}</span></div>`
     );
+    /* 模型×窗口 卡片网格：大字 pct + 进度条 + 重置倒计时（参照 IDE 额度面板样式） */
+    const shortName = (n) => (/gemini/i.test(n) ? 'Gemini' : /claude|gpt/i.test(n) ? 'Claude+GPT' : (String(n || '').split(/\s+/)[0] || '额度'));
+    const winLabel = (w, fallback) => (/week/i.test(w) ? '周' : /day|24/i.test(w) ? '日' : w || fallback || '?');
+    const cards = [];
     for (const g of quota.groups || []) {
       for (const bk of g.buckets || []) {
         if (bk.remainingPct == null) continue;
-        const reset = bk.resetInMs != null ? ` · ${fmtLeft(bk.resetInMs)}后重置` : (bk.resetTime ? ` · ${fmtTime(Date.parse(bk.resetTime) || bk.resetTime)}重置` : '');
-        const cls2 = bk.remainingPct >= 50 ? 'ok' : bk.remainingPct >= 20 ? 'dim' : 'bad';
-        quotaLines.push(
-          `<div class="state-line"><span class="chip chip-inspect ${cls2}">${esc(bk.window || bk.id)} ${bk.remainingPct}%</span>` +
-          `<span class="desc" style="color:var(--dim);font-size:11px">${esc(g.name || bk.id)}${esc(reset)}</span></div>`
+        const p = bk.remainingPct;
+        const cls2 = p >= 50 ? 'ok' : p >= 25 ? 'warn' : 'bad';
+        const reset = bk.resetInMs != null ? `${fmtLeft(bk.resetInMs)} 后重置` : (bk.resetTime ? `${fmtTime(Date.parse(bk.resetTime) || bk.resetTime)} 重置` : '');
+        cards.push(
+          `<div class="quota-card ${cls2}">` +
+          `<div class="quota-head"><span class="quota-name">${esc(shortName(g.name))} · ${esc(winLabel(bk.window, bk.id))}</span><span class="quota-pct">${p}%</span></div>` +
+          `<div class="quota-bar"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></div>` +
+          `<div class="quota-reset">${esc(reset || ' ')}</div>` +
+          `</div>`
         );
       }
     }
+    if (cards.length) quotaLines.push(`<div class="quota-grid">${cards.join('')}</div>`);
   }
   const body =
     `<div class="state-line"><span class="chip chip-inspect ${cls}">${label}</span>` +
@@ -2487,6 +2642,18 @@ function syncImportRoleUI() {
   if (role === 'child') fillImportParents();
 }
 
+/* 子号导入专属动作档（2026-12-14 用户裁决）：链路组合选项只在子号线开闸——
+   disabled 兜住不敬 hidden 的浏览器；已选中值失效时回退「不执行」。 */
+function syncImportActionCtx() {
+  const isChild = state.importCtx === 'child';
+  $$('#import-action .imp-act-child').forEach((o) => {
+    o.hidden = !isChild;
+    o.disabled = !isChild;
+  });
+  const sel = $('#import-action');
+  if (sel?.selectedOptions?.[0]?.disabled) sel.value = '';
+}
+
 function resetImportSteps({ keepText = true } = {}) {
   state.preview = null;
   state.importDegraded = false;
@@ -2676,6 +2843,7 @@ async function doImport() {
     if (pa && (pa.assigned || pa.exhausted?.length)) {
       summary += ` · 代理分配 ${pa.assigned ?? 0}${pa.exhausted?.length ? `，⚠ ${pa.exhausted.length} 个号无可用代理——请去代理池补充` : ''}`;
     }
+    if (r.autoImportJobs) summary += ` · 流水线自动入队 ${r.autoImportJobs} 个（登录→授权→解锁GCP）`;
     $('#import-preview').textContent = summary;
     appendLog({ ts: Date.now(), level: 'ok', msg: summary });
     await loadAccounts();
@@ -2685,8 +2853,18 @@ async function doImport() {
     if (action) {
       const ids = (r.items || []).filter((i) => i && i.action !== 'skipped' && i.id).map((i) => i.id);
       if (ids.length) {
+        /* 子号链路组合（2026-12-14）：login→agauth→gcpunlock 由 runner 的
+           params.then 接力——只入队第一棒，done 后自动续跑，断在失败处 */
+        const chains = {
+          login_agauth: { action: 'login', then: ['agauth'] },
+          login_agauth_gcp: { action: 'login', then: ['agauth', 'gcpunlock'] }
+        };
+        const chain = chains[action];
         const invitees = ($('#cfg-invitees')?.value || '').split(/[,;\s]+/).filter(Boolean);
-        await api('/api/batch', { method: 'POST', body: { action, ids, invitees } });
+        const body = chain
+          ? { action: chain.action, ids, params: { then: chain.then } }
+          : { action, ids, invitees };
+        await api('/api/batch', { method: 'POST', body });
         appendLog({ ts: Date.now(), level: 'info', msg: `导入后动作 ${action} 入队 ${ids.length} 个` });
       }
     }
@@ -2714,7 +2892,7 @@ function bind() {
       $$('.nav-btn').forEach((x) => x.classList.toggle('active', x === b));
       $$('.page').forEach((pg) => (pg.hidden = pg.id !== `page-${target}`));
       if (target === 'proxies') loadPool();
-      if (target === 'settings') loadConfig();
+      if (target === 'settings' || target === 'automation') loadConfig();
       if (target === 'accounts') {
         /* 两页拆分：母号/子号共用表格机械，按 data-kind 切角色过滤。
            跨页必清空选择——批量作用域铁律的保险丝（可见行定义随页变） */
@@ -2858,6 +3036,8 @@ function bind() {
         let why = '';
         let note = '';
         if (dead) why = '死号';
+        /* conflict=实证「已在别家组里」（familyaccept 归属复核打的标）——无论归属先滤掉 */
+        else if (inv === 'conflict') why = '已在其他家庭';
         else if (a.parentId && a.parentId !== masterId) {
           /* 跨母号：joined/sent/pending 禁用（已在他家组内或有在途邀请，改绑会错家庭）；
              其余（none/failed/rejected/conflict 等）可选——提交端会顺带改绑本母号 */
@@ -2975,6 +3155,7 @@ function bind() {
     if (state.kind === 'children') {
       resetImportSteps({ keepText: true });
       state.importCtx = 'child';
+      syncImportActionCtx();
       const roleSel = $('#import-role');
       roleSel.value = 'child';
       roleSel.disabled = true;
@@ -2994,6 +3175,7 @@ function bind() {
     /* 外层导入：层级铁律——子号必须从母号子页进，这里不提供「全部作为子号」。
        文本里写了结构（[母号]/缩进）的照旧，结构优先级高于选择器。 */
     state.importCtx = 'outer';
+    syncImportActionCtx();
     const roleSel = $('#import-role');
     roleSel.disabled = false;
     roleSel.value = 'master';
@@ -3011,7 +3193,21 @@ function bind() {
     $('#import-text').focus();
   };
   $('#import-role').onchange = syncImportRoleUI;
+  /* 外部使用视图开关（2026-12-14）：切换列表↔外部档案区。
+     进入时清钻取/勾选——外部号不参与批量，残留选择会污染「当前可见」语义 */
+  $('#btn-external').onclick = () => {
+    state.viewExternal = !state.viewExternal;
+    $('#btn-external').classList.toggle('is-on', state.viewExternal);
+    $('#btn-external').textContent = state.viewExternal ? '返回列表' : '外部';
+    if (state.viewExternal) {
+      state.masterView = null;
+      state.selected.clear();
+    }
+    loadAccounts();
+  };
+
   /* 文本格式导出 */
+  let lastExportIds = []; // 最近一次 export-text 返回的账号 id——「导出并标记外部」的对象
   const loadExportText = async () => {
     /* 选中导出优先（2026-12-08 用户裁决）：列表有勾选就只导出勾选的——
        范围选择器整体失效隐藏；无勾选才回退 scope 语义 */
@@ -3026,6 +3222,7 @@ function bind() {
         const r = await api(`/api/export-text?ids=${ids.join(',')}`);
         $('#export-text').value = r.text || '';
         $('#export-count').textContent = r.count || 0;
+        lastExportIds = Array.isArray(r.ids) ? r.ids : [];
       } catch (e) {
         toast(`导出失败：${e.message}`, 'error');
       }
@@ -3042,6 +3239,7 @@ function bind() {
       );
       $('#export-text').value = r.text || '';
       $('#export-count').textContent = r.count || 0;
+      lastExportIds = Array.isArray(r.ids) ? r.ids : [];
     } catch (e) {
       toast(`导出失败：${e.message}`, 'error');
     }
@@ -3074,6 +3272,37 @@ function bind() {
       $('#export-text').select();
       toast('复制失败，已帮你全选，请手动 Ctrl+C', 'warn');
     }
+  };
+  /* 导出并标记外部（2026-12-14 用户裁决）：交付号从系统视野抽走——
+     不进列表不参与批量/拉子号/自动化；「外部」视图可查可拉回。 */
+  $('#btn-export-external').onclick = async () => {
+    const text = $('#export-text').value;
+    if (!text || !lastExportIds.length) {
+      toast('没有可导出的账号', 'warn');
+      return;
+    }
+    if (
+      !confirm(
+        `把这次导出的 ${lastExportIds.length} 个账号标记为「外部使用」？\n\n· 从账号列表抽走（点「外部」专门查看）\n· 不再参与批量/母号拉子号/自动分配/巡检等任何系统交互\n· 窗口/会话/代理/池归属原样保留，随时可拉回`
+      )
+    ) {
+      return;
+    }
+    const btn = $('#btn-export-external');
+    btn.disabled = true;
+    try {
+      await copyText(text).catch(() => {});
+      const r = await api('/api/accounts/external', {
+        method: 'POST',
+        body: { ids: lastExportIds, on: true, by: 'export' }
+      });
+      toast(`已复制并标记 ${r.marked} 个账号为外部使用`, 'ok');
+      $('#modal-export').hidden = true;
+      await loadAccounts();
+    } catch (e) {
+      toast(`标记失败：${e.message}`, 'error');
+    }
+    btn.disabled = false;
   };
   /* ---------------- 代理池 ---------------- */
   const poolSel = new Set();
@@ -3535,6 +3764,40 @@ function bind() {
     };
   }
 
+  /* 批量删除按页分义（2026-12-14 用户裁决）：
+     子号页=假删除（标 deleted 藏出列表，窗口/会话不动，API 可恢复）；
+     母号页=真删除（连指纹浏览器窗口一起删，子号降级独立号，不可恢复）。
+     空选一律不作用于可见行（破坏性按钮必须显式勾选）。 */
+  if ($('#btn-batch-del')) {
+    $('#btn-batch-del').onclick = async () => {
+      const ids = [...state.selected];
+      if (!ids.length) {
+        toast('请先勾选要删除的账号（为防误伤不作用于空选）', 'warn');
+        return;
+      }
+      const picked = (state.accounts || []).filter((a) => state.selected.has(a.id));
+      const preview = picked.slice(0, 10).map((a) => a.email).join('\n');
+      const more = picked.length > 10 ? `\n… 等共 ${picked.length} 个` : '';
+      const hard = state.kind === 'masters';
+      const msg = hard
+        ? `批量真删除 ${picked.length} 个母号/独立号？\n\n${preview}${more}\n\n· 账号记录删除（不可恢复）\n· 指纹浏览器窗口一并删除，窗内会话销毁\n· 名下子号自动降级为独立号（子号与池窗不动）\n· 占用代理释放回池`
+        : `批量假删除 ${picked.length} 个账号？\n\n${preview}${more}\n\n· 从列表消失（记录保留在库中，API 可恢复）\n· Roxy 窗口与窗内登录会话完全不动\n· 占用代理/池槽位会释放回池`;
+      if (!confirm(msg)) return;
+      try {
+        const r = await api('/api/accounts/delete', { method: 'POST', body: { ids, ...(hard ? {} : { soft: true }) } });
+        const envNote = r.envs?.deletedWindows ? `，已删 ${r.envs.deletedWindows} 个指纹窗口` : '';
+        const envErr = r.envs?.errors?.length ? `，${r.envs.errors.length} 个窗口删除失败` : '';
+        appendLog({ ts: Date.now(), level: r.envs?.errors?.length ? 'warn' : 'ok', msg: hard ? `批量真删除 ${r.removed} 个账号${envNote}${envErr ? `（${r.envs.errors.join('；')}）` : ''}` : `批量假删除 ${r.removed} 个账号（窗口/会话未动）` });
+        toast(`已${hard ? '真删除' : '假删除'} ${r.removed} 个账号${envNote}${envErr}`, r.envs?.errors?.length ? 'warn' : 'ok');
+        state.selected.clear();
+        await loadAccounts();
+        scheduleRefresh(300);
+      } catch (e) {
+        toast(`批量删除失败：${e.message}`, 'error');
+      }
+    };
+  }
+
   if ($('#btn-cleanup-dead')) {
     /* 清理死号：dryRun 拿名单预览 → confirm → 真删。
        作用域=全部子号/独立号（母号永不自动清）；死号口径与服务端 deadReasonOf 同源 */
@@ -3599,6 +3862,104 @@ function bind() {
     }
   };
 
+  /* 账号推送（2026-12-14）：勾选账号 → 授权凭证推到配置的目标号池。
+     资格判据 = agy.refreshToken（非密钥视图下是布尔）；无授权的列出跳过清单。 */
+  async function openPush() {
+    const ids = [...state.selected];
+    if (!ids.length) { toast('请先勾选要推送的账号', 'warn'); return; }
+    let targets = [];
+    try {
+      const r = await api('/api/push/targets');
+      targets = (r.targets || []).filter((t) => t.enabled);
+    } catch (e) {
+      toast(`推送目标读取失败：${e.message}`, 'error');
+      return;
+    }
+    if (!targets.length) {
+      toast('没有可用的推送目标——先去设置页配置 MatrixRouter（基址 + token）', 'warn', 5200);
+      return;
+    }
+    const sel = $('#push-target');
+    sel.innerHTML = targets
+      .map((t) => `<option value="${esc(t.id)}"${t.tokenSet ? '' : ' disabled'}>${esc(t.name)}${t.tokenSet ? '' : '（未配 token）'}</option>`)
+      .join('');
+    const picked = (state.accounts || []).filter((a) => state.selected.has(a.id));
+    const ok = picked.filter((a) => a.agy?.refreshToken);
+    const bad = picked.filter((a) => !a.agy?.refreshToken);
+    $('#push-summary').innerHTML =
+      `勾选 ${picked.length} 个：<b style="color:var(--ok)">${ok.length} 可推送</b>` +
+      (bad.length ? ` · <b style="color:var(--warn,#d29922)">${bad.length} 无授权将跳过</b>` : '') +
+      `<br>推送内容：refresh_token + 邮箱（label）+ 当前生效代理；服务端先拉名单去重，已入库的不会重推`;
+    $('#push-skip-list').innerHTML = bad.length
+      ? `<div class="imp-empty" style="text-align:left"><b>跳过（无授权）</b>${bad.slice(0, 12).map((a) => esc(a.email)).join('、')}${bad.length > 12 ? ` …等 ${bad.length} 个` : ''}</div>`
+      : '';
+    $('#btn-push-confirm').disabled = !ok.length;
+    $('#modal-push').hidden = false;
+  }
+  $('#btn-push').onclick = openPush;
+
+  $('#btn-push-confirm').onclick = async () => {
+    const ids = [...state.selected].filter((id) => {
+      const a = (state.accounts || []).find((x) => x.id === id);
+      return a?.agy?.refreshToken;
+    });
+    if (!ids.length) { toast('所选账号都没有授权凭证可推', 'warn'); return; }
+    const btn = $('#btn-push-confirm');
+    btn.disabled = true;
+    btn.textContent = '推送中…';
+    try {
+      const r = await api('/api/push', {
+        method: 'POST',
+        body: { target: $('#push-target').value, format: $('#push-format').value, proxyMode: $('#push-proxy').value, ids }
+      });
+      const fails = (r.results || []).filter((x) => !x.ok);
+      const failNote = fails.length ? ` — ${fails.slice(0, 6).map((x) => `${x.email.split('@')[0]}:${x.error}`).join('；')}${fails.length > 6 ? ` …等${fails.length}` : ''}` : '';
+      appendLog({
+        ts: Date.now(),
+        level: r.failed ? 'warn' : 'ok',
+        msg: `推送 ${r.target}: 入库 ${r.pushed} · 已存在 ${r.duplicate} · 失败 ${r.failed}${r.aborted ? ' · 中途停推' : ''}${failNote}`
+      });
+      toast(`推送完成：入库 ${r.pushed} · 已存在 ${r.duplicate} · 失败 ${r.failed}`, r.failed ? 'warn' : 'ok', 6000);
+      $('#modal-push').hidden = true;
+      scheduleRefresh(400);
+    } catch (e) {
+      appendLog({ ts: Date.now(), level: 'error', msg: `推送失败: ${e.message}` });
+      toast(`推送失败：${e.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '推送';
+    }
+  };
+
+  /* 设置页推送目标连通性：表单值优先，先测后存（同 roxy probe 模式） */
+  if ($('#btn-push-probe')) {
+    $('#btn-push-probe').onclick = async () => {
+      const btn = $('#btn-push-probe');
+      const out = $('#cfg-push-probe-result');
+      btn.disabled = true;
+      out.textContent = '测试中…';
+      out.style.color = 'var(--dim)';
+      try {
+        const r = await api('/api/push/probe', {
+          method: 'POST',
+          body: { baseUrl: $('#cfg-push-base').value.trim(), token: $('#cfg-push-token').value.trim() }
+        });
+        if (r.ok) {
+          out.style.color = 'var(--ok)';
+          out.textContent = `✓ 连通 ${r.ms}ms${r.count != null ? ` · ${r.detail || ''}` : ''}`;
+        } else {
+          out.style.color = 'var(--err)';
+          out.textContent = `✗ ${r.error || '连接失败'}${r.ms ? `（${r.ms}ms）` : ''}`;
+        }
+      } catch (e) {
+        out.style.color = 'var(--err)';
+        out.textContent = `✗ 请求失败：${e.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+
   /* 导入弹窗 */
   $('#btn-sample').onclick = () => {
     $('#import-text').value = IMPORT_SAMPLE;
@@ -3649,6 +4010,35 @@ function bind() {
   if ($('#btn-roxy-bind-only')) $('#btn-roxy-bind-only').onclick = () => submitRoxyBind(false);
   if ($('#btn-roxy-bind-sync')) $('#btn-roxy-bind-sync').onclick = () => submitRoxyBind(true);
 
+  /* Roxy 连通性测试：用表单里当前填的地址/key 测（没保存也能测），结果就地展示 */
+  if ($('#btn-roxy-probe')) {
+    $('#btn-roxy-probe').onclick = async () => {
+      const btn = $('#btn-roxy-probe');
+      const out = $('#cfg-roxy-probe-result');
+      btn.disabled = true;
+      out.textContent = '测试中…';
+      out.style.color = 'var(--dim)';
+      try {
+        const r = await api('/api/roxy/probe', {
+          method: 'POST',
+          body: { baseUrl: $('#cfg-roxy-base').value.trim(), apiKey: $('#cfg-roxy-key').value.trim() }
+        });
+        if (r.ok) {
+          out.style.color = 'var(--ok)';
+          out.textContent = `✓ 连通 ${r.ms}ms${r.workspace ? ` · 团队「${r.workspace}」` : ''}（${r.baseUrl}）`;
+        } else {
+          out.style.color = 'var(--err)';
+          out.textContent = `✗ ${r.error || '连接失败'}${r.detail ? ` — ${r.detail}` : ''}${r.ms ? `（${r.ms}ms）` : ''}`;
+        }
+      } catch (e) {
+        out.style.color = 'var(--err)';
+        out.textContent = `✗ 请求失败：${e.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+
   $('#btn-save-config').onclick = async () => {
     const patch = {
       maxConcurrentInstances: Number($('#cfg-concurrency').value) || 3,
@@ -3693,7 +4083,21 @@ function bind() {
           .split(/[,;\s]+/)
           .map((s) => s.trim())
           .filter(Boolean)
-      }
+      },
+      ...($('#cfg-push-enabled')
+        ? {
+            push: {
+              targets: {
+                matrixrouter: {
+                  enabled: $('#cfg-push-enabled').checked,
+                  baseUrl: $('#cfg-push-base').value.trim(),
+                  token: $('#cfg-push-token').value.trim(),
+                  group: $('#cfg-push-group').value || 'shared'
+                }
+              }
+            }
+          }
+        : {})
     };
     try {
       await api('/api/config', { method: 'PATCH', body: patch });
@@ -3701,6 +4105,71 @@ function bind() {
       toast('设置已保存', 'ok');
     } catch (e) {
       appendLog({ ts: Date.now(), level: 'error', msg: `保存设置失败: ${e.message}` });
+    }
+  };
+
+  /* 自动化页：死号清理卡独立保存（只 PATCH autoProbe，不动其他配置） */
+  $('#btn-autoprobe-save').onclick = async () => {
+    try {
+      await api('/api/config', {
+        method: 'PATCH',
+        body: {
+          autoProbe: {
+            enabled: $('#cfg-autoprobe-enabled').checked,
+            intervalMin: Math.max(5, Number($('#cfg-autoprobe-interval').value) || 60),
+            autoClean: $('#cfg-autoprobe-clean').checked
+          }
+        }
+      });
+      appendLog({ ts: Date.now(), level: 'ok', msg: '周期死号清理已保存' });
+      toast('已保存', 'ok');
+      loadConfig();
+    } catch (e) {
+      appendLog({ ts: Date.now(), level: 'error', msg: `保存失败: ${e.message}` });
+      toast(`保存失败: ${e.message}`, 'err');
+    }
+  };
+
+  /* 自动化页：母号自动拉子号卡独立保存 */
+  $('#btn-autoassign-save').onclick = async () => {
+    try {
+      await api('/api/config', {
+        method: 'PATCH',
+        body: {
+          autoAssign: {
+            enabled: $('#cfg-autoassign-enabled').checked,
+            perMaster: Math.max(1, Math.min(5, Number($('#cfg-autoassign-per').value) || 1)),
+            pushTarget: $('#cfg-autoassign-pushtarget').value || 'all'
+          }
+        }
+      });
+      appendLog({ ts: Date.now(), level: 'ok', msg: `母号自动拉子号已保存（${$('#cfg-autoassign-enabled').checked ? '启用' : '停用'}）` });
+      toast('已保存', 'ok');
+      loadConfig();
+    } catch (e) {
+      appendLog({ ts: Date.now(), level: 'error', msg: `保存失败: ${e.message}` });
+      toast(`保存失败: ${e.message}`, 'err');
+    }
+  };
+
+  /* 自动化页：导入流水线卡独立保存 */
+  $('#btn-autoimport-save').onclick = async () => {
+    try {
+      await api('/api/config', {
+        method: 'PATCH',
+        body: {
+          autoImport: {
+            enabled: $('#cfg-autoimport-enabled').checked,
+            scope: $('#cfg-autoimport-scope').value
+          }
+        }
+      });
+      appendLog({ ts: Date.now(), level: 'ok', msg: `导入流水线已保存（${$('#cfg-autoimport-enabled').checked ? '启用' : '停用'}）` });
+      toast('已保存', 'ok');
+      loadConfig();
+    } catch (e) {
+      appendLog({ ts: Date.now(), level: 'error', msg: `保存失败: ${e.message}` });
+      toast(`保存失败: ${e.message}`, 'err');
     }
   };
 

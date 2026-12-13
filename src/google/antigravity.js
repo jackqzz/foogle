@@ -602,11 +602,16 @@ export async function probeAntigravityQuota(account, { timeoutMs = 15000, access
   };
 
   const pct = (f) => (typeof f === 'number' ? Math.round(f * 1000) / 10 : null);
+  /* 两个额度端点互不依赖——并发打两条隧道，比串行省一跳 RTT（2026-12-14 慢探测实证优化） */
+  const [sumR, modR] = await Promise.all([
+    call('retrieveUserQuotaSummary').then((r) => ({ ok: true, r })).catch((e) => ({ ok: false, err: String(e.message || e).slice(0, 160) })),
+    call('retrieveUserQuota').then((r) => ({ ok: true, r })).catch(() => ({ ok: false }))
+  ]);
   /* retrieveUserQuotaSummary：groups[].buckets[] = 分窗口额度表 */
   let groups = [];
   let sumErr = '';
-  try {
-    const r = await call('retrieveUserQuotaSummary');
+  if (sumR.ok) {
+    const r = sumR.r;
     const resp = r.json?.response || r.json || {};
     const gs = Array.isArray(resp.groups) ? resp.groups : [];
     groups = gs.map((g) => ({
@@ -629,20 +634,19 @@ export async function probeAntigravityQuota(account, { timeoutMs = 15000, access
     })).filter((g) => g.buckets.length || g.name);
     if (!groups.length && !r.json) sumErr = `HTTP ${r.status}: ${apiErrorMessage(r.json, r.text || '') || (r.text || '').slice(0, 120)}`;
     else if (!groups.length) sumErr = '响应无 groups 字段';
-  } catch (e) {
-    sumErr = String(e.message || e).slice(0, 160);
+  } else {
+    sumErr = sumR.err || '请求失败';
   }
-  /* retrieveUserQuota：按模型细分（tokenType=REQUESTS 的请求配额） */
+  /* retrieveUserQuota：按模型细分（tokenType=REQUESTS 的请求配额）；拿不到不阻塞汇总 */
   let models = [];
-  try {
-    const r = await call('retrieveUserQuota');
-    const resp = r.json?.response || r.json || {};
+  if (modR.ok) {
+    const resp = modR.r.json?.response || modR.r.json || {};
     const bs = Array.isArray(resp.buckets) ? resp.buckets : [];
     models = bs.map((b) => {
       const remaining = typeof b.remainingFraction === 'number' ? b.remainingFraction : null;
       return { modelId: b.modelId || b.model_id || '', tokenType: b.tokenType || b.token_type || '', remaining, remainingPct: pct(remaining), resetTime: b.resetTime || '' };
     }).filter((m) => m.modelId);
-  } catch { /* 细分拿不到不阻塞汇总 */ }
+  }
 
   if (!groups.length && !models.length) {
     return { ok: false, detail: `额度查询失败: ${sumErr || '两个端点均无数据'}`, checkedAt: Date.now() };

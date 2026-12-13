@@ -46,6 +46,34 @@ export async function roxyRequest(path, { method = 'GET', body, timeoutMs = 2000
   }
 }
 
+/** 连通性探测（设置页「测试连通性」）：带显式 baseUrl/apiKey，不碰全局配置与 _wsId 缓存。
+ *  打 workspace 接口（最轻的鉴权接口）——一次验掉 网络可达 + token 有效 + 有团队。 */
+export async function roxyProbe({ baseUrl, apiKey, timeoutMs = 8000 } = {}) {
+  let b = String(baseUrl || cfg().baseUrl || '').trim();
+  if (!b) return { ok: false, error: '未配置 Roxy API 地址' };
+  if (!/^https?:\/\//i.test(b)) b = `http://${b}`;
+  b = b.replace(/\/+$/, '');
+  const key = apiKey !== undefined ? String(apiKey) : String(cfg().apiKey || '');
+  const t0 = Date.now();
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${b}/browser/workspace?page_index=1&page_size=1`, {
+      headers: { token: key, 'content-type': 'application/json' },
+      signal: ac.signal
+    });
+    const json = await res.json().catch(() => ({}));
+    const ms = Date.now() - t0;
+    if (json.code !== 0) return { ok: false, ms, error: json.msg || `HTTP ${res.status}`, detail: 'API 应答但业务码非 0（多半 key 不对）' };
+    const ws = json.data?.rows?.[0];
+    return { ok: true, ms, baseUrl: b, workspace: ws?.project_name || ws?.name || ws?.id || '', workspaces: json.data?.total ?? json.data?.rows?.length ?? 0 };
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: e.name === 'AbortError' ? `连接超时（>${timeoutMs}ms）` : String(e.cause?.code || e.message || e).slice(0, 160), detail: '网络层失败——地址/端口/路由不通' };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 /* workspaceId 惰性缓存：所有窗口接口的必传项，只会读不会变 */
 let _wsId = '';
 export async function workspaceId() {
@@ -180,6 +208,22 @@ export async function adsStopBrowser(profileId) {
     logger.dim(`Roxy close 异常（忽略）: ${e.message}`);
     return null;
   });
+}
+
+/** 删除窗口环境（2026-12-14 母号真删除连窗清）：dirIds 数组为主，旧版只认 dirId 时回落。 */
+export async function adsDeleteProfile(profileId) {
+  const ws = await workspaceId();
+  try {
+    return await roxyRequest('/browser/delete', {
+      method: 'POST',
+      body: { workspaceId: ws, dirIds: [profileId] }
+    });
+  } catch {
+    return await roxyRequest('/browser/delete', {
+      method: 'POST',
+      body: { workspaceId: ws, dirId: profileId }
+    });
+  }
 }
 
 /** 在跑环境的 CDP http 端点（拿不到返回 ''）：复用/接管代替重启用 */

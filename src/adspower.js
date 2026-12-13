@@ -148,6 +148,21 @@ export async function adsStopBrowser(profileId) {
   });
 }
 
+/** 删除窗口环境（2026-12-14 母号真删除连窗清）：v1 user/delete 为主，v2 profile 删除接口回落。 */
+export async function adsDeleteProfile(profileId) {
+  try {
+    return await adsRequest('/api/v1/user/delete', {
+      method: 'POST',
+      body: { user_ids: [profileId] }
+    });
+  } catch {
+    return await adsRequest('/api/v2/browser-profile/delete', {
+      method: 'POST',
+      body: { profile_id: profileId }
+    });
+  }
+}
+
 /** 在跑环境的 CDP http 端点（拿不到返回 ''）：复用/接管代替重启用 */
 export async function adsActiveEndpoint(profileId) {
   try {

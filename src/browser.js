@@ -7,7 +7,7 @@ import { buildInitScript } from './stealth.js';
 import { startSidecar, stopSidecar, webrtcArgs, edgeExe } from './sidecar.js';
 import { parseProxy, maskProxy } from './proxy.js';
 import { planProxy } from './proxy-plan.js';
-import { profileDirFor, patchAccount } from './store.js';
+import { profileDirFor, patchAccount, upsertPoolContainer } from './store.js';
 
 // 指纹浏览器 provider 运行时挑选：显式 roxy 或已配 config.roxy 时走 roxy，否则 adspower。
 // 两个模块导出同名同语义接口（ads* 命名是历史遗留，勿按字面理解）。
@@ -421,21 +421,46 @@ export async function openProfile(account, opts = {}) {
       }
     }
     if (!attached) {
-      logger.info(`[${account.email}] 启动 ${fbName} 环境: ${profileId}${effectiveProxy ? '（代理内嵌）' : '（直连）'}${debugPort ? ` 端口槽=${debugPort}` : ''}`);
-      if (noExt) logger.dim(`[${account.email}] 本次启动禁用全部扩展（${!isContainer && account.role === 'master' ? '母号全程' : '登录期间'}）`);
-      const started = await fb.adsStartBrowser(profileId, {
-        headless,
-        debugPort,
-        extraArgs: noExt ? ['--disable-extensions'] : []
-      });
-      adsNoExt = noExt;
-      await fb.adsWaitCdp(started.cdpEndpoint);
-      cdpBrowser = await chromium.connectOverCDP(started.cdpEndpoint);
-      context = cdpBrowser.contexts()[0];
-      if (!context) throw new Error(`${fbName} CDP ${started.cdpEndpoint} 上没有可用的 context`);
-      kind = fbKind;
-      adsRuntime = { profileId, endpoint: started.cdpEndpoint, debugPort };
-      logger.info(`[${account.email}] 已接管 ${fbName} 浏览器 (${started.cdpEndpoint})`);
+      /* 环境被外部删除（用户在 Roxy 客户端手删窗口）时按同配置重建重试一次
+         （2026-12-14 gras94714 用户裁决）——/browser/open 报「窗口/数据不存在」
+         不再硬失败。dirId 回写：账号走 patchAccount，池容器走 upsertPoolContainer。 */
+      for (let attempt = 0; ; attempt++) {
+        try {
+          logger.info(`[${account.email}] 启动 ${fbName} 环境: ${profileId}${effectiveProxy ? '（代理内嵌）' : '（直连）'}${debugPort ? ` 端口槽=${debugPort}` : ''}`);
+          if (noExt) logger.dim(`[${account.email}] 本次启动禁用全部扩展（${!isContainer && account.role === 'master' ? '母号全程' : '登录期间'}）`);
+          const started = await fb.adsStartBrowser(profileId, {
+            headless,
+            debugPort,
+            extraArgs: noExt ? ['--disable-extensions'] : []
+          });
+          adsNoExt = noExt;
+          await fb.adsWaitCdp(started.cdpEndpoint);
+          cdpBrowser = await chromium.connectOverCDP(started.cdpEndpoint);
+          context = cdpBrowser.contexts()[0];
+          if (!context) throw new Error(`${fbName} CDP ${started.cdpEndpoint} 上没有可用的 context`);
+          kind = fbKind;
+          adsRuntime = { profileId, endpoint: started.cdpEndpoint, debugPort };
+          logger.info(`[${account.email}] 已接管 ${fbName} 浏览器 (${started.cdpEndpoint})`);
+          break;
+        } catch (e) {
+          const gone = /不存在|no such|not exist|not found|does not exist|deleted/i.test(String(e?.message || e));
+          if (!gone || attempt >= 1) throw e;
+          logger.warn(`[${account.email}] ${fbName} 环境 ${profileId} 已被外部删除，按同配置重建后重试`);
+          const created = await fb.adsCreateProfile({
+            name: isContainer ? `${profileOwner.email} [children]` : account.email,
+            proxy: effectiveProxy,
+            remark: isContainer ? 'sidecar-children-container' : 'sidecar-auto'
+          });
+          const oldId = profileId;
+          profileId = created.profile_id;
+          if (profileOwner.poolContainer && sessionKey.startsWith('pool:')) {
+            await upsertPoolContainer(sessionKey.slice(5), { dirId: profileId }).catch(() => {});
+          } else {
+            await patchAccount(profileOwner.id, { [profileField]: profileId }).catch(() => {});
+          }
+          logger.info(`[${account.email}] 已重建 ${fbName} 环境: ${oldId} → ${profileId}`);
+        }
+      }
     }
   } else if (mode === 'sidecar' || mode === 'edge') {
     // 真实 Chrome / Edge 进程 + CDP 接管：本工具的主模式。
@@ -917,6 +942,51 @@ export async function deleteProfile(account) {
     removed,
     closed
   };
+}
+
+/** 真删除连带清窗（2026-12-14 用户裁决）：母号/独立号删除时把它的指纹浏览器环境一起清掉——
+ *  个人窗 adsProfileId + 旧版子号容器 childrenProfileId 两个 dirId 全删（先 stop 再 delete），
+ *  活着的 session（个人窗 acc.id / 旧容器 container:<id>）先断，本地 profile 目录顺手清。
+ *  子号绝不走这条路——池窗是共享的，删子号不碰任何窗口（见 server.js 调用点的 role 闸）。
+ *  @returns {{stopped:number, deleted:string[], errors:string[], dirs:number}} */
+export async function destroyAccountEnvs(account) {
+  const out = { stopped: 0, deleted: [], errors: [], dirs: 0 };
+  if (!account?.id) return out;
+  const dirIds = [...new Set([account.adsProfileId, account.childrenProfileId].map((x) => String(x || '').trim()).filter(Boolean))];
+  for (const key of [account.id, `container:${account.id}`]) {
+    if (liveSessions.has(key)) {
+      await closeSession(key).catch(() => false);
+      out.stopped++;
+    }
+  }
+  if (dirIds.length) {
+    const mode = String(config.browserMode || 'sidecar').toLowerCase();
+    const { mod: fb, name: fbName } = await fbProvider(mode);
+    if (fb.adsConfigured()) {
+      for (const dirId of dirIds) {
+        try {
+          await fb.adsStopBrowser(dirId);
+          await fb.adsDeleteProfile(dirId);
+          out.deleted.push(dirId);
+          logger.info(`[${account.email}] ${fbName} 环境已删除: ${dirId}`);
+        } catch (e) {
+          out.errors.push(`${dirId}: ${String(e?.message || e).slice(0, 140)}`);
+          logger.warn(`[${account.email}] ${fbName} 环境 ${dirId} 删除失败: ${String(e?.message || e).slice(0, 140)}`);
+        }
+      }
+    } else {
+      out.errors.push('指纹浏览器未配置，远端窗口未删');
+    }
+  }
+  /* 本地 profile 目录（sidecar 模式产物）一并清——base + 旧子号容器目录 */
+  for (const suffix of ['', '-children']) {
+    const dir = `${profileDirFor(account)}${suffix}`;
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      out.dirs++;
+    } catch { /* 尽力而为 */ }
+  }
+  return out;
 }
 
 export function profileSize(account) {
