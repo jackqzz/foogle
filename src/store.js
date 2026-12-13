@@ -1764,7 +1764,7 @@ export async function bumpStat(id, key, delta = 1) {
 
 /* ------------------------------------------------------------------ *
  * 扫码台身份统计（2026-12-12）：按操作员身份记录「完成」的扫码。
- * 完成口径 = shellunlock 复核确认（manual_confirmed），不是点「已扫完」的点击数。
+ * 扫码会话按对应复核结果记账，manual_confirmed 仍在等待复核。
  * 归属：认领者（qr-claim 写入 shell.scanOwner），人工确认可覆盖。访客令牌也算一个身份。
  *
  * 全量明细（2026-12-14）：复核的每种结局都入账——result=
@@ -1795,20 +1795,36 @@ export async function recordQrScan(owner, { accountId = '', email = '', result =
   return out;
 }
 
+// 旧版本曾仅凭关页就写入成功。保留原账和早期有独立复核的记录，仅修正读侧。
+function closeOnlyCredit(s) {
+  return s.status === 'confirmed' && s.via === 'scan_closed' &&
+    s.detail?.includes('验证页完成跳转（解锁流程走完）');
+}
+
+function discountCloseOnly(counts, sessions) {
+  for (const entry of sessions) {
+    if (!closeOnlyCredit(entry)) continue;
+    const key = entry.owner || '未认领';
+    counts[key] = Math.max(0, (counts[key] || 0) - 1);
+  }
+}
+
 export function qrStatsSnapshot() {
   const d = db();
   const s = d.qrStats || {};
-  return { counts: { ...(s.counts || {}) }, log: [...(s.log || [])].slice(-50) };
+  const counts = { ...(s.counts || {}) };
+  discountCloseOnly(counts, d.qrSessions || []);
+  return { counts, log: [...(s.log || [])].slice(-50) };
 }
 
 /* ---------------- QR 扫码会话（2026-12-14 ScanSession 化） ----------------
  * 一张 QR 码一条 session：产码 open → 认领 claim → 复核 verifying → 终态 resolve。
- * status 活动集 pending|claimed|verifying；终态 confirmed|rejected|aborted|failed|expired（幂等）。
+ * status 活动集 pending|claimed|verifying；终态 confirmed|rejected|aborted|failed|expired|unverified（幂等）。
  * 每账号同时只许一条活动 session（open 时把旧活动标 expired）——幽灵双卡从机制上消失。
  * 明细账=qrSessions 本身；qrStats.counts 继续累计 confirmed 给身份徽章。 */
 const QR_SESSION_CAP = 500;
 const QR_ACTIVE = new Set(['pending', 'claimed', 'verifying']);
-const QR_TERMINAL = new Set(['confirmed', 'rejected', 'aborted', 'failed', 'expired']);
+const QR_TERMINAL = new Set(['confirmed', 'rejected', 'aborted', 'failed', 'expired', 'unverified']);
 
 function qrSessionsArr(d) {
   d.qrSessions = Array.isArray(d.qrSessions) ? d.qrSessions : [];
@@ -1820,7 +1836,13 @@ export function qrSessionActive(accountId) {
 }
 
 export function qrSessionList(limit = 60) {
-  return qrSessionsArr(db()).slice(-Math.max(1, limit)).reverse();
+  return qrSessionsArr(db()).slice(-Math.max(1, limit)).reverse().map(s => {
+    if (closeOnlyCredit(s)) return { ...s, status: 'unverified', verdict: 'unverified', detail: '旧记录仅凭关页判定，无法核实扫码结果' };
+    if (s.status === 'failed' && s.detail === '仅检测到页面跳转，未确认扫码成功') {
+      return { ...s, status: 'unverified', verdict: 'unverified', detail: '只记录到页面跳转，没有最终复核结果' };
+    }
+    return s;
+  });
 }
 
 /* 收养在飞码（迁移兜底）：shell.state 活动但 qrSessions 无记录时按 shell 现场补建一条。
@@ -1872,7 +1894,10 @@ export async function qrSessionOpen(acc, { refreshIdx = 0, owner = '' } = {}) {
     let prevVerdict = '';
     for (let i = ss.length - 1; i >= 0; i--) {
       const t = ss[i];
-      if (t.accountId === acc.id && QR_TERMINAL.has(t.status)) { prevVerdict = t.verdict || t.status; break; }
+      if (t.accountId === acc.id && QR_TERMINAL.has(t.status)) {
+        prevVerdict = closeOnlyCredit(t) ? 'unverified' : t.verdict || t.status;
+        break;
+      }
     }
     const who = String(owner || '').slice(0, 64);
     const s = {
@@ -1884,7 +1909,11 @@ export async function qrSessionOpen(acc, { refreshIdx = 0, owner = '' } = {}) {
       resolvedAt: 0
     };
     ss.push(s);
-    if (ss.length > QR_SESSION_CAP) ss.splice(0, ss.length - QR_SESSION_CAP);
+    if (ss.length > QR_SESSION_CAP) {
+      const removed = ss.splice(0, ss.length - QR_SESSION_CAP);
+      // 滚出明细后已无法再从读侧扣除，避免历史误计重新出现。
+      if (d.qrStats?.counts) discountCloseOnly(d.qrStats.counts, removed);
+    }
     persist(d);
     return s;
   });
@@ -1923,12 +1952,16 @@ export async function qrSessionRelease(accountId, owner) {
   });
 }
 
-export async function qrSessionVerifying(accountId, via = '') {
+export async function qrSessionVerifying(accountId, via = '', { sessionId, phase } = {}) {
   return lock(async () => {
     const d = db();
-    const s = qrAdoptActive(d, accountId);
+    const s = sessionId
+      ? qrSessionsArr(d).find(x => x.id === sessionId && x.accountId === accountId && x.status === 'verifying')
+      : qrAdoptActive(d, accountId);
     if (!s) return null;
     s.status = 'verifying';
+    if (phase === 'progress') s.progressAt ||= Date.now();
+    if (phase === 'review') s.reviewAt ||= Date.now();
     if (via) s.via = String(via).slice(0, 40);
     persist(d);
     return s;
@@ -1936,11 +1969,19 @@ export async function qrSessionVerifying(accountId, via = '') {
 }
 
 /** 终局写入：幂等——已终态的 session 不再写（晚到的信号不覆盖先到的判决）。 */
-export async function qrSessionResolve(accountId, { result, via = '', detail = '', owner = '' } = {}) {
+export async function qrSessionResolve(accountId, { result, via = '', detail = '', owner = '', sessionId = '' } = {}) {
   return lock(async () => {
     const d = db();
-    const s = qrAdoptActive(d, accountId);
+    const s = sessionId
+      ? qrSessionsArr(d).find(x => x.accountId === accountId && x.id === sessionId && QR_ACTIVE.has(x.status))
+      : qrAdoptActive(d, accountId);
     if (!s || !QR_TERMINAL.has(result)) return null;
+    if (result === 'confirmed' && (via === 'scan_closed' || s.via === 'scan_closed')) {
+      result = 'aborted';
+      via = 'scan_closed';
+      detail = '验证页已关闭，未确认扫码成功';
+    }
+    if (result === 'confirmed' && (!sessionId || s.status !== 'verifying')) return null;
     s.status = result;
     s.verdict = result;
     if (via) s.via = String(via).slice(0, 40);
@@ -2617,7 +2658,7 @@ export function agyUnlockedOf(acc) {
   const verifyNeeded =
     /verify your account|validation_required|further action is required|verify=/.test(verifyText) ||
     un.state === 'eligible' ||
-    (un.state !== 'unlocked' && req.ok !== true && ['verify', 'manual_qr', 'manual_checking', 'unlocking', 'manual_confirmed', 'qr_failed', 'sms_failed'].includes(sh.state));
+    (un.state !== 'unlocked' && req.ok !== true && ['verify', 'manual_qr', 'manual_checking', 'unlocking', 'manual_confirmed', 'qr_failed', 'qr_unverified', 'sms_failed'].includes(sh.state));
   const banned = agy.state === 'banned' || sh.state === 'disabled';
   return !banned && (req.ok === true || (un.state === 'unlocked' && !verifyNeeded) || (sh.state === 'clean' && !verifyNeeded));
 }

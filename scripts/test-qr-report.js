@@ -68,6 +68,20 @@ try {
     assert.ok(await summary.evaluate(e => e.children[6].clientHeight <= 21), 'termination count stays on one line');
     if (process.env.QR_REPORT_PREVIEW) await page.locator('#done').screenshot({path: `${process.env.QR_REPORT_PREVIEW}/report-${width}.png`});
   }
+  await page.evaluate(() => {
+    sessList = [{...sessList[0], status:'unverified', via:'scan_closed'}];
+    renderDone();
+  });
+  assert.equal(await rows.locator('summary .qr-state').textContent(), '未核实');
+  assert.equal(await rows.locator('summary .qr-total').textContent(), '0 / 1');
+  assert.equal(await rows.locator('summary .qr-owner').textContent(), '—');
+  await page.getByRole('button', {name:/未通过/}).click();
+  assert.equal(await page.locator('#done details:visible').count(),0);
+  await page.getByRole('button', {name:/未核实/}).click();
+  assert.equal(await page.locator('#done details:visible').count(),1);
+  await page.evaluate(()=>{sessList=[{...sessList[0],status:'verifying',progressAt:Date.now()}]; renderDone();});
+  await page.getByRole('button',{name:/进行中/}).click();
+  assert.equal(await rows.locator('summary .qr-state').textContent(),'解锁中');
   await page.evaluate(() => { sessList = []; renderDone(); });
   assert.equal(await rows.count(), 0);
   assert.deepEqual(errors, []);

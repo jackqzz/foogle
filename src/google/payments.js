@@ -1,174 +1,168 @@
 import { config } from '../config.js';
 import { sleep } from '../util/fsx.js';
 import { logger } from '../util/log.js';
-import { clickFirst, goto, hasText, pageText, shot, dumpDom, waitAny } from './common.js';
+import { paymentObserver } from './payment-observer.js';
 
-const CLOSE_ENTRY = [
-  'a:has-text("关闭支付资料")',
-  'button:has-text("关闭支付资料")',
-  'div[role="button"]:has-text("关闭支付资料")',
-  'a:has-text("关闭付款资料")',
-  'button:has-text("关闭付款资料")',
-  'a:has-text("Close payments profile")',
-  'button:has-text("Close payments profile")',
-  'a:has-text("Close payment profile")',
-  'a[href*="close"]:has-text("关闭")'
-];
+const PAY = 'https://pay.google.com';
+const ENTRY = /^(?:关闭(?:付款|支付)资料|close payments? profile)$/i;
+const CLOSED = /^(?:(?:your )?payments? profile (?:(?:is|has been) )?closed|(?:付款|支付)资料已关闭|已关闭(?:付款|支付)资料)[.。!！]?$/im;
+const BLOCKED = /(?:payments? profile|profile) (?:cannot|can't|can’t) be closed|(?:cannot|can't|can’t) close (?:your |this )?payments? profile|outstanding balance|无法关闭|不能关闭|尚有余额|未结清/i;
+const SETUP = /create a payments? profile|add (?:a )?payment method|创建支付资料|添加付款方式|设置付款资料/i;
+const REAUTH = /verify (?:it.s you|your identity)|confirm your identity|验证您的身份|确认是您本人/i;
+const REVIEW = /close (?:your )?payments? profile|关闭(?:付款|支付)资料|reason for closing|关闭原因/i;
+const terminal = (state, detail) => ({ state, detail, ok: ['already_closed', 'closed', 'no_profile'].includes(state) });
+const interrupted = () => terminal('interrupted', '付款页面已关闭，本次操作未核实');
 
-const CONFIRM_BUTTON = [
-  'button:has-text("关闭支付资料")',
-  'button:has-text("确认关闭")',
-  'button:has-text("关闭")',
-  'div[role="dialog"] button:has-text("关闭")',
-  'button:has-text("Close payments profile")',
-  'button:has-text("Close")',
-  'button:has-text("Confirm")',
-  'div[role="button"]:has-text("确认")'
-];
-
-const NOT_SETUP = [
-  '添加付款方式',
-  '设置您的支付资料',
-  '设置付款资料',
-  'Get started',
-  'Add a payment method',
-  'Add payment method',
-  '创建支付资料',
-  'Create a payments profile'
-];
-
-const CLOSED = ['支付资料已关闭', '付款资料已关闭', '已关闭支付资料', 'payments profile is closed', 'Payments profile closed', '关闭成功'];
-
-/**
- * 关闭当前账号的 Google 支付资料。
- * @returns {Promise<{state:string, ok:boolean, detail:string}>}
- */
-export async function closePaymentsProfile(account, page, opts = {}) {
-  const cfg = config.payments || {};
-  const url = opts.url || cfg.settingsUrl;
-  logger.step(`[${account.email}] 打开支付资料设置`);
-
+// Read rendered evidence only. Never return page contents to the job or log.
+async function inspectFrame(frame) {
   try {
-    await goto(page, url, { timeout: 45000, tries: 2 });
-  } catch (e) {
-    return { state: 'error', ok: false, detail: `支付页面打不开: ${e.message}` };
-  }
-  await sleep(1800);
-
-  if (/accounts\.google\.com/.test(page.url())) {
-    return { state: 'need_login', ok: false, detail: '被重定向到登录页，会话已失效' };
-  }
-
-  // 需要重新输入密码
-  const pw = await waitAny(page, ['input[type="password"]'], { timeout: 1200 });
-  if (pw) {
-    return { state: 'need_reauth', ok: false, detail: '支付页要求重新验证密码' };
-  }
-
-  const text0 = await pageText(page, 8000);
-
-  if (await hasText(page, CLOSED)) {
-    logger.ok(`[${account.email}] 支付资料已是关闭状态`);
-    return { state: 'already_closed', ok: true, detail: '支付资料已处于关闭状态' };
-  }
-
-  const entry = await clickFirst(page, CLOSE_ENTRY, { timeout: 8000, label: '关闭支付资料入口' });
-
-  if (!entry) {
-    // 没有任何支付资料（页面只有"添加付款方式"）
-    if (await hasText(page, NOT_SETUP)) {
-      logger.ok(`[${account.email}] 未建立支付资料，无需关闭`);
-      await shot(page, account, 'payments-not-setup');
-      return { state: 'no_profile', ok: true, detail: '该账号没有支付资料' };
-    }
-    await shot(page, account, 'payments-no-entry');
-    await dumpDom(page, account, 'payments-no-entry');
-    return { state: 'error', ok: false, detail: `找不到"关闭支付资料"入口（页面 ${text0.length} 字）` };
-  }
-
-  await sleep(1500);
-
-  // 关闭流程：可能先让选原因（下拉/单选），再确认
-  try {
-    const selects = page.locator('select');
-    if (await selects.count()) {
-      const sel = selects.first();
-      const opts2 = await sel.locator('option').evaluateAll((els) => els.map((e) => e.value)).catch(() => []);
-      const idx = Math.min(cfg.closeReasonIndex || 0, Math.max(0, opts2.length - 1));
-      if (opts2.length) {
-        await sel.selectOption(opts2[idx]).catch(() => {});
-        logger.dim(`  已选择关闭原因 index=${idx}`);
-        await sleep(600);
-      }
-    }
-  } catch {
-    /* 没有下拉就跳过 */
-  }
-
-  // 勾选"我了解"一类的复选框
-  try {
-    const cb = page.locator('input[type="checkbox"]').first();
-    if (await cb.count()) {
-      if (!(await cb.isChecked().catch(() => true))) await cb.check({ timeout: 3000 }).catch(() => {});
-      logger.dim('  已勾选确认项');
-    }
-  } catch {
-    /* ignore */
-  }
-
-  const confirmed = await clickFirst(page, CONFIRM_BUTTON, { timeout: 12000, label: '确认关闭' });
-  if (!confirmed) {
-    await shot(page, account, 'payments-no-confirm');
-    await dumpDom(page, account, 'payments-no-confirm');
-    return { state: 'error', ok: false, detail: '找不到确认关闭按钮' };
-  }
-
-  // 有些版本还要再确认一次
-  await sleep(1200);
-  await clickFirst(page, ['div[role="dialog"] button:has-text("关闭")', 'button:has-text("确认")', 'button:has-text("Close")'], {
-    timeout: 2500,
-    label: '二次确认'
-  });
-
-  const deadline = Date.now() + 20000;
-  let result = null;
-  while (Date.now() < deadline) {
-    await sleep(1000);
-    if (await hasText(page, CLOSED)) {
-      result = { state: 'closed', ok: true, detail: '支付资料已关闭' };
-      break;
-    }
-    if (await hasText(page, NOT_SETUP)) {
-      result = { state: 'closed', ok: true, detail: '支付资料已关闭（页面回到未设置状态）' };
-      break;
-    }
-    if (await hasText(page, ['无法关闭', '不能关闭', '尚有余额', '未结清', 'outstanding balance', 'can\'t be closed'])) {
-      const t = await pageText(page, 3000);
-      result = { state: 'blocked', ok: false, detail: `Google 拒绝关闭: ${t.split('\n').slice(0, 4).join(' / ')}` };
-      break;
-    }
-  }
-  if (!result) result = { state: 'unknown', ok: false, detail: '等待关闭结果超时' };
-
-  await shot(page, account, `payments-${result.state}`);
-  if (result.ok) logger.ok(`[${account.email}] ${result.detail}`);
-  else {
-    logger.warn(`[${account.email}] 关闭支付资料失败: ${result.state} ${result.detail}`);
-    await dumpDom(page, account, `payments-${result.state}`);
-  }
-  return result;
+    const url = new URL(frame.url());
+    if (url.origin === 'https://accounts.google.com') return 'need_reauth';
+    if (![PAY, 'https://payments.google.com'].includes(url.origin)) return 'unknown';
+    const { text, password, dialog } = await frame.evaluate(() => {
+      const visible = sel => Array.from(document.querySelectorAll(sel)).some(el =>
+        el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+      return {
+        text: document.body?.innerText || '',
+        password: visible('input[type=password]'),
+        dialog: visible('dialog[open], [role=dialog], [aria-modal=true]')
+      };
+    });
+    if (password || REAUTH.test(text)) return 'need_reauth';
+    if (BLOCKED.test(text)) return 'blocked';
+    if (CLOSED.test(text) && !text.split('\n').some(line => ENTRY.test(line.trim()))) return 'closed';
+    if (/\/home\/signup\/?$/.test(url.pathname) && SETUP.test(text)) return 'none';
+    if (REVIEW.test(text) && (dialog || frame.parentFrame() || !/\/home\/settings\/?$/.test(url.pathname))) return 'review';
+    return 'unknown';
+  } catch { return 'unknown'; } // A navigation can destroy the execution context.
 }
 
-/** 只做状态探测：有/无支付资料 */
+function entryLink(page) {
+  // The settings link opens the flow. Do not click buttons, consent controls or dialog actions.
+  return page.locator('a:visible').filter({ hasText: ENTRY });
+}
+
+async function readSettings(page, url, waitMs) {
+  if (new URL(url).origin !== PAY) return 'unexpected_page';
+  const response = await page.goto(url, {waitUntil:'domcontentloaded', timeout:45000});
+  if (!response?.ok()) return 'load_failed';
+  const until = Date.now() + waitMs;
+  do {
+    if (page.isClosed()) return 'interrupted';
+    const state = await inspectFrame(page.mainFrame());
+    if (state !== 'unknown') return state;
+    const current = new URL(page.url());
+    if (current.origin !== PAY || !/\/home\/settings\/?$/.test(current.pathname)) return 'unexpected_page';
+    const count = await entryLink(page).count();
+    if (count > 1) return 'ambiguous';
+    if (count === 1) return 'active';
+    await sleep(200);
+  } while (Date.now() < until);
+  return 'no_entry';
+}
+
+async function observePages(observer) {
+  let pending;
+  for (const [tab, source] of observer.windows) {
+    if (tab.isClosed() || source === 'recheck') continue;
+    for (const frame of tab.frames()) {
+      const embedded = !!frame.parentFrame();
+      if (embedded) {
+        const handle = await frame.frameElement().catch(() => null);
+        if (!handle) continue;
+        const visible = await handle.isVisible().catch(() => false);
+        await handle.dispose().catch(() => {});
+        if (!visible) continue;
+      }
+      const state = await inspectFrame(frame);
+      const where = (source === 'popup' ? '新窗口' : '当前窗口') + (embedded ? '的嵌入页面' : '');
+      if (state === 'blocked' || state === 'need_reauth') return {state, where};
+      if (state === 'closed' || (state === 'none' && !embedded && source === 'main')) return {state, where};
+      if (state === 'review') pending = {state:'review', where, tab};
+    }
+  }
+  return pending || {state:'unknown'};
+}
+
+async function verifyResult(page, url, observer, waitMs) {
+  observer.phase('recheck');
+  const check = await page.context().newPage();
+  try {
+    observer.attach(check, 'recheck');
+    const fresh = await readSettings(check, url, waitMs);
+    if (['closed','none'].includes(fresh)) return terminal('closed', '已重新读取付款设置，确认付款资料已关闭');
+    return terminal('unconfirmed', '设置页未能复核关闭结果，请人工核对，未计入成功');
+  } finally { await check.close().catch(() => {}); }
+}
+
+async function runReview(page, observer, {url=config.payments?.settingsUrl, waitMs=12000, reviewMs=90000, onReview} = {}) {
+  const initial = await readSettings(page, url, waitMs);
+  switch (initial) {
+    case 'closed': return terminal('already_closed', '付款资料已处于关闭状态');
+    case 'none': return terminal('no_profile', '设置页已转到新建付款资料，无需关闭');
+    case 'interrupted': return interrupted();
+    case 'blocked': return terminal('blocked', '付款设置提示当前无法关闭，请核对限制');
+    case 'need_reauth': return terminal('need_reauth', '付款设置要求登录或验证身份，请在浏览器中核对');
+    case 'active': {
+      observer.phase('entry');
+      try {
+        await entryLink(page).click({timeout:4000});
+      } catch {
+        if (page.isClosed()) return interrupted();
+        return terminal('entry_failed', '关闭入口无法安全点击，未重试，请核对遮挡或页面变化');
+      }
+      break;
+    }
+    case 'review': break;
+    case 'ambiguous': return terminal(initial, '存在多个付款资料入口，请人工核对');
+    case 'no_entry': return terminal(initial, '未发现明确的关闭入口，无法确认付款资料状态');
+    default: return terminal(initial, '未能读取预期的付款设置页面');
+  }
+  observer.phase('observe');
+  let deadline = Date.now() + waitMs;
+  let prompt = '', target;
+  do {
+    if (page.isClosed()) return interrupted();
+    const {state, where, tab} = await observePages(observer);
+    if (state === 'closed' || state === 'none') return verifyResult(page, url, observer, waitMs);
+    if (state === 'blocked') return terminal('blocked', `${where}提示当前无法关闭，请核对付款限制`);
+    if (state === 'need_reauth') return terminal('need_reauth', `${where}要求验证身份，请在浏览器中核对`);
+    if (target?.isClosed()) return interrupted();
+    if (state === 'review' && !prompt) {
+      observer.phase('review');
+      target = tab;
+      prompt = `请在${where}核对账号和付款资料，按需手动确认关闭整份资料`;
+      await onReview?.(prompt);
+      deadline = Date.now() + reviewMs;
+    }
+    await sleep(250);
+  } while (Date.now() < deadline);
+  if (page.isClosed() || target?.isClosed()) return interrupted();
+  if (prompt) return terminal('payment_review', `未核实关闭结果。${prompt}`);
+  if ([...observer.windows.values()].includes('popup')) {
+    return terminal('unexpected_page', '出现新窗口，但未识别到付款确认界面，请人工核对');
+  }
+  return terminal('no_transition', '点击入口后未观察到确认界面或关闭结果，未重复点击');
+}
+
+export async function closePaymentsProfile(account, page, opts = {}) {
+  const observer = paymentObserver(page);
+  let result;
+  try {
+    result = await runReview(page, observer, opts);
+  } catch {
+    result = page.isClosed() ? interrupted() : terminal('unconfirmed', '读取付款设置时发生异常，无法核实关闭结果');
+  } finally {
+    observer.phase(result?.state || 'unconfirmed');
+    observer.stop();
+  }
+  logger.dim(`付款资料核对 ${result.state}`, {trace:observer.trace});
+  return { ...result, trace:observer.trace };
+}
+
 export async function probePaymentsProfile(account, page) {
   try {
-    await goto(page, config.payments?.settingsUrl, { timeout: 40000, tries: 1 });
-    await sleep(1200);
-    if (await hasText(page, CLOSED)) return { ok: true, state: 'closed' };
-    if (await hasText(page, NOT_SETUP)) return { ok: true, state: 'none' };
-    if (await hasText(page, ['付款方式', 'Payment methods', '支付方式'])) return { ok: true, state: 'active' };
-    return { ok: true, state: 'unknown' };
-  } catch (e) {
-    return { ok: false, error: e.message };
-  }
+    const state = await readSettings(page, config.payments?.settingsUrl, 8000);
+    return { ok:['active','closed','none'].includes(state), state };
+  } catch { return {ok:false, state:'unknown', error:'无法读取付款资料设置'}; }
 }

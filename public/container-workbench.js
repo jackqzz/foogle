@@ -20,6 +20,7 @@ export class ContainerSelection {
 
 export function manualPromptHtml(job, esc) {
   if (!job.manual || job.state !== 'running') return '';
+  if (job.manual.kind === 'payments') return `<div class="container-prompt"><span>${esc(job.manual.message)}</span></div>`;
   const attrs = `data-container-parent="${esc(job.manual.parentId)}" data-container-job="${esc(job.id)}"`;
   return `<div class="container-prompt"><span>${esc(job.manual.message)}</span>
     <div class="drawer-actions"><button class="btn mini" ${attrs} data-container-answer="done">${job.action === 'login' ? '已登录，复核邮箱' : '终端已可用，确认'}</button>

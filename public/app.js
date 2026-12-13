@@ -562,7 +562,7 @@ function lastCell(acc) {
     launch: '启动',
     login: '登录',
     family: '邀请并加入',
-    payments: '关支付',
+    payments: '关闭付款资料',
     chain: '全链路',
     verify: '核对',
     shellunlock: 'GCP验证',
@@ -582,7 +582,7 @@ function lastCell(acc) {
     close: '关闭'
   };
   const act = h ? actMap[h.action] || h.action : '—';
-  const okMark = h?.state === 'session_unconfirmed' ? '<span class="tree-inv tree-inv-muted">待核对</span>' :
+  const okMark = ['session_unconfirmed','qr_unverified'].includes(h?.state) ? '<span class="tree-inv tree-inv-muted">待核对</span>' :
     h?.ok === false ? '<span class="tree-inv tree-inv-bad">失败</span>' : '';
   return `<td>
     <div class="tree-line"><span class="mono" style="font-size:11px">${esc(act)}</span>${okMark}</div>
@@ -601,7 +601,7 @@ function agyUnlockSummary(acc) {
   const verifyNeeded =
     /verify your account|validation_required|further action is required|verify=/.test(verifyText) ||
     un.state === 'eligible' ||
-    (un.state !== 'unlocked' && req.ok !== true && ['verify', 'manual_qr', 'manual_checking', 'unlocking', 'manual_confirmed', 'qr_failed', 'sms_failed'].includes(sh.state));
+    (un.state !== 'unlocked' && req.ok !== true && ['verify', 'manual_qr', 'manual_checking', 'unlocking', 'manual_confirmed', 'qr_failed', 'qr_unverified', 'sms_failed'].includes(sh.state));
   const banned = agy.state === 'banned' || sh.state === 'disabled';
   const unlocked = !banned && (req.ok === true || (un.state === 'unlocked' && !verifyNeeded) || (sh.state === 'clean' && !verifyNeeded));
   const blocked = banned || un.state === 'ineligible';
@@ -614,7 +614,7 @@ function agyUnlockSummary(acc) {
       ? 'unlocked'
       : blocked
         ? 'blocked'
-        : confirming
+        : sh.state === 'qr_unverified' ? 'qr_unverified' : confirming
           ? 'confirming'
           : probeFailed
             ? 'probe_failed'
@@ -627,6 +627,7 @@ function agyUnlockSummary(acc) {
     unlocked: ['ok', '已解锁'],
     blocked: ['bad', '不可解锁'],
     confirming: ['warn', '复核中'],
+    qr_unverified: ['warn', '解锁未核实'],
     probe_failed: ['bad', '复核失败'],
     pending: ['warn', '未解锁'],
     unknown: ['dim', '解锁未知'],
@@ -773,7 +774,7 @@ function actionButtons(acc, isMaster, group) {
     : gcpDone
       ? '已解锁，无需重复执行'
       : gcpState === 'confirming'
-        ? '已确认扫码，系统复核中（验证门校验→探测，最多 3 次）'
+        ? '扫码结果复核中，尚未计入成功次数'
         : `解锁GCP：先探测，发现验证门时走 Cloud Shell+QR，完成后自动复核请求${req.error ? `（上次失败：${req.error}）` : ''}`;
   const gcpBtn = `<button class="btn mini ${gcpDone ? 'ok' : gcpPending || gcpBlocked || req.ok === false ? 'danger' : ''}" data-act="gcpunlock" data-id="${esc(acc.id)}"${
     !hasRt || gcpDone ? ' disabled' : ''
@@ -1453,10 +1454,10 @@ async function sharedActionClick(e) {
   if (qrBtn) {
     e.stopPropagation();
     const action = qrBtn.dataset.qrResolve;
-    if (!confirm(action === 'done' ? '确认扫码已通过？' : '确认终止并标记失败？')) return;
+    if (!confirm(action === 'done' ? '提交扫码结果，等待复核？' : '确认终止本次扫码？')) return;
     const owner = localStorage.getItem('foogle_qr_owner') || '';
     api(`/api/accounts/${qrBtn.dataset.id}/qr-resolve`, { method: 'POST', body: { action, owner } })
-      .then(() => { toast(action === 'done' ? '已确认，系统复核中' : '已终止标记', 'ok'); loadAccounts(); })
+      .then(() => { toast(action === 'done' ? '已提交，系统复核中' : '已终止扫码', 'ok'); loadAccounts(); })
       .catch((err) => toast(`操作失败：${err.message}`, 'error'));
     return;
   }
@@ -1821,7 +1822,7 @@ function drawerActions(acc) {
     // 独立号保留邀请入口；母号的「邀请并加入 / 踢出家庭」统一在下方「子号容器」勾选子号操作，避免重复
     family.push(b('family', '邀请并加入'));
   }
-  family.push(b('payments', '关支付'));
+  family.push(b('payments', '关闭付款资料'));
 
   /* 池扫描（2026-12-07 池化）：非母号可扫——扫的是所属池容器全部会话并对账池成员 */
   if (!isMaster && acc.poolContainerId) {
@@ -1871,7 +1872,7 @@ function drawerAgy(acc) {
     : unlocked
       ? '已解锁，无需重复执行'
       : lockState === 'confirming'
-        ? '已确认扫码，系统复核中（验证门校验→探测，最多 3 次）'
+        ? '扫码结果复核中，尚未计入成功次数'
         : '先跑 agprobe 判定；发现验证门/未解锁时自动走 Cloud Shell+QR，结束后自动复核请求';
   const btns = [
     `<button class="btn mini" data-act="agauth" data-id="${esc(acc.id)}" title="在本号已登录窗口里走官方 OAuth 同意流，自动拿 refresh token">授权</button>`,
@@ -2137,7 +2138,7 @@ function drawerHistory(acc) {
   const st = acc.stats || {};
   const hist = (acc.history || [])
     .map((h) => {
-      const dot = h.state === 'session_unconfirmed' ? '<span class="dim" title="待核对">●</span>' :
+      const dot = ['session_unconfirmed','qr_unverified'].includes(h.state) ? '<span class="dim" title="待核对">●</span>' :
         h.ok === false ? '<span class="bad-dot">●</span>' : '<span class="ok-dot">●</span>';
       return `<div class="h"><span class="t">${esc(fmtTime(h.ts))}</span>${dot}<span>${esc(h.action || '')}${h.detail ? ' · ' + esc(String(h.detail).slice(0, 60)) : ''}</span></div>`;
     })
@@ -2853,16 +2854,16 @@ async function doImport() {
     if (action) {
       const ids = (r.items || []).filter((i) => i && i.action !== 'skipped' && i.id).map((i) => i.id);
       if (ids.length) {
-        /* 子号链路组合（2026-12-14）：login→agauth→gcpunlock 由 runner 的
-           params.then 接力——只入队第一棒，done 后自动续跑，断在失败处 */
+        /* 子号链路组合（2026-12-14 批次分阶段裁决）：chainSteps 让整批按阶段推进——
+           全批登录落定→齐推授权→全批落定→齐推解锁，不再是单号连跑多棒 */
         const chains = {
-          login_agauth: { action: 'login', then: ['agauth'] },
-          login_agauth_gcp: { action: 'login', then: ['agauth', 'gcpunlock'] }
+          login_agauth: ['login', 'agauth'],
+          login_agauth_gcp: ['login', 'agauth', 'gcpunlock']
         };
-        const chain = chains[action];
+        const steps = chains[action];
         const invitees = ($('#cfg-invitees')?.value || '').split(/[,;\s]+/).filter(Boolean);
-        const body = chain
-          ? { action: chain.action, ids, params: { then: chain.then } }
+        const body = steps
+          ? { action: steps[0], ids, params: { chainSteps: steps.slice(1) } }
           : { action, ids, invitees };
         await api('/api/batch', { method: 'POST', body });
         appendLog({ ts: Date.now(), level: 'info', msg: `导入后动作 ${action} 入队 ${ids.length} 个` });
@@ -3291,13 +3292,19 @@ function bind() {
     const btn = $('#btn-export-external');
     btn.disabled = true;
     try {
-      await copyText(text).catch(() => {});
+      /* 复制先于标记请求：execCommand 兜底在裸 HTTP 下也能工作；失败如实说，别谎报已复制 */
+      const copied = await copyText(text).catch(() => false);
       const r = await api('/api/accounts/external', {
         method: 'POST',
         body: { ids: lastExportIds, on: true, by: 'export' }
       });
-      toast(`已复制并标记 ${r.marked} 个账号为外部使用`, 'ok');
-      $('#modal-export').hidden = true;
+      if (copied) {
+        toast(`已复制导出文本，并标记 ${r.marked} 个账号为外部使用`, 'ok');
+        $('#modal-export').hidden = true;
+      } else {
+        $('#export-text').select();
+        toast(`已标记 ${r.marked} 个账号为外部使用；剪贴板复制失败——已帮你全选，请 Ctrl+C`, 'warn', 6000);
+      }
       await loadAccounts();
     } catch (e) {
       toast(`标记失败：${e.message}`, 'error');

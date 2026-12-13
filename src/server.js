@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 const qrReportHtml = fs.readFileSync(new URL('./qr-report.html', import.meta.url), 'utf8');
 import { config, abs, saveConfig, reloadConfig, ensureRuntimeDirs, bootstrapSettings } from './config.js';
@@ -594,23 +595,28 @@ const server = http.createServer(async (req, res) => {
          childStorage 参数保留兼容但已无意义。 */
       const childStorage = 'pool';
       /* 自动化·导入流水线（config.autoImport，2026-12-14）：本批新增账号自动入队
-         「登录→授权反重力→解锁GCP」链路（runner params.then 接力，撞人工扫码进 /qrc 队列）。
+         「登录→授权反重力→解锁GCP」**批次分阶段链**——chain.batch 同批，runner 等
+         整批登录落定才齐推授权、整批授权落定才齐推解锁（撞人工扫码进 /qrc 队列）。
          只对 action=added 生效——updated 是既有号重导凭据，不打扰；
-         前端手动选过动作的先入队了，这里 submit 撞 DUPLICATE_JOB 自动把链并进现有任务。 */
+         前端手动选过动作的先入队了，这里 submit 撞 DUPLICATE_JOB 自动跳过。 */
       let autoImportJobs = 0;
       if (!dryRun && result.added > 0 && config.autoImport?.enabled) {
         const scope = config.autoImport.scope || 'all';
+        const impBatch = `imp${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
         for (const i of result.items || []) {
           if (i.action !== 'added') continue;
           if (scope === 'children' && i.role !== 'child') continue;
           const acc = getAccount(idForEmail(i.email));
           if (!acc) continue;
           try {
-            runner.submit({ accountId: acc.id, action: 'login', params: { then: ['agauth', 'gcpunlock'], auto: true } });
+            runner.submit({
+              accountId: acc.id, action: 'login',
+              params: { chain: { batch: impBatch, steps: ['login', 'agauth', 'gcpunlock'], step: 0 }, auto: true }
+            });
             autoImportJobs++;
           } catch { /* 同号已有任务在队——链已由前端选择带着，跳过 */ }
         }
-        if (autoImportJobs) logger.info(`导入流水线：${autoImportJobs} 个新号自动入队 登录→授权→解锁GCP`);
+        if (autoImportJobs) logger.info(`导入流水线：${autoImportJobs} 个新号自动入队 批次分阶段链 登录→授权→解锁GCP`);
       }
       // 导入不筛号：用户自证导入的都是活号；运行中撞人机会被 markScreenFromLogin 判死。
       return sendJson(res, 200, { ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childStorage, autoImportJobs });
@@ -1203,10 +1209,13 @@ const server = http.createServer(async (req, res) => {
        /qrs 扫码台轮询这里。 */
     if (method === 'GET' && p === '/api/qr-queue') {
       const me = url.searchParams.get('owner') || '';
+      // 扫码台各区按账号当前角色统一过滤，母号不展示，也不在轮询时补建会话。
+      const accounts = listAccounts().filter(a => a.role !== 'master');
+      const visibleIds = new Set(accounts.map(a => a.id));
       const seen = new Set();
       const items = [];
       const pushItem = (accountId, at, email, sh) => {
-        if (seen.has(accountId)) return;
+        if (!visibleIds.has(accountId) || seen.has(accountId)) return;
         seen.add(accountId);
         const qrFile = `${process.cwd()}/data/qr/${accountId}.png`;
         let mtime = 0;
@@ -1238,7 +1247,7 @@ const server = http.createServer(async (req, res) => {
         });
       };
       for (const e of runner.qrQueueList()) pushItem(e.accountId, e.at, e.email, e.shell);
-      for (const a of listAccounts()) {
+      for (const a of accounts) {
         const sh = a.agy?.shell || {};
         if (['manual_qr', 'manual_checking', 'unlocking'].includes(sh.state)) {
           /* 收养迁移期在飞码：老进程产码→新代码重启后 db 无 session，
@@ -1255,7 +1264,7 @@ const server = http.createServer(async (req, res) => {
           .map((j) => j.accountId)
       );
       const candidates = [];
-      for (const a of listAccounts()) {
+      for (const a of accounts) {
         const agy = a.agy || {};
         const sh = agy.shell || {};
         /* 扫码队列候选（2026-12-11 用户裁决）：仅 已授权（有 RT）且未解锁 GCP 的号——
@@ -1278,9 +1287,11 @@ const server = http.createServer(async (req, res) => {
       /* 身份扫码统计（counts 按认领身份累计）+ sessions=扫码会话流水（ScanSession：
          每张码一条 产码→认领→复核→判决，扫码台明细表与卡片时间线都读它）。 */
       const qs = qrStatsSnapshot();
+      // 先过滤再截取，避免母号记录挤掉其他账号的最近会话。
+      const sessions = qrSessionList(Infinity).filter(s => visibleIds.has(s.accountId)).slice(0, 40);
       return sendJson(res, 200, {
         ok: true, items, serverTime: Date.now(), candidates,
-        stats: qs.counts, sessions: qrSessionList(40)
+        stats: qs.counts, sessions
       });
     }
 
@@ -1352,7 +1363,7 @@ var focus=new URLSearchParams(location.search).get('focus')||location.hash.slice
 var serverNow=0,localAt=0;
 /* 操作员身份（2026-12-11 用户裁决 + 12-12 加 other）：预设 laos/bt/other 三个进入身份，
    页头点选切换；/qrc/<身份> 直达链接自动以该身份进入。认领 QR 归属当前身份，他人可见持码者。
-   徽章上的数字 = 该身份完成的扫码数（服务端按 manual_confirmed 复核通过记账）。 */
+   徽章上的数字 = 该身份完成的扫码数（复核通过后记账）。 */
 var PRESETS=['laos','bt','other'];
 var statsMap={};
 var owner=localStorage.getItem('foogle_qr_owner');
@@ -1407,7 +1418,7 @@ function card(it){
     box.appendChild(h('div','color:#d29922;font-size:13px;text-align:center;padding:30px 0','🔓 解锁中…<br><span style="font-size:11px">验证页正在完成解锁，请等待跳转</span>'));
   }else if(it.state==='manual_checking'){
     /* 复核中保留 mine——lease 继续静默续租（失败回 manual_qr 时认领不丢） */
-    box.appendChild(h('div','color:#8b949e;font-size:13px;text-align:center;padding:30px 0','⏳ 系统复核挑战页中…<br><span style="font-size:11px">'+(it.detail||'已确认扫码，正在等待解锁信号')+'</span>'));
+    box.appendChild(h('div','color:#8b949e;font-size:13px;text-align:center;padding:30px 0','⏳ 正在核实扫码结果…<br><span style="font-size:11px">'+(it.detail||'等待验证结果')+'</span>'));
   }else if(it.claimedByMe&&it.hasQr&&it.mtime){
     mine.add(it.id);
     var img=h('img','width:220px;image-rendering:pixelated;background:#fff;padding:8px;border-radius:8px');
@@ -1476,8 +1487,8 @@ function card(it){
 }
 function stateChip(a){
   var s=a.shellState||a.unlock||'';
-  var map={qr_failed:'QR失败',probe_failed:'复核失败',verify:'待验证',manual_qr:'扫码中',manual_checking:'复核中',unlocking:'解锁中',manual_confirmed:'已确认',bound_phone:'绑原手机',eligible:'未解锁',ineligible:'不可解锁',disabled:'已禁用',clean:'干净'};
-  return map[s]||s||'未探测';
+  var map={qr_failed:'QR未完成',probe_failed:'复核失败',verify:'待验证',manual_qr:'扫码中',manual_checking:'复核中',unlocking:'解锁中',manual_confirmed:'待复核',bound_phone:'绑原手机',eligible:'未解锁',ineligible:'不可解锁',disabled:'已禁用',clean:'干净'};
+  return s==='qr_unverified'?'结果未核实':map[s]||s||'未探测';
 }
 function unlock(id,btn){
   btn.disabled=true;
@@ -1522,8 +1533,8 @@ function renderAccs(list){
   list.forEach(function(a){w.appendChild(accRow(a));});
 }
 var sessList=[];
-var smarks={pending:['◌','#8b949e','待扫'],claimed:['✋','#58a6ff','认领'],verifying:['⏳','#d29922','复核'],confirmed:['✓','#3fb950','过门'],rejected:['↻','#d29922','判负'],aborted:['⊘','#f85149','终止'],failed:['✗','#f85149','失败'],expired:['⌛','#6e7681','过期']};
-var vias={manual_checking:'人工确认',scan_unlocking:'unlocking信号',scan_closed:'验证页关闭',scan_nav:'验证页跳转',manual:'人工'};
+var smarks={pending:['◌','#8b949e','待扫'],claimed:['✋','#58a6ff','认领'],verifying:['⏳','#d29922','复核'],confirmed:['✓','#3fb950','通过'],unverified:['?','#d29922','未核实'],rejected:['↻','#d29922','判负'],aborted:['⊘','#f85149','终止'],failed:['✗','#f85149','失败'],expired:['⌛','#6e7681','过期']};
+var vias={manual_checking:'人工确认',scan_unlocking:'解锁进度',scan_closed:'验证页关闭',scan_nav:'验证页跳转',manual:'人工'};
 function render(items,sessions){
   sessList=sessions||[];
   var g=document.getElementById('grid');g.innerHTML='';
@@ -1675,16 +1686,20 @@ function applyState(st){
     el('tip').textContent=st.detail||'验证页正在完成解锁——请等待它自行跳转，不要关闭页面。';
   } else if(shellState==='manual_checking'){
     el('cd').textContent='系统复核中…';
-    el('tip').textContent=st.detail||'已确认扫码，系统正在等待页面解锁信号（约 10s）——超时未检出会提示换新码。';
+    el('tip').textContent=st.detail||'正在核实扫码结果。';
   } else if(shellState==='manual_confirmed'){
-    el('cd').textContent='已确认';
-    el('tip').textContent='已确认扫码，正在自动复核探测（最多 3 次，成功即停止）。';
+    el('cd').textContent='待复核';
+    el('tip').textContent='正在核实扫码结果，尚未计入成功次数。';
   } else if(shellState==='clean'){
-    el('cd').textContent='已完成';
-    el('tip').textContent=reqState.ok?'验证完成，可关闭本页。':'验证已通过，正在确认最终解锁状态…';
+    el('cd').textContent=reqState.ok?'已完成':'尚未核实';
+    el('tip').textContent=reqState.ok?'验证完成，可关闭本页。':'尚未收到通过结果。';
+  } else if(shellState==='qr_unverified'){
+    el('cd').textContent='未核实';
+    el('tip').textContent=st.detail||'未取得最终结果，请人工核对。';
+    finished=true;
   } else if(shellState==='probe_failed'){
     el('cd').textContent='复核未过';
-    el('tip').textContent='已扫码，但 3 次复核探测仍未通过。';
+    el('tip').textContent='复核未通过，未确认扫码成功。';
     finished=true;
   } else if(shellState==='qr_failed'){
     el('cd').textContent='已结束';
@@ -1811,11 +1826,10 @@ setInterval(renewMine,30000); poll();
         }
         /* 归属：确认者身份记进 shell.scanOwner + session.owner（runner 复核通过时计入 qrStats） */
         const who = String(body.owner || '').slice(0, 64);
-        const detail = '人工确认：已扫码，系统复核挑战页与验证门…';
+        const detail = '操作员已提交扫码确认，系统复核中…';
         await patchAccount(acc.id, {
           agy: { ...prev, shell: { ...sh0, state: 'manual_checking', detail, checkedAt: Date.now(), source: 'manual', ...(who ? { scanOwner: who } : {}) } }
         });
-        await addHistory(acc.id, { action: 'shellunlock', ok: true, detail: `人工确认：已扫码，系统复核中${who ? `（${who}）` : ''}` });
         await qrSessionVerifying(acc.id, 'manual_checking').catch(() => {});
         if (who) await qrSessionClaim(acc.id, who, { leaseMs: QR_CLAIM_MS }).catch(() => {});
         /* 兜底：shellunlock 任务已不在（重启/异常）时拉新 gcpunlock 接管复核——
@@ -2749,6 +2763,16 @@ setInterval(renewMine,30000); poll();
         }
       }
       if (body.limit) targets = targets.slice(0, Number(body.limit));
+      /* 批次分阶段链（2026-12-14 用户裁决）：params.chainSteps=[后续动作...] →
+         全批打一个 chain.batch——runner 等本阶段全部落定才齐推下一阶段，
+         不再是单号连跑多棒的 params.then。 */
+      const chainSteps = Array.isArray(body.params?.chainSteps)
+        ? body.params.chainSteps.filter((a) => ACTIONS.includes(a))
+        : [];
+      const batchId = chainSteps.length
+        ? `b${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`
+        : '';
+      const chainParam = batchId ? { chain: { batch: batchId, steps: [action, ...chainSteps], step: 0 } } : {};
       // 逐个入队：某个账号已经有同动作在跑就跳过它，不能因为一条重复把整批打回。
       // 全部都被判重复时回 409（带 existingJobId），调用方据此提示「已经在跑了」。
       const jobs = [];
@@ -2757,10 +2781,11 @@ setInterval(renewMine,30000); poll();
         try {
           const taskParams =
             action === 'family'
-              ? { ...(body.params || {}), invitees: [...(familyInviteesByMaster.get(acc.id) || [])], explicitInvitees: true }
+              ? { ...(body.params || {}), invitees: [...(familyInviteesByMaster.get(acc.id) || [])], explicitInvitees: true, ...chainParam }
               : action === 'familyremove'
-                ? { ...(body.params || {}), members: familyRemoveByMaster.get(acc.id) || [] }
-                : { invitees: body.invitees || [], ...(body.params || {}) };
+                ? { ...(body.params || {}), members: familyRemoveByMaster.get(acc.id) || [], ...chainParam }
+                : { invitees: body.invitees || [], ...(body.params || {}), ...chainParam };
+          delete taskParams.chainSteps;
           jobs.push(runner.submit({ accountId: acc.id, action, params: taskParams }));
         } catch (e) {
           if (e && e.code === 'DUPLICATE_JOB') {
