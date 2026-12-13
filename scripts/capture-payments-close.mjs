@@ -244,13 +244,32 @@ if (doClose) {
           })));
       log(`wipeout 按钮解剖: ${JSON.stringify(info, null, 1)}`);
       capture.dom.wipeoutButtons = info;
+      /* 端点解剖：form/action/rpcids/内嵌脚本——按钮死时的协议化入口 */
+      const scan = await wipe.evaluate(() => ({
+        ready: document.readyState,
+        forms: [...document.querySelectorAll('form')].map((f) => ({ action: f.action, method: f.method })),
+        rpcids: [...new Set([...document.documentElement.outerHTML.matchAll(/rpcids[="']+([A-Za-z0-9_-]{4,12})/g)].map((m) => m[1]))],
+        batchPaths: [...new Set([...document.documentElement.outerHTML.matchAll(/(\/[A-Za-z_0-9]+\/data\/batchexecute)/g)].map((m) => m[1]))],
+        dataAttrs: [...document.querySelectorAll('[data-start-event-id],[data-action],[data-wipeout]')].map((e) => ({
+          t: (e.textContent || '').trim().slice(0, 30), sei: e.getAttribute('data-start-event-id'), da: e.getAttribute('data-action')
+        })).slice(0, 10),
+        jsl: typeof window.jsl, readyState: document.readyState,
+        scriptSrcs: [...document.scripts].map((s) => s.src).filter(Boolean).slice(0, 8),
+        wizBoot: Object.keys(window).filter((k) => /wiz|jsl|AF_|b3/i.test(k)).slice(0, 15)
+      }));
+      log(`wipeout 端点解剖: ${JSON.stringify(scan)}`);
+      capture.dom.wipeoutScan = scan;
     }
     let hit = false;
     if (wipe) {
-      /* 先试 playwright 真实点击（合成 el.click() 不吃 wiz jsaction——实证 15 次无效） */
-      hit = await wipe.locator('[role="button"]:has-text("Close payments profile"), button:has-text("Close payments profile"), div:has-text("Close payments profile")')
-        .first().click({ timeout: 2500 }).then(() => 'real-click').catch(() => false);
-      if (!hit) hit = await wipe.evaluate(() => {
+      /* 点击法轮转：real-click 能「resolve」不代表生效（wipeout 无 jsl 实证），
+         每轮换一种——真点击 / Enter / Space / 合成 JS 点击，观察哪次出 mutation */
+      const btn = wipe.locator('[role="button"]:has-text("Close payments profile"), button:has-text("Close payments profile"), div:has-text("Close payments profile")').first();
+      const mod = Math.floor((dl2 - Date.now()) / 6000) % 4;
+      if (mod === 0) hit = await btn.click({ timeout: 2500 }).then(() => 'real-click').catch(() => false);
+      else if (mod === 1) hit = await btn.press('Enter').then(() => 'kbd-enter').catch(() => false);
+      else if (mod === 2) hit = await btn.press(' ').then(() => 'kbd-space').catch(() => false);
+      else hit = await wipe.evaluate(() => {
         const vis = (e) => {
           try {
             if (!e.getClientRects().length) return false;
