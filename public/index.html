@@ -214,7 +214,8 @@
                   <label class="row-check"><input type="checkbox" id="cfg-autoassign-enabled" /> 启用</label>
                 </div>
                 <div class="hint">
-                  挂在「周期死号清理」之后接力：清理完 → 找空闲母号 → 每位母号分配子号执行「邀请并加入」→ 收尾把已进家庭的活跃账号推送号池。<br>
+                  挂在「周期死号清理」之后接力：清理完 → 找空闲母号 → 每位母号分配子号执行「邀请并加入」。
+                  （推送号池已独立成下方「账号自动推送」自动化，不再随本流程触发。）<br>
                   空闲母号三条件：①活着（<b>分级测活</b>——未解锁 GCP 的只查掉登录不打探测；已解锁的打反重力请求探测，429 也算通）
                   ②同步成员后 ≥1 空席（成员+待处理邀请共占 5 席）③有活着且未进任何家庭的子号可拉（不重查子号存活，沿用存量判定；
                   与拉子号弹窗同闸——未过 GCP 解锁的不拉；挂在其他活母号下的不抢）。
@@ -223,15 +224,42 @@
                   <label>每个空闲母号分配子号数
                     <input id="cfg-autoassign-per" class="input" type="number" min="1" max="5" placeholder="1" />
                   </label>
-                  <label>推送目标号池
-                    <select id="cfg-autoassign-pushtarget" class="input">
-                      <option value="all">全部启用的目标</option>
-                    </select>
-                  </label>
                 </div>
                 <div class="auto-foot">
                   <span class="hint" id="autoassign-status">—</span>
                   <button class="btn primary sm" id="btn-autoassign-save">保存</button>
+                </div>
+              </div>
+
+              <div class="auto-card">
+                <div class="auto-head">
+                  <span class="auto-name">账号自动推送号池</span>
+                  <label class="row-check"><input type="checkbox" id="cfg-autopush-enabled" /> 启用</label>
+                </div>
+                <div class="hint">
+                  独立周期：每轮把<b>全部活跃账号</b>推送到启用目标，与上轮成败无关——活跃=非死号+已授权反重力+（母号 或 已进家庭）。
+                  目标侧按邮箱去重（已存在记 duplicate 不算失败），失败/中断的号下一轮自然重试。
+                </div>
+                <div class="grid2">
+                  <label>推送周期（分钟）
+                    <input id="cfg-autopush-interval" class="input" type="number" min="1" max="1440" placeholder="1" />
+                  </label>
+                  <label>推送目标号池
+                    <select id="cfg-autopush-target" class="input">
+                      <option value="all">全部启用的目标</option>
+                    </select>
+                  </label>
+                  <label>出口代理
+                    <select id="cfg-autopush-proxymode" class="input">
+                      <option value="keep">保持当前挂载代理（与登录会话同出口）</option>
+                      <option value="pool">代理池随机取</option>
+                      <option value="none">不带代理</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="auto-foot">
+                  <span class="hint" id="autopush-status">—</span>
+                  <button class="btn primary sm" id="btn-autopush-save">保存</button>
                 </div>
               </div>
 

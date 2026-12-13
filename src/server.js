@@ -2861,7 +2861,8 @@ setInterval(renewMine,30000); poll();
           statusLabels: STATUS,
           actions: ACTIONS,
           autoProbe: autoProbeState, // 自动化页状态行：上次巡检时间+计数
-          autoAssign: autoAssignState // 母号自动拉子号：上次分配计数
+          autoAssign: autoAssignState, // 母号自动拉子号：上次分配计数
+          autoPush: autoPushState // 活跃账号自动推送号池：上轮推送计数
         }
       });
     }
@@ -2883,7 +2884,7 @@ setInterval(renewMine,30000); poll();
       const patch = {};
       for (const k of allow) if (k in body) patch[k] = body[k];
       // 整对象：深合并交给 saveConfig() 里的 deepMerge，这里只挡非对象值
-      for (const k of ['login', 'family', 'payments', 'sms', 'proxy', 'warmup', 'fingerprint', 'webrtc', 'stealth', 'adspower', 'roxy', 'autoProbe', 'push', 'autoImport', 'autoAssign']) {
+      for (const k of ['login', 'family', 'payments', 'sms', 'proxy', 'warmup', 'fingerprint', 'webrtc', 'stealth', 'adspower', 'roxy', 'autoProbe', 'push', 'autoImport', 'autoAssign', 'autoPush']) {
         if (body[k] && typeof body[k] === 'object' && !Array.isArray(body[k])) patch[k] = body[k];
       }
       saveConfig(patch);
@@ -3174,12 +3175,13 @@ async function autoProbeSweep() {
   }
 }
 /* ---------------- 母号自动拉子号（挂在周期死号清理之后，2026-12-14） ----------------
-   流程：找空闲母号 → 每母号分配 N 个子号「邀请并加入」→ 已进家庭的活跃账号推送号池。
+   流程：找空闲母号 → 每母号分配 N 个子号「邀请并加入」。
+   （推送号池已拆为独立自动化 autoPush，不再挂在本流程收尾。）
    空闲母号 = 活着（分级测活）+ familysync 后 ≥1 空席 + 有可拉子号。
    分级测活：未过 GCP 解锁的母号只看掉登录（deadReasonOf 存量判定，不打探测）；
    已解锁的打反重力请求探测（ok 含 429 = 活）。 */
 let autoAssignRunning = false;
-const autoAssignState = { lastAt: 0, masters: 0, assigned: 0, pushed: 0, skipped: 0, error: '' };
+const autoAssignState = { lastAt: 0, masters: 0, assigned: 0, skipped: 0, error: '' };
 
 async function autoAssignSweep() {
   if (autoAssignRunning) return;
@@ -3238,42 +3240,81 @@ async function autoAssignSweep() {
       }
     }
 
-    /* 5) 收尾推送：所有已进家庭的活跃账号推号池（本轮新拉的要下一轮才会出现在
-       joined 名单里——推送目标侧本就按邮箱去重，重复推无副作用） */
-    let pushed = 0;
-    const { pushAccounts, pushTargets } = await import('./push.js');
-    const want = cfg.pushTarget || 'all';
-    const targets = (pushTargets() || []).filter((t) => t.enabled && t.tokenSet && (want === 'all' || t.id === want));
-    const pushable = listAccounts({}).filter(
-      (a) => !deadReasonOf(a) && a.agy?.refreshToken && (a.role === 'master' || a.inviteState === 'joined')
-    );
-    for (const t of targets) {
-      const r = await pushAccounts(t.id, pushable, { proxyMode: 'keep' }).catch((e) => ({ ok: false, error: String(e.message || e) }));
-      if (r.ok) {
-        pushed += r.pushed || 0;
-        if (r.pushed || r.failed) logger.info(`自动拉子号·推送 ${t.id}: 入库 ${r.pushed} · 已存在 ${r.duplicate} · 失败 ${r.failed}`);
-      } else {
-        logger.warn(`自动拉子号·推送 ${t.id} 失败: ${r.error}`);
-      }
-    }
-    Object.assign(autoAssignState, { lastAt: Date.now(), masters, assigned, pushed, skipped, error: '' });
-    if (assigned || pushed) runner.emit('accounts', listAccounts());
-    if (masters || pushed) logger.ok(`自动拉子号本轮：${masters} 个母号各分 ${perMaster} 席（共拉 ${assigned}），推送入库 ${pushed}`);
+    Object.assign(autoAssignState, { lastAt: Date.now(), masters, assigned, skipped, error: '' });
+    if (assigned) runner.emit('accounts', listAccounts());
+    if (masters) logger.ok(`自动拉子号本轮：${masters} 个母号各分 ${perMaster} 席（共拉 ${assigned}）`);
   } catch (e) {
-    Object.assign(autoAssignState, { lastAt: Date.now(), masters: 0, assigned: 0, pushed: 0, skipped: 0, error: String(e.message || e).slice(0, 120) });
+    Object.assign(autoAssignState, { lastAt: Date.now(), masters: 0, assigned: 0, skipped: 0, error: String(e.message || e).slice(0, 120) });
     logger.error(`自动拉子号失败: ${e.message}`);
   } finally {
     autoAssignRunning = false;
   }
 }
 
+/* ---------------- 活跃账号自动推送号池（config.autoPush，2026-12-14 独立自动化） ----------------
+   独立周期（默认 1 分钟，受 60s tick 粒度限制——intervalMin=1 即每轮 tick 都跑）。
+   每轮把**全部活跃账号**推给启用目标，与上轮成败无关：活跃=非死号+已授权反重力+
+   （母号 或 已进家庭）。目标侧按邮箱去重（已存在记 duplicate 不算失败），
+   失败/中断的号下一轮自然重试；本地 acc.push 记录不参与去重。 */
+let lastAutoPush = 0;
+let autoPushRunning = false;
+const autoPushState = { lastAt: 0, pushed: 0, duplicated: 0, failed: 0, skipped: 0, error: '' };
+
+async function autoPushSweep() {
+  if (autoPushRunning) return;
+  const cfg = config.autoPush || {};
+  if (cfg.enabled === false) return;
+  autoPushRunning = true;
+  try {
+    const { pushAccounts, pushTargets } = await import('./push.js');
+    /* 目标兼容旧键：autoPush.target > autoAssign.pushTarget（拆分前的配置位） */
+    const want = cfg.target || config.autoAssign?.pushTarget || 'all';
+    const targets = (pushTargets() || []).filter((t) => t.enabled && t.tokenSet && (want === 'all' || t.id === want));
+    const proxyMode = ['keep', 'pool', 'none'].includes(cfg.proxyMode) ? cfg.proxyMode : 'keep';
+    const pushable = listAccounts({}).filter(
+      (a) => !deadReasonOf(a) && a.agy?.refreshToken && (a.role === 'master' || a.inviteState === 'joined')
+    );
+    let pushed = 0, duplicated = 0, failed = 0;
+    if (!targets.length && pushable.length) {
+      logger.dim(`自动推送：${pushable.length} 个活跃账号可推，但没有可用目标（未启用/未配 token）`);
+    }
+    for (const t of targets) {
+      const r = await pushAccounts(t.id, pushable, { proxyMode }).catch((e) => ({ ok: false, error: String(e.message || e) }));
+      if (r.ok) {
+        pushed += r.pushed || 0;
+        duplicated += r.duplicate || 0;
+        failed += r.failed || 0;
+        if (r.pushed || r.failed) logger.info(`自动推送 ${t.id}: 入库 ${r.pushed} · 已存在 ${r.duplicate} · 失败 ${r.failed}`);
+      } else {
+        failed += pushable.length;
+        logger.warn(`自动推送 ${t.id} 失败: ${r.error}`);
+      }
+    }
+    Object.assign(autoPushState, { lastAt: Date.now(), pushed, duplicated, failed, skipped: targets.length ? 0 : pushable.length, error: '' });
+    if (pushed) runner.emit('accounts', listAccounts());
+    if (pushed || failed) logger.ok(`自动推送本轮：入库 ${pushed} · 已存在 ${duplicated} · 失败 ${failed}（活跃候选 ${pushable.length}）`);
+  } catch (e) {
+    Object.assign(autoPushState, { lastAt: Date.now(), pushed: 0, duplicated: 0, failed: 0, skipped: 0, error: String(e.message || e).slice(0, 120) });
+    logger.error(`自动推送失败: ${e.message}`);
+  } finally {
+    autoPushRunning = false;
+    lastAutoPush = Date.now();
+  }
+}
+
 const AUTO_PROBE_TICK_MS = 60 * 1000;
 setInterval(() => {
   const ap = config.autoProbe || {};
-  if (ap.enabled === false) return;
-  const intervalMs = Math.max(5, Number(ap.intervalMin) || 60) * 60 * 1000;
-  if (Date.now() - lastAutoProbe < intervalMs) return;
-  autoProbeSweep();
+  if (ap.enabled !== false) {
+    const intervalMs = Math.max(5, Number(ap.intervalMin) || 60) * 60 * 1000;
+    if (Date.now() - lastAutoProbe >= intervalMs) autoProbeSweep();
+  }
+  /* 活跃账号自动推送：独立周期（默认 1 分钟=tick 粒度每轮都跑），不挂死号清理 */
+  const ps = config.autoPush || {};
+  if (ps.enabled !== false) {
+    const pushMs = Math.max(1, Number(ps.intervalMin) || 1) * 60 * 1000;
+    if (Date.now() - lastAutoPush >= pushMs) autoPushSweep();
+  }
 }, AUTO_PROBE_TICK_MS).unref();
 
 server.listen(PORT, HOST, () => {

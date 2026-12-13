@@ -1312,17 +1312,28 @@ async function loadConfig() {
   if ($('#cfg-autoassign-enabled')) {
     $('#cfg-autoassign-enabled').checked = Boolean(aa.enabled);
     $('#cfg-autoassign-per').value = aa.perMaster ?? 1;
+    const st = data.meta?.autoAssign || {};
+    $('#autoassign-status').textContent = st.lastAt
+      ? `上轮 ${fmtTime(st.lastAt)}：${st.masters ?? 0} 个母号各分席（共拉 ${st.assigned ?? 0}）· 跳过 ${st.skipped ?? 0}${st.error ? ` · 异常 ${st.error}` : ''}`
+      : '尚未运行（随周期死号清理后接力）';
+  }
+  /* 自动化·账号自动推送号池（2026-12-14 独立卡）：独立周期默认 1 分钟 */
+  const aps = data.config.autoPush || {};
+  if ($('#cfg-autopush-enabled')) {
+    $('#cfg-autopush-enabled').checked = aps.enabled !== false;
+    $('#cfg-autopush-interval').value = aps.intervalMin ?? 1;
+    $('#cfg-autopush-proxymode').value = aps.proxyMode || 'keep';
     /* 推送目标下拉：「全部启用的目标」+ config.push.targets 里已配的每个目标 */
     const ts = Object.entries(data.config.push?.targets || {});
-    const sel = $('#cfg-autoassign-pushtarget');
+    const sel = $('#cfg-autopush-target');
     sel.innerHTML =
       `<option value="all">全部启用的目标${ts.length ? '' : '（暂无——先去设置页配 MatrixRouter）'}</option>` +
       ts.map(([id, t]) => `<option value="${esc(id)}">${esc(id)}${t.enabled === false ? '（已停用）' : ''}${t.baseUrl ? '' : '（未配基址）'}</option>`).join('');
-    sel.value = aa.pushTarget || 'all';
-    const st = data.meta?.autoAssign || {};
-    $('#autoassign-status').textContent = st.lastAt
-      ? `上轮 ${fmtTime(st.lastAt)}：${st.masters ?? 0} 个母号各分席（共拉 ${st.assigned ?? 0}）· 跳过 ${st.skipped ?? 0} · 推送入库 ${st.pushed ?? 0}${st.error ? ` · 异常 ${st.error}` : ''}`
-      : '尚未运行（随周期死号清理后接力）';
+    sel.value = aps.target || aa.pushTarget || 'all'; /* 兼容拆分前 autoAssign.pushTarget */
+    const st = data.meta?.autoPush || {};
+    $('#autopush-status').textContent = st.lastAt
+      ? `上轮 ${fmtTime(st.lastAt)}：入库 ${st.pushed ?? 0} · 已存在 ${st.duplicated ?? 0} · 失败 ${st.failed ?? 0}${st.skipped ? ` · 无目标跳过 ${st.skipped}` : ''}${st.error ? ` · 异常 ${st.error}` : ''}`
+      : '尚未运行';
   }
   $('#cfg-invitees').value = (data.config.family?.invitees || []).join(',');
   $('#cfg-attach').value = data.config.attachEndpoint || '';
@@ -4145,12 +4156,34 @@ function bind() {
         body: {
           autoAssign: {
             enabled: $('#cfg-autoassign-enabled').checked,
-            perMaster: Math.max(1, Math.min(5, Number($('#cfg-autoassign-per').value) || 1)),
-            pushTarget: $('#cfg-autoassign-pushtarget').value || 'all'
+            perMaster: Math.max(1, Math.min(5, Number($('#cfg-autoassign-per').value) || 1))
           }
         }
       });
       appendLog({ ts: Date.now(), level: 'ok', msg: `母号自动拉子号已保存（${$('#cfg-autoassign-enabled').checked ? '启用' : '停用'}）` });
+      toast('已保存', 'ok');
+      loadConfig();
+    } catch (e) {
+      appendLog({ ts: Date.now(), level: 'error', msg: `保存失败: ${e.message}` });
+      toast(`保存失败: ${e.message}`, 'err');
+    }
+  };
+
+  /* 自动化页：账号自动推送号池卡独立保存（2026-12-14 独立自动化） */
+  $('#btn-autopush-save').onclick = async () => {
+    try {
+      await api('/api/config', {
+        method: 'PATCH',
+        body: {
+          autoPush: {
+            enabled: $('#cfg-autopush-enabled').checked,
+            intervalMin: Math.max(1, Math.min(1440, Number($('#cfg-autopush-interval').value) || 1)),
+            target: $('#cfg-autopush-target').value || 'all',
+            proxyMode: $('#cfg-autopush-proxymode').value || 'keep'
+          }
+        }
+      });
+      appendLog({ ts: Date.now(), level: 'ok', msg: `账号自动推送已保存（${$('#cfg-autopush-enabled').checked ? '启用' : '停用'}，周期 ${$('#cfg-autopush-interval').value || 1} 分钟）` });
       toast('已保存', 'ok');
       loadConfig();
     } catch (e) {
