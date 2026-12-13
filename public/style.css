@@ -816,16 +816,19 @@ tr.px-checked td { background: var(--acc-bg); }
 .auto-foot .hint { margin-bottom: 0; }
 
 /* ---- 渠道管理 ---- */
-.channel-grid { table-layout: fixed; }
-.channel-grid th:nth-child(1) { width: 16%; }
-.channel-grid th:nth-child(2) { width: 56%; }
-.channel-grid th:nth-child(3) { width: 8%; }
-.channel-grid th:nth-child(4) { width: 20%; }
+/* 列宽按内容走：备注列 width:100% 吸收剩余宽度（auto 布局的经典做法），
+   ID/账号/操作列 nowrap + width:1% 收到内容宽。ID 不伸展（flex 0 1 auto），
+   所以两个复制按钮紧贴 ID，不会被顶到列尾。 */
+.channel-grid { table-layout: auto; width: 100%; }
+.channel-grid th:nth-child(1), .channel-grid td:nth-child(1) { width: 100%; }
+.channel-grid th:nth-child(2), .channel-grid td:nth-child(2) { width: 1%; white-space: nowrap; }
+.channel-grid th:nth-child(3), .channel-grid td:nth-child(3) { width: 1%; white-space: nowrap; }
+.channel-grid th:nth-child(4), .channel-grid td:nth-child(4) { width: 1%; white-space: nowrap; }
 /* 渠道 ID 单元格：一行内 「ID 链接 + 复制渠道ID + 复制渠道链接」。
-   ID 可收缩换行（break-all），按钮不压缩、整体保持一行。 */
-.channel-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
+   ID 不伸展（按内容宽），空间不够时才收缩折字符；按钮不压缩。 */
+.channel-id { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .channel-key {
-  flex: 1 1 auto; min-width: 0;
+  flex: 0 1 auto; min-width: 0;
   font-family: var(--mono); font-size: 11.5px; color: var(--acc);
   text-decoration: none; word-break: break-all; line-height: 1.4;
 }
