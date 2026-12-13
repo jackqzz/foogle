@@ -229,8 +229,22 @@ if (doClose) {
   /* 关闭确认流：只认 wipeout 帧内的确认 div（主设置帧入口链接同名——
      不锁帧会反复回点入口，实证 15 次空点）。wipeout 帧里先点 Close/确认 */
   const dl2 = Date.now() + 60000;
+  let probed = false;
   while (Date.now() < dl2) {
     const wipe = page.frames().find((f) => /\/wipeout/.test(f.url() || ''));
+    if (wipe && !probed) {
+      probed = true;
+      const info = await wipe.evaluate(() =>
+        [...document.querySelectorAll('[role="button"],button,[jsaction],a')]
+          .filter((e) => e.getClientRects().length)
+          .map((e) => ({
+            tag: e.tagName, role: e.getAttribute('role'), jsa: (e.getAttribute('jsaction') || '').slice(0, 60),
+            dis: e.getAttribute('aria-disabled'), cls: String(e.className).slice(0, 60),
+            text: (e.textContent || '').trim().slice(0, 50), outer: e.outerHTML.slice(0, 350)
+          })));
+      log(`wipeout 按钮解剖: ${JSON.stringify(info, null, 1)}`);
+      capture.dom.wipeoutButtons = info;
+    }
     let hit = false;
     if (wipe) {
       /* 先试 playwright 真实点击（合成 el.click() 不吃 wiz jsaction——实证 15 次无效） */
