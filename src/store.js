@@ -1817,6 +1817,163 @@ export function qrStatsSnapshot() {
   return { counts, log: [...(s.log || [])].slice(-50) };
 }
 
+/* ---------------- 渠道（channels，2026-12-14 新增） ----------------
+ * 渠道 = 扫码外协方。每渠道一条系统生成的随机 key（64 位十六进制、不含特殊字符），
+ * 操作员在扫码台用「渠道 key」认领二维码（/qrc/<key> 直达）；扫码统计按 key 累计。
+ *
+ * 存储同库同锁，但**不进迁移**（懒初始化）：老库/测试夹具一读就触发迁移落盘会
+ * 踩「dryRun 不写库」契约——与 qrStats 同一教训（2026-12-12 实证）。
+ * 计数不另存：直接由 qrSessions（扫码会话明细）按 owner=渠道 key 聚合，
+ * 避免两套账本对不上。
+ *
+ * key 用 64 位十六进制而非 base64：① 满足「不含特殊字符」② 扫码台认领的 owner
+ * 字段在服务端被 slice(0,64) 截断，64 位正好完整保留 ③ /qrc/<key> 的路径正则
+ * 只放行 [a-z0-9-]，大写 base64 打不开直达链接。 */
+const RE_CHANNEL_KEY = /^[0-9a-f]{64}$/;
+
+/** 渠道 key：32 字节强随机 → 64 位小写十六进制 */
+export function makeChannelKey() {
+  return crypto.randomBytes(32).toString('hex');
+}
+
+export function isValidChannelKey(key) {
+  return RE_CHANNEL_KEY.test(String(key || ''));
+}
+
+function channelsMap(d) {
+  d.channels = d.channels && typeof d.channels === 'object' && !Array.isArray(d.channels) ? d.channels : {};
+  return d.channels;
+}
+
+function channelOut(c) {
+  return {
+    key: c.key,
+    note: c.note || '',
+    createdAt: Number(c.createdAt || 0),
+    updatedAt: Number(c.updatedAt || 0)
+  };
+}
+
+/** 渠道列表（按创建时间正序）+ 各渠道的扫码统计（查询时由 qrSessions 实时聚合） */
+export function listChannels() {
+  const d = db();
+  const cs = Object.values(channelsMap(d)).map(channelOut);
+  cs.sort((a, b) => a.createdAt - b.createdAt || a.key.localeCompare(b.key));
+  const stat = channelStatsOf(d);
+  return cs.map((c) => ({ ...c, ...(stat[c.key] || { total: 0, today: 0, lastAt: 0 }) }));
+}
+
+/** 单渠道（含统计）；不存在返回 null */
+export function getChannel(key) {
+  const d = db();
+  const c = channelsMap(d)[String(key || '')];
+  if (!c) return null;
+  return { ...channelOut(c), ...(channelStatsOf(d)[c.key] || { total: 0, today: 0, lastAt: 0 }) };
+}
+
+export async function createChannel({ note = '', key = '' } = {}) {
+  let out = null;
+  let error = '';
+  await lock(async () => {
+    const d = db();
+    const m = channelsMap(d);
+    let k = String(key || '').trim();
+    if (k && (!isValidChannelKey(k) || m[k])) {
+      error = m[k] ? '渠道 key 已存在' : '渠道 key 格式不合法';
+      return;
+    }
+    if (!k) {
+      do { k = makeChannelKey(); } while (m[k]);
+    }
+    const now = Date.now();
+    m[k] = { key: k, note: String(note || '').slice(0, 200), createdAt: now, updatedAt: now };
+    persist(d);
+    out = channelOut(m[k]);
+  });
+  return { channel: out, error };
+}
+
+/** 改备注（唯一可改字段）；返回更新后的渠道或 null（不存在） */
+export async function updateChannelNote(key, note) {
+  let out = null;
+  await lock(async () => {
+    const d = db();
+    const m = channelsMap(d);
+    const c = m[String(key || '')];
+    if (!c) return;
+    c.note = String(note == null ? '' : note).slice(0, 200);
+    c.updatedAt = Date.now();
+    persist(d);
+    out = channelOut(c);
+  });
+  return out;
+}
+
+export async function removeChannel(key) {
+  let removed = false;
+  await lock(async () => {
+    const d = db();
+    const m = channelsMap(d);
+    const k = String(key || '');
+    if (!m[k]) return;
+    delete m[k];
+    persist(d);
+    removed = true;
+  });
+  return removed;
+}
+
+/** 所有渠道 key（扫码台身份预设用；含未登记的历史 owner 不算） */
+export function channelKeys() {
+  return Object.keys(channelsMap(db()));
+}
+
+function startOfToday() {
+  const t = new Date();
+  t.setHours(0, 0, 0, 0);
+  return t.getTime();
+}
+
+/** 按渠道聚合扫码会话：total / today / lastAt。
+ *  口径 = qrSessions.owner 精确等于渠道 key，且会话**复核通过**（confirmed）。
+ *  扫码等待/失败/终止不算「扫码数」——与扫码台徽章计数同口径（复核通过才记账）。 */
+function channelStatsOf(d) {
+  const keys = Object.keys(channelsMap(d));
+  if (!keys.length) return {};
+  const set = new Set(keys);
+  const today = startOfToday();
+  const out = {};
+  for (const k of keys) out[k] = { total: 0, today: 0, lastAt: 0 };
+  for (const s of qrSessionsArr(d)) {
+    const o = String(s.owner || '');
+    if (!set.has(o)) continue;
+    if (s.status !== 'confirmed' || closeOnlyCredit(s)) continue;
+    const e = out[o];
+    e.total++;
+    const at = Number(s.resolvedAt || s.createdAt || 0);
+    if (at >= today) e.today++;
+    if (at > e.lastAt) e.lastAt = at;
+  }
+  return out;
+}
+
+/** 渠道总览统计：渠道数、今日扫码数、累计扫码数、今日活跃渠道数 */
+export function channelOverview() {
+  const d = db();
+  const cs = Object.values(channelsMap(d));
+  const stat = channelStatsOf(d);
+  let today = 0;
+  let total = 0;
+  let activeToday = 0;
+  for (const c of cs) {
+    const e = stat[c.key] || {};
+    today += Number(e.today || 0);
+    total += Number(e.total || 0);
+    if (Number(e.today || 0) > 0) activeToday++;
+  }
+  return { channels: cs.length, today, total, activeToday };
+}
+
 /* ---------------- QR 扫码会话（2026-12-14 ScanSession 化） ----------------
  * 一张 QR 码一条 session：产码 open → 认领 claim → 复核 verifying → 终态 resolve。
  * status 活动集 pending|claimed|verifying；终态 confirmed|rejected|aborted|failed|expired|unverified（幂等）。

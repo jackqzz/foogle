@@ -176,6 +176,41 @@
             </div>
           </section>
 
+          <!-- ==================== 渠道页 ==================== -->
+          <section class="page" id="page-channels" hidden>
+            <div class="page-head">
+              <h2>渠道</h2>
+              <div class="page-actions">
+                <button class="btn ghost" id="btn-channel-refresh">刷新</button>
+                <button class="btn primary" id="btn-channel-create">创建渠道</button>
+              </div>
+            </div>
+
+            <div class="page-body">
+              <!-- 总览 -->
+              <div class="pool-stats" id="channel-stats"></div>
+
+              <!-- 搜索 -->
+              <div class="pool-toolbar">
+                <input id="channel-q" class="input search" placeholder="搜索备注 / 渠道 hash" style="max-width:320px" />
+              </div>
+
+              <div class="table-wrap card-table">
+                <table class="grid channel-grid">
+                  <thead>
+                    <tr>
+                      <th>渠道 ID</th>
+                      <th>备注</th>
+                      <th>扫码链接</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="channel-rows"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
           <!-- ==================== 自动化页 ==================== -->
           <section class="page" id="page-automation" hidden>
             <div class="page-head">
@@ -442,6 +477,12 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
           </span>
           <span class="nav-txt">自动化</span>
+        </button>
+        <button class="nav-btn" data-page="channels">
+          <span class="nav-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          </span>
+          <span class="nav-txt">渠道</span>
         </button>
         <button class="nav-btn" data-page="settings">
           <span class="nav-ico" aria-hidden="true">

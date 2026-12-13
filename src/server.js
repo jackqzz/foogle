@@ -31,6 +31,7 @@ import {
   bindProxyToAccount,
   sessionKeyOf
 , getPoolContainer, effectiveProxyOf, deadReasonOf, isDeadAccount, agyUnlockedOf, qrStatsSnapshot, softRemoveAccounts, restoreAccounts, markAccountsExternal,
+  listChannels, getChannel, createChannel, updateChannelNote, removeChannel, channelOverview, channelKeys,
   qrSessionActive, qrSessionClaim, qrSessionRelease, qrSessionVerifying, qrSessionResolve, qrSessionList, qrSessionEnsure } from './store.js';
 import { runner, ACTIONS, QR_REFRESH_LIMIT, QR_REFRESH_INTERVAL_MS } from './runner.js';
 import { fingerprintFor, fingerprintSummary, chromeMajor } from './fingerprint.js';
@@ -1206,9 +1207,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     /* 待扫码 QR 队列：runner 产码即推（qrQueue）+ DB 兜底扫 manual_qr（重启后内存队列丢失）。
-       /qrs 扫码台轮询这里。 */
+       /qrs 扫码台轮询这里；`?cid=<渠道key>` 时只回该渠道的统计（扫码台身份条用）。 */
     if (method === 'GET' && p === '/api/qr-queue') {
       const me = url.searchParams.get('owner') || '';
+      const cid = url.searchParams.get('cid') || '';
       // 扫码台各区按账号当前角色统一过滤，母号不展示，也不在轮询时补建会话。
       const accounts = listAccounts().filter(a => a.role !== 'master');
       const visibleIds = new Set(accounts.map(a => a.id));
@@ -1289,9 +1291,21 @@ const server = http.createServer(async (req, res) => {
       const qs = qrStatsSnapshot();
       // 先过滤再截取，避免母号记录挤掉其他账号的最近会话。
       const sessions = qrSessionList(Infinity).filter(s => visibleIds.has(s.accountId)).slice(0, 40);
+      /* 渠道视图（/qrc?cid=<key>）：只回该渠道自己的会话与计数——
+         没带 cid 时退回全局（旧行为不变）。渠道必须存在，否则 cid 视为无效。 */
+      let viewSessions = sessions;
+      let stats = qs.counts;
+      let channel = null;
+      if (cid) {
+        channel = getChannel(cid);
+        if (channel) {
+          viewSessions = qrSessionList(Infinity).filter((s) => s.owner === cid).slice(0, 40);
+          stats = { [cid]: channel.total };
+        }
+      }
       return sendJson(res, 200, {
         ok: true, items, serverTime: Date.now(), candidates,
-        stats: qs.counts, sessions
+        stats, sessions: viewSessions, channel
       });
     }
 
@@ -1334,8 +1348,12 @@ const server = http.createServer(async (req, res) => {
     }
 
     /* 扫码台：聚合全部待扫码 QR 的队列页。轮询 /api/qr-queue，卡片内可确认/换新/终止。
-       /qrc 为别名，/qrc/<身份> 直达链接自动以该身份进入（laos/bt 预设）。 */
+       /qrc 为别名，/qrc/<身份|渠道key> 直达链接自动以该身份进入。 */
     if (method === 'GET' && (p === '/qrs' || p === '/qrc' || /^\/qrc\/[a-z0-9-]+$/.test(p))) {
+      /* 渠道 key → 备注映射注入页面：页头徽章显示可读名（avoid「渠道·abc12345…」一排乱码） */
+      const chNotes = {};
+      for (const c of listChannels()) chNotes[c.key] = c.note || '';
+      const chNotesJson = JSON.stringify(chNotes).replace(/</g, '\\u003c');
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>扫码队列 · foogle</title>
@@ -1361,22 +1379,39 @@ ${qrReportHtml}
 <script>
 var focus=new URLSearchParams(location.search).get('focus')||location.hash.slice(1);
 var serverNow=0,localAt=0;
-/* 操作员身份（2026-12-11 用户裁决 + 12-12 加 other）：预设 laos/bt/other 三个进入身份，
-   页头点选切换；/qrc/<身份> 直达链接自动以该身份进入。认领 QR 归属当前身份，他人可见持码者。
+/* 操作员身份（2026-12-11 用户裁决 + 12-12 加 other + 12-14 加渠道）：
+   预设 laos/bt/other 三个内置身份 + 渠道管理里创建的全部渠道 key，页头点选切换；
+   /qrc/<身份|渠道key> 直达链接自动以该身份进入。认领 QR 归属当前身份，他人可见持码者。
    徽章上的数字 = 该身份完成的扫码数（复核通过后记账）。 */
 var PRESETS=['laos','bt','other'];
+/* 渠道 key 由服务端注入：/qrc/<64位hex> 不在上述三层字面量里，
+   因此用正则识别，并把渠道 key 追加到 PRESETS（页头徽章同样可点选）。
+   两种进入方式等价：/qrc/<hash>（路径形态）与 /qrc?cid=<hash>（渠道管理页复制的链接）。 */
+function isChannelId(x){return /^[0-9a-f]{64}$/.test(x||'');}
+var channelNotes={}; /* 渠道 key → 备注，供页头徽章显示可读名 */
+channelNotes=${chNotesJson};
 var statsMap={};
+var qs=new URLSearchParams(location.search);
+var cid=qs.get('cid')||'';
 var owner=localStorage.getItem('foogle_qr_owner');
 var seg=location.pathname.split('/');
-if(seg[1]==='qrc'&&PRESETS.indexOf(seg[2]||'')>=0){owner=seg[2];localStorage.setItem('foogle_qr_owner',owner);}
+if(isChannelId(cid)){owner=cid;localStorage.setItem('foogle_qr_owner',owner);}
+else if(seg[1]==='qrc'&&(PRESETS.indexOf(seg[2]||'')>=0||isChannelId(seg[2]))){owner=seg[2];localStorage.setItem('foogle_qr_owner',owner);}
+if(isChannelId(cid)&&PRESETS.indexOf(cid)<0)PRESETS.push(cid);
+else if(seg[1]==='qrc'&&isChannelId(seg[2]||'')&&PRESETS.indexOf(seg[2])<0)PRESETS.push(seg[2]);
+/* 已建渠道全部进身份列表——操作员可直接点选切换，不必各自带链接 */
+Object.keys(channelNotes).forEach(function(k){if(PRESETS.indexOf(k)<0)PRESETS.push(k);});
 if(!owner){owner='op-'+Math.random().toString(36).slice(2,10);localStorage.setItem('foogle_qr_owner',owner);}
 function setOwner(o){if(o===owner)return;owner=o;localStorage.setItem('foogle_qr_owner',o);renderOwner();poll();}
+function chLabel(o){return isChannelId(o)?('渠道·'+(channelNotes[o]||o.slice(0,8)+'…')):o;}
 function renderOwner(){
   var w=document.getElementById('who');w.innerHTML='';
   PRESETS.forEach(function(o){
     var on=o===owner;
     var n=Number(statsMap[o]||0);
-    var b=h('span','padding:2px 12px;border-radius:11px;cursor:pointer;font-size:12px;border:1px solid '+(on?'#58a6ff':'#30363d')+';color:'+(on?'#58a6ff':'#8b949e')+';background:'+(on?'rgba(88,166,255,.12)':'transparent'),o+(n>0?' <b style="font-weight:700">'+n+'</b>':''));
+    var label=chLabel(o);
+    var b=h('span','padding:2px 12px;border-radius:11px;cursor:pointer;font-size:12px;border:1px solid '+(on?'#58a6ff':'#30363d')+';color:'+(on?'#58a6ff':'#8b949e')+';background:'+(on?'rgba(88,166,255,.12)':'transparent'),label+(n>0?' <b style="font-weight:700">'+n+'</b>':''));
+    if(isChannelId(o))b.title=o;
     b.onclick=function(){setOwner(o)};
     w.appendChild(b);
   });
@@ -1567,7 +1602,7 @@ function transientOn(it){return it.refreshRequested||it.state==='manual_checking
 function schedule(ms){if(transTimer)clearTimeout(transTimer);transTimer=setTimeout(function(){transTimer=null;poll();},ms);}
 function poll(){
   if(document.hidden){schedule(IDLE_MS);return;}
-  fetch('/api/qr-queue?owner='+encodeURIComponent(owner),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+  fetch('/api/qr-queue?owner='+encodeURIComponent(owner)+(isChannelId(owner)?'&cid='+encodeURIComponent(owner):''),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
     if(d.ok){
       serverNow=d.serverTime;localAt=Date.now();statsMap=d.stats||{};renderOwner();render(d.items||[],d.sessions||[]);renderDone();renderAccs(d.candidates||[]);renewMine();
       if((d.items||[]).some(transientOn)){
@@ -2899,6 +2934,31 @@ setInterval(renewMine,30000); poll();
       const { roxyProbe } = await import('./roxy.js');
       const r = await roxyProbe({ baseUrl: body.baseUrl, apiKey: body.apiKey });
       return sendJson(res, 200, { ok: r.ok !== false, ...r });
+    }
+
+    /* ---------------- 渠道管理（2026-12-14）：扫码外协方 ---------------- */
+    // 总览 + 渠道列表（统计由 qrSessions 实时聚合，见 store.js#listChannels）
+    if (method === 'GET' && p === '/api/channels') {
+      return sendJson(res, 200, { ok: true, overview: channelOverview(), channels: listChannels() });
+    }
+    if (method === 'POST' && p === '/api/channels') {
+      const body = await readBody(req);
+      const r = await createChannel({ note: String(body.note || '').slice(0, 200) });
+      if (r.error) return sendJson(res, 400, { ok: false, error: r.error });
+      logger.info(`新建渠道 ${r.channel.key.slice(0, 12)}…${r.channel.note ? ` (${r.channel.note})` : ''}`);
+      return sendJson(res, 200, { ok: true, channel: r.channel, overview: channelOverview() });
+    }
+    const mChannel = p.match(/^\/api\/channels\/([0-9a-f]{64})$/);
+    if (mChannel && method === 'PATCH') {
+      const body = await readBody(req);
+      const c = await updateChannelNote(mChannel[1], body.note);
+      if (!c) return sendJson(res, 404, { ok: false, error: '渠道不存在' });
+      return sendJson(res, 200, { ok: true, channel: c, overview: channelOverview() });
+    }
+    if (mChannel && method === 'DELETE') {
+      const removed = await removeChannel(mChannel[1]);
+      if (!removed) return sendJson(res, 404, { ok: false, error: '渠道不存在' });
+      return sendJson(res, 200, { ok: true, overview: channelOverview() });
     }
 
     /* ---------------- 账号推送（2026-12-14）：凭证推到外部号池 ---------------- */
