@@ -4,6 +4,18 @@ import { config, abs } from './config.js';
 import { readJson, writeJsonAtomic, createMutex, safeName, ensureDir } from './util/fsx.js';
 import { bus, logger } from './util/log.js';
 import { parseProxy, maskProxy } from './proxy.js';
+import {
+  USER_ROLES,
+  ROLE_LABEL,
+  makeUserId,
+  isValidUserId,
+  makePassword,
+  hashPassword,
+  verifyPassword,
+  makeSessionToken,
+  isValidSessionToken,
+  SESSION_TTL_MS
+} from './auth.js';
 
 /* 测试可用 GUGUGAGA_DB / DATA_DIR 指向临时库，避免碰 data/db.json */
 const dbPath = () => {
@@ -1865,7 +1877,23 @@ export function listChannels() {
   const cs = Object.values(channelsMap(d)).map(channelOut);
   cs.sort((a, b) => a.createdAt - b.createdAt || a.key.localeCompare(b.key));
   const stat = channelStatsOf(d);
-  return cs.map((c) => ({ ...c, ...(stat[c.key] || { total: 0, today: 0, lastAt: 0, accounts: 0 }) }));
+  return cs.map((c) => {
+    const legacy = stat[c.key] || { total: 0, today: 0, lastAt: 0, accounts: 0 };
+    return { ...c, total: legacy.total, today: legacy.today, lastAt: legacy.lastAt, accounts: legacy.accounts };
+  });
+}
+
+/** 渠道服务列表（面向渠道页/账号页统一口径）。
+ *  渠道 = role=channel 的系统账号；统计来自 channelStatsOf（按账号 id 聚合）。
+ *  legacy db.channels 键已作废，不出现在此列表。 */
+export function listChannelUsers() {
+  const d = db();
+  const stat = channelStatsOf(d);
+  const out = Object.values(usersMap(d))
+    .filter((u) => u.role === 'channel')
+    .map((u) => ({ ...userOut(u), ...(stat[u.id] || { total: 0, today: 0, lastAt: 0, accounts: 0 }) }));
+  out.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  return out;
 }
 
 /** 单渠道（含统计）；不存在返回 null */
@@ -2013,25 +2041,27 @@ function startOfToday() {
   return t.getTime();
 }
 
-/** 按渠道聚合扫码会话：total / today / lastAt + accounts（绑定账号数）。
- *  扫码数口径 = qrSessions.owner 精确等于渠道 key 且**复核通过**（confirmed）——
+/** 按渠道账号聚合扫码会话：total / today / lastAt + accounts（名下账号数）。
+ *  扫码数口径 = qrSessions.owner 精确等于渠道账号 id 且**复核通过**（confirmed）——
  *  谁是扫码人就算谁的，账号事后绑定不给渠道补记历史（防追溯虚增）。
- *  账号数口径 = acc.channelId 精确等于渠道 key（账号级绑定事实）。
- *  扫码等待/失败/终止不算「扫码数」——与扫码台徽章计数同口径（复核通过才记账）。 */
+ *  legacy 渠道 key（db.channels 旧数据）已作废（2026-12-14 用户裁决），
+ *  这里只统计 role=channel 的系统账号。 */
 function channelStatsOf(d) {
-  const keys = Object.keys(channelsMap(d));
-  if (!keys.length) return {};
-  const set = new Set(keys);
+  const users = Object.values(usersMap(d)).filter((u) => u.role === 'channel');
   const today = startOfToday();
   const out = {};
-  for (const k of keys) out[k] = { total: 0, today: 0, lastAt: 0, accounts: 0 };
+  for (const u of users) out[u.id] = { total: 0, today: 0, lastAt: 0, accounts: 0 };
+  /* 旧 db.channels 键（已作废，仅为老库/旧测试保留统计口径，新数据不再写入） */
+  for (const k of Object.keys(channelsMap(d))) if (!out[k]) out[k] = { total: 0, today: 0, lastAt: 0, accounts: 0 };
   for (const acc of Object.values(d.accounts || {})) {
-    const b = String(acc?.channelId || '');
+    const b = String(acc?.channelUserId || '');
     if (out[b]) out[b].accounts++;
+    const legacy = String(acc?.channelId || '');
+    if (!b && out[legacy]) out[legacy].accounts++;
   }
   for (const s of qrSessionsArr(d)) {
     const o = String(s.owner || '');
-    if (!set.has(o)) continue;
+    if (!out[o]) continue;
     if (s.status !== 'confirmed' || closeOnlyCredit(s)) continue;
     const e = out[o];
     e.total++;
@@ -2042,26 +2072,324 @@ function channelStatsOf(d) {
   return out;
 }
 
-/** 渠道总览统计：渠道数、今日扫码数、累计扫码数、今日活跃渠道数、绑定账号数、未绑定账号数 */
+/** 渠道总览统计：渠道账号数、今日扫码数、累计扫码数、今日活跃渠道数、名下账号数、未绑定账号数 */
 export function channelOverview() {
   const d = db();
-  const cs = Object.values(channelsMap(d));
+  const users = Object.values(usersMap(d)).filter((u) => u.role === 'channel');
   const stat = channelStatsOf(d);
   let today = 0;
   let total = 0;
   let activeToday = 0;
   let accounts = 0;
-  for (const c of cs) {
-    const e = stat[c.key] || {};
+  for (const u of users) {
+    const e = stat[u.id] || {};
     today += Number(e.today || 0);
     total += Number(e.total || 0);
     accounts += Number(e.accounts || 0);
     if (Number(e.today || 0) > 0) activeToday++;
   }
-  /* 公共池：没绑渠道的账号数——渠道页也能看到它们（谁先操作归谁） */
+  /* 公共池：没归属任何渠道账号的 Google 账号数 */
   const all = Object.values(d.accounts || {});
-  const unbound = all.filter((a) => !String(a?.channelId || '')).length;
-  return { channels: cs.length, today, total, activeToday, accounts, unbound };
+  const unbound = all.filter((a) => !String(a?.channelUserId || a?.channelId || '')).length;
+  return { channels: users.length, today, total, activeToday, accounts, unbound };
+}
+
+/* ================================================================== *
+ * 系统账号（登录体系，2026-12-14 用户裁决）
+ * ------------------------------------------------------------------
+ * db.users   = { <userId>: {id,email,role,passwordHash,createdAt,updatedAt,createdBy,disabled} }
+ * db.sessions= { <token>: {userId,createdAt,expiresAt,ua} }
+ *
+ * 与 channels/qrStats 一样**不进迁移**（懒初始化），否则老库/测试夹具一读就
+ * 触发迁移落盘，踩「dryRun 不写库」契约。
+ *
+ * 账号 id = 16 位字母数字（src/auth.js#makeUserId），登录名 = 邮箱，
+ * 密码只在创建/重置时生成一次明文返回给管理员，库里只留 scrypt 哈希。
+ * ================================================================== */
+
+function usersMap(d) {
+  d.users = d.users && typeof d.users === 'object' && !Array.isArray(d.users) ? d.users : {};
+  return d.users;
+}
+
+function sessionsMap(d) {
+  d.sessions = d.sessions && typeof d.sessions === 'object' && !Array.isArray(d.sessions) ? d.sessions : {};
+  return d.sessions;
+}
+
+function userOut(u) {
+  return {
+    id: u.id,
+    email: u.email || '',
+    role: u.role,
+    roleLabel: ROLE_LABEL[u.role] || u.role,
+    disabled: Boolean(u.disabled),
+    createdAt: Number(u.createdAt || 0),
+    updatedAt: Number(u.updatedAt || 0),
+    createdBy: u.createdBy || '',
+    lastLoginAt: Number(u.lastLoginAt || 0)
+  };
+}
+
+const normEmail = (v) => String(v == null ? '' : v).trim().toLowerCase();
+
+export function isValidUserEmail(email) {
+  const e = normEmail(email);
+  return e.length >= 3 && e.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+}
+
+/** 用户列表（不含哈希）。不带 role 过滤时返回全部。 */
+export function listUsers({ role = '' } = {}) {
+  const d = db();
+  const out = Object.values(usersMap(d)).map(userOut);
+  out.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  return role ? out.filter((u) => u.role === role) : out;
+}
+
+export function getUser(id) {
+  const u = usersMap(db())[String(id || '')];
+  return u ? userOut(u) : null;
+}
+
+export function getUserByEmail(email) {
+  const e = normEmail(email);
+  if (!e) return null;
+  const u = Object.values(usersMap(db())).find((x) => x.email === e);
+  return u ? userOut(u) : null;
+}
+
+export function countUsers() {
+  return Object.keys(usersMap(db())).length;
+}
+
+/**
+ * 建账号：id 自动生成（16 位），密码随机生成并回传一次。
+ * 校验：邮箱唯一、角色合法、角色创建者权限由 server 层判定（这里只做格式）。
+ * @returns {Promise<{user?:object,password?:string,error?:string}>}
+ */
+export async function createUser({ email = '', role = 'channel', createdBy = '', password = '' } = {}) {
+  let out = null;
+  let error = '';
+  let plain = '';
+  await lock(async () => {
+    const d = db();
+    const m = usersMap(d);
+    const em = normEmail(email);
+    if (!isValidUserEmail(em)) {
+      error = '邮箱格式不合法';
+      return;
+    }
+    if (Object.values(m).some((u) => u.email === em)) {
+      error = '该邮箱已存在账号';
+      return;
+    }
+    if (!USER_ROLES.includes(role)) {
+      error = '角色不合法';
+      return;
+    }
+    let id;
+    do { id = makeUserId(); } while (m[id] || d.accounts?.[id]);
+    plain = String(password || '').trim() || makePassword();
+    if (plain.length < 8) {
+      error = '密码至少 8 位';
+      return;
+    }
+    const now = Date.now();
+    m[id] = {
+      id,
+      email: em,
+      role,
+      passwordHash: hashPassword(plain),
+      disabled: false,
+      createdAt: now,
+      updatedAt: now,
+      createdBy: String(createdBy || ''),
+      lastLoginAt: 0
+    };
+    persist(d);
+    out = userOut(m[id]);
+  });
+  return { user: out, password: out ? plain : '', error };
+}
+
+/** 改角色（超管专属，调用方判定权限） */
+export async function setUserRole(id, role) {
+  if (!USER_ROLES.includes(role)) return null;
+  let out = null;
+  await lock(async () => {
+    const d = db();
+    const u = usersMap(d)[String(id || '')];
+    if (!u) return;
+    if (u.role === role) { out = userOut(u); return; }
+    u.role = role;
+    u.updatedAt = Date.now();
+    persist(d);
+    out = userOut(u);
+  });
+  return out;
+}
+
+/** 重置/修改密码；返回新密码（调用方一次展示）。 */
+export async function setUserPassword(id, password = '') {
+  let out = null;
+  let error = '';
+  let plain = '';
+  await lock(async () => {
+    const d = db();
+    const u = usersMap(d)[String(id || '')];
+    if (!u) { error = '账号不存在'; return; }
+    plain = String(password || '').trim() || makePassword();
+    if (plain.length < 8) { error = '密码至少 8 位'; return; }
+    u.passwordHash = hashPassword(plain);
+    u.updatedAt = Date.now();
+    /* 改密即踢下线：旧会话全部失效（本人被管理员重置时避免旧标签页继续可用） */
+    const ss = sessionsMap(d);
+    for (const [tok, s] of Object.entries(ss)) if (s.userId === u.id) delete ss[tok];
+    persist(d);
+    out = userOut(u);
+  });
+  return { user: out, password: out ? plain : '', error };
+}
+
+export async function removeUser(id) {
+  let removed = false;
+  await lock(async () => {
+    const d = db();
+    const m = usersMap(d);
+    const k = String(id || '');
+    if (!m[k]) return;
+    delete m[k];
+    const ss = sessionsMap(d);
+    for (const [tok, s] of Object.entries(ss)) if (s.userId === k) delete ss[tok];
+    /* 渠道账号被删 → 名下账号解绑回公共池（不留悬空 channelUserId） */
+    for (const acc of Object.values(d.accounts || {})) {
+      if (String(acc?.channelUserId || '') === k) {
+        acc.channelUserId = '';
+        acc.channelId = '';
+        acc.channelBoundAt = 0;
+        acc.updatedAt = Date.now();
+      }
+    }
+    persist(d);
+    removed = true;
+  });
+  return removed;
+}
+
+/* ---------------- 会话（Cookie 令牌 → userId） ---------------- */
+
+export async function createSession(userId, { ua = '', ttlMs = SESSION_TTL_MS } = {}) {
+  let token = '';
+  await lock(async () => {
+    const d = db();
+    const u = usersMap(d)[String(userId || '')];
+    if (!u || u.disabled) return;
+    const ss = sessionsMap(d);
+    /* 顺手清理过期会话，避免 sessions 无限增长 */
+    const now = Date.now();
+    for (const [tok, s] of Object.entries(ss)) if (!(Number(s.expiresAt) > now)) delete ss[tok];
+    do { token = makeSessionToken(); } while (ss[token]);
+    ss[token] = { userId: u.id, createdAt: now, expiresAt: now + ttlMs, ua: String(ua || '').slice(0, 200) };
+    u.lastLoginAt = now;
+    persist(d);
+  });
+  return token;
+}
+
+/** 解析会话 → 用户（含 passwordHash 的原始记录不带出，只给视图）。无效/过期/停用返回 null。 */
+export function userForToken(token) {
+  if (!isValidSessionToken(token)) return null;
+  const d = db();
+  const s = sessionsMap(d)[token];
+  if (!s) return null;
+  if (!(Number(s.expiresAt) > Date.now())) return null;
+  const u = usersMap(d)[s.userId];
+  if (!u || u.disabled) return null;
+  return userOut(u);
+}
+
+export async function destroySession(token) {
+  if (!isValidSessionToken(token)) return false;
+  let ok = false;
+  await lock(async () => {
+    const d = db();
+    const ss = sessionsMap(d);
+    if (ss[token]) { delete ss[token]; persist(d); ok = true; }
+  });
+  return ok;
+}
+
+/** 校验邮箱+密码；成功返回用户视图，失败 null。停用账号一律拒绝。 */
+export function authenticate(email, password) {
+  const d = db();
+  const em = normEmail(email);
+  if (!em || !password) return null;
+  const u = Object.values(usersMap(d)).find((x) => x.email === em);
+  if (!u || u.disabled) return null;
+  if (!verifyPassword(password, u.passwordHash)) return null;
+  return userOut(u);
+}
+
+/**
+ * 首个超管自举（启动时调用）：库里有任何账号就什么都不做。
+ * 密码随机生成，只写日志一次（用户裁决：启动自动建 + 日志打印密码）。
+ * @returns {Promise<{user:object,password:string}|null>}
+ */
+export async function ensureBootstrapAdmin() {
+  if (countUsers() > 0) return null;
+  const email = normEmail(process.env.FOOGLE_ADMIN_EMAIL || 'admin@foogle.local');
+  const password = String(process.env.FOOGLE_ADMIN_PASSWORD || '').trim() || makePassword();
+  const r = await createUser({ email, role: 'super', createdBy: 'bootstrap', password });
+  if (!r.user) return null;
+  return { user: r.user, password: r.password };
+}
+
+/* ---------------- 系统账号 ↔ Google 账号的归属（渠道维度） ---------------- */
+
+/** 把 Google 账号绑给某渠道账号：先到先得，已绑其它渠道不抢；未绑定（公共池）谁先操作归谁。
+ *  同时写 channelUserId（账号体系关联键）与旧 channelId（兼容列/历史数据）。 */
+export async function bindAccountToChannelUser(accountId, userId) {
+  const uid = String(userId || '');
+  if (!isValidUserId(uid)) return null;
+  let out = null;
+  await lock(async () => {
+    const d = db();
+    const u = usersMap(d)[uid];
+    const acc = d.accounts?.[accountId];
+    if (!acc || !u || u.role !== 'channel') return;
+    if (acc.channelUserId || acc.channelId) { out = acc; return; }
+    acc.channelUserId = uid;
+    acc.channelId = uid; // 兼容旧读侧字段：渠道归属现在就是渠道账号 id
+    acc.channelBoundAt = Date.now();
+    acc.updatedAt = Date.now();
+    persist(d);
+    out = acc;
+  });
+  if (out) bus.emit('account', out);
+  return out;
+}
+
+/** Google 账号对某渠道账号是否可见：渠道账号 = 未绑定（公共池）或已绑定本人。
+ *  非渠道账号（超管/管理员/未登录）= 全可见。 */
+export function channelUserCanSeeAccount(acc, user) {
+  if (!user || user.role !== 'channel') return true;
+  const bound = String(acc?.channelUserId || acc?.channelId || '');
+  return !bound || bound === user.id;
+}
+
+/** 扫码记录对渠道账号是否可见：账号已归本人 → 是；未绑定账号 → 只看本人扫的。 */
+export function channelUserSessionVisible(session, acc, user) {
+  if (!user || user.role !== 'channel') return true;
+  const bound = String(acc?.channelUserId || acc?.channelId || '');
+  if (bound === user.id) return true;
+  if (bound) return false;
+  return String(session?.owner || '') === user.id;
+}
+
+/** 渠道账号列表 + 每人名下账号数/扫码数（渠道页与扫码台共用）。
+ *  旧 db.channels 键已作废（2026-12-14 用户裁决），这里只列 role=channel 的系统账号。 */
+export function channelUserStats() {
+  return channelStatsOf(db());
 }
 
 /* ---------------- QR 扫码会话（2026-12-14 ScanSession 化） ----------------

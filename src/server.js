@@ -31,10 +31,18 @@ import {
   bindProxyToAccount,
   sessionKeyOf
 , getPoolContainer, effectiveProxyOf, deadReasonOf, isDeadAccount, agyUnlockedOf, qrStatsSnapshot, softRemoveAccounts, restoreAccounts, markAccountsExternal,
-  listChannels, getChannel, createChannel, updateChannelNote, removeChannel, channelOverview, channelKeys,
-  bindAccountChannel, channelAccountVisible, channelSessionVisible,
+  channelOverview,
   qrSessionActive, qrSessionClaim, qrSessionRelease, qrSessionVerifying, qrSessionResolve, qrSessionList, qrSessionEnsure } from './store.js';
 import { runner, ACTIONS, QR_REFRESH_LIMIT, QR_REFRESH_INTERVAL_MS } from './runner.js';
+import {
+  listUsers, getUser, getUserByEmail, countUsers, createUser, setUserRole, setUserPassword, removeUser,
+  authenticate, createSession, userForToken, destroySession, ensureBootstrapAdmin,
+  bindAccountToChannelUser, channelUserCanSeeAccount, channelUserSessionVisible,
+  channelUserStats, listChannelUsers
+} from './store.js';
+import {
+  USER_ROLES, ROLE_LABEL, can, readCookie, sessionCookie, clearSessionCookie, SESSION_COOKIE, makePassword
+} from './auth.js';
 import { fingerprintFor, fingerprintSummary, chromeMajor } from './fingerprint.js';
 import { parseProxy, checkProxy, checkProxyGeo, maskProxy } from './proxy.js';
 import { describe as describeTotp, secretFromUri } from './totp.js';
@@ -79,7 +87,51 @@ function sendJson(res, code, obj) {
   res.end(body);
 }
 
-function readBody(req, limit = 8 * 1024 * 1024) {
+const loginPageHtml = () => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 · foogle</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+    background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+  .box{width:340px;padding:26px 24px;background:#161b22;border:1px solid #30363d;border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.4)}
+  h1{margin:0 0 4px;font-size:19px;display:flex;align-items:center;gap:9px}
+  .logo{width:26px;height:26px;border-radius:7px;background:#238636;color:#fff;display:flex;
+    align-items:center;justify-content:center;font-size:14px;font-weight:700}
+  p{margin:0 0 18px;color:#8b949e;font-size:12px}
+  label{display:block;font-size:12px;color:#8b949e;margin:12px 0 5px}
+  input{width:100%;padding:9px 11px;border-radius:8px;border:1px solid #30363d;background:#0d1117;
+    color:#e6edf3;font-size:13px;outline:none}
+  input:focus{border-color:#58a6ff}
+  button{width:100%;margin-top:18px;padding:10px;border:0;border-radius:8px;background:#238636;
+    color:#fff;font-size:13px;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.6;cursor:default}
+  .err{margin-top:12px;color:#f85149;font-size:12px;min-height:16px}
+</style>
+<form class="box" id="f">
+  <h1><span class="logo">F</span>Foogle 登录</h1>
+  <p>账号由后台管理员创建，不开放注册</p>
+  <label for="email">邮箱</label>
+  <input id="email" type="email" autocomplete="username" autofocus required>
+  <label for="password">密码</label>
+  <input id="password" type="password" autocomplete="current-password" required>
+  <button id="go" type="submit">登录</button>
+  <div class="err" id="err"></div>
+</form>
+<script>
+const f=document.getElementById('f'),err=document.getElementById('err'),go=document.getElementById('go');
+f.onsubmit=async(e)=>{
+  e.preventDefault();err.textContent='';go.disabled=true;
+  try{
+    const r=await fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({email:document.getElementById('email').value.trim(),password:document.getElementById('password').value})});
+    const j=await r.json().catch(()=>({}));
+    if(!j.ok){err.textContent=j.error||'登录失败';go.disabled=false;return;}
+    location.href=j.redirect||'/';
+  }catch(ex){err.textContent='网络错误，请重试';go.disabled=false;}
+};
+</script>`;
+
+const readBody = (req, limit = 8 * 1024 * 1024) => {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -275,9 +327,11 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     parentId: acc.parentId || '',
     parentEmail,
     poolContainerId: acc.poolContainerId || '', // 池容器归属（2026-12-07 池化）
-    /* 渠道归属（2026-12-14 操作即绑定）：空 = 未绑定（公共池，所有渠道页可见）。
-       绑定后该账号只出现在所属渠道的扫码台与渠道列表统计里。 */
-    channelId: acc.channelId || '',
+    /* 渠道归属（2026-12-14 操作即绑定，同日改制为系统账号 id）：
+       channelUserId = 所属渠道账号 id，空 = 未绑定（公共池，所有渠道账号可见）。
+       channelId 是改制前的旧字段，读侧继续兼容（两者语义相同，新写入只写 channelUserId）。 */
+    channelUserId: acc.channelUserId || acc.channelId || '',
+    channelId: acc.channelUserId || acc.channelId || '',
     channelBoundAt: Number(acc.channelBoundAt || 0),
     /* 外部使用标记（2026-12-14）：导出交付的号从系统视野抽走——专属「外部」视图才看得到 */
     external: Boolean(acc.external),
@@ -366,30 +420,58 @@ function qrClaimLive(accountId) {
   return { owner: s.owner, at: s.claimedAt };
 }
 
-/* 全站鉴权（2026-12-10 公网反代配套，用户裁决）：服务经 mhcloud 反代暴露公网，
-   除白名单（扫码台 /qrs 运行必需的最小集合，供无凭证操作员扫码用）外一律 HTTP Basic。
-   口令 = config.auth.password（settings.json）；未配置=不启用鉴权（本地开发零打扰）。
-   ⚠️ 绝不按来源 IP 豁免——经隧道/反代抵达的公网流量对端恰是本机回环/内网地址。 */
+/* ------------------------------------------------------------------ *
+ * 登录与权限（2026-12-14 用户裁决：系统账号体系取代 Basic 口令 + 扫码身份 + 渠道 key）
+ * ------------------------------------------------------------------
+ * - 全站登录：除 /login、静态资源、/api/auth/* 外都要求有效会话 Cookie。
+ * - 角色：super 超级管理员 / admin 管理员 / channel 渠道。
+ * - channel 角色只能进扫码台（/qrs、/qrc、/qr/:id）与「导入账号」；
+ *   访问其它控制台路径一律 302 到 /qrc（页面）或 403（API）。
+ * - 旧 config.auth.password 的 Basic 鉴权已废弃；保留兼容：若 settings.json 仍写着
+ *   口令且库中还没有任何账号，则用 ensureBootstrapAdmin 建超管时把该口令当作初始密码。
+ * ------------------------------------------------------------------ */
+
+/** 不需要登录即可访问的路径（登录页、静态资源、认证端点、健康检查）。 */
 const AUTH_PUBLIC = [
-  ['GET', /^\/qrs$/],
-  ['GET', /^\/qrc(\/[a-z0-9-]+)?$/], /* /qrc/<身份> 直达链接（12-11 身份选择） */
-  ['GET', /^\/api\/qr-queue$/],
-  ['GET', /^\/api\/accounts\/[0-9a-f]+\/qr\.png$/],
-  ['POST', /^\/api\/accounts\/[0-9a-f]+\/(qr-claim|qr-release|qr-refresh|qr-resolve)$/],
-  ['POST', /^\/api\/accounts\/[0-9a-f]+\/gcpunlock$/],
+  ['GET', /^\/login$/],
+  ['POST', /^\/api\/auth\/login$/],
+  ['POST', /^\/api\/auth\/logout$/],
+  ['GET', /^\/api\/auth\/me$/],
   ['GET', /^\/api\/health$/]
 ];
+/** 静态资源匿名可读：登录页要引 CSS；app.js 无密钥（真正数据都在 /api 后面）。 */
+const STATIC_PUBLIC = /^\/(?:style\.css|app\.js|container-workbench\.js|favicon\.ico)$/;
+
 function isPublicPath(method, p) {
-  return AUTH_PUBLIC.some(([m, re]) => m === method && re.test(p));
+  if (AUTH_PUBLIC.some(([m, re]) => m === method && re.test(p))) return true;
+  return method === 'GET' && STATIC_PUBLIC.test(p);
 }
-function authed(req) {
-  const pw = config.auth && config.auth.password;
-  if (!pw) return true;
-  const h = String(req.headers.authorization || '');
-  if (!h.startsWith('Basic ')) return false;
-  const dec = Buffer.from(h.slice(6), 'base64').toString('utf8');
-  const i = dec.indexOf(':');
-  return i >= 0 && dec.slice(i + 1) === pw;
+
+/** 从 Cookie 解析当前登录用户；无会话返回 null。 */
+function currentUser(req) {
+  return userForToken(readCookie(req, SESSION_COOKIE));
+}
+
+/** 渠道角色可达的路径：扫码台与导入。其余一律挡。 */
+function channelAllowed(method, p) {
+  if (method === 'GET' && (/^\/(?:qrs|qrc(?:\/[^/]+)?|qr\/[^/]+)$/.test(p))) return true;
+  if (p === '/api/qr-queue' && method === 'GET') return true;
+  if (/^\/api\/accounts\/[^/]+\/(?:qr\.png|qr-status|qr-claim|qr-release|qr-refresh|qr-resolve|gcpunlock)$/.test(p)) return true;
+  if (p === '/api/accounts/import' && method === 'POST') return true;
+  if (p === '/api/auth/me' || p === '/api/auth/logout') return true;
+  if (p === '/api/channels/mine' && method === 'GET') return true;
+  if (/^\/api\/accounts\/[0-9a-f]+$/.test(p) && method === 'GET') return true; // 抽屉详情（只读自己的号）
+  return false;
+}
+
+/** 管理员不能做的写操作（与超级管理员的唯一差别之外的部分在 /api/users 里判定）。 */
+const ADMIN_DENIED = [
+  ['POST', /^\/api\/stop-all$/],
+  ['POST', /^\/api\/shutdown$/]
+];
+
+function isHtmlNav(req) {
+  return String(req.headers.accept || '').includes('text/html') && req.method === 'GET';
 }
 
 /* ------------------------------------------------------------------ *
@@ -401,14 +483,72 @@ const server = http.createServer(async (req, res) => {
   const method = req.method.toUpperCase();
 
   try {
-    /* ---------------- 鉴权门：白名单外一律 Basic（先于静态/路由分发） ---------------- */
-    if (!isPublicPath(method, p) && !authed(req)) {
-      res.writeHead(401, {
-        'www-authenticate': 'Basic realm="foogle", charset="UTF-8"',
-        'content-type': 'text/plain; charset=utf-8'
+    /* ---------------- 登录门：除登录页/静态资源/认证端点外都要求会话 Cookie ---------------- */
+    req.user = currentUser(req);
+    if (!isPublicPath(method, p)) {
+      if (!req.user) {
+        if (isHtmlNav(req)) {
+          res.writeHead(302, { location: '/login', 'cache-control': 'no-store' });
+          res.end();
+          return;
+        }
+        return sendJson(res, 401, { ok: false, error: '未登录', needLogin: true });
+      }
+      /* 渠道角色：只放行扫码台与导入，其余页面 302 到 /qrs、API 403 */
+      if (req.user.role === 'channel' && !channelAllowed(method, p)) {
+        if (isHtmlNav(req)) {
+          res.writeHead(302, { location: '/qrs', 'cache-control': 'no-store' });
+          res.end();
+          return;
+        }
+        return sendJson(res, 403, { ok: false, error: '渠道账号只能访问扫码台' });
+      }
+      /* 管理员不能停服/关站（运维级操作留给超级管理员） */
+      if (req.user.role === 'admin' && ADMIN_DENIED.some(([m, re]) => m === method && re.test(p))) {
+        return sendJson(res, 403, { ok: false, error: '管理员无权执行该操作' });
+      }
+    }
+
+    /* ---------------- 登录页 ---------------- */
+    if (method === 'GET' && p === '/login') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(loginPageHtml());
+    }
+
+    /* ---------------- 认证端点 ---------------- */
+    if (method === 'POST' && p === '/api/auth/login') {
+      const body = await readBody(req).catch(() => ({}));
+      const email = String(body.email || '').trim();
+      const password = String(body.password || '');
+      const user = authenticate(email, password);
+      if (!user) return sendJson(res, 401, { ok: false, error: '邮箱或密码不正确' });
+      const token = await createSession(user.id, { ua: String(req.headers['user-agent'] || '') });
+      res.setHeader('set-cookie', sessionCookie(token, { secure: false }));
+      return sendJson(res, 200, { ok: true, user, redirect: user.role === 'channel' ? '/qrs' : '/' });
+    }
+    if (method === 'POST' && p === '/api/auth/logout') {
+      await destroySession(readCookie(req, SESSION_COOKIE));
+      res.setHeader('set-cookie', clearSessionCookie());
+      return sendJson(res, 200, { ok: true });
+    }
+    if (method === 'GET' && p === '/api/auth/me') {
+      if (!req.user) return sendJson(res, 200, { ok: true, user: null });
+      return sendJson(res, 200, {
+        ok: true,
+        user: req.user,
+        caps: {
+          console: can(req.user, 'console'),
+          scan: can(req.user, 'scan'),
+          usersRead: can(req.user, 'users.read'),
+          usersCreateSuper: can(req.user, 'users.create.super'),
+          usersCreateAdmin: can(req.user, 'users.create.admin'),
+          usersCreateChannel: can(req.user, 'users.create.channel'),
+          usersRoleChange: can(req.user, 'users.role.change'),
+          usersDelete: can(req.user, 'users.delete'),
+          usersPasswordChange: can(req.user, 'users.password.change'),
+          accountsImport: can(req.user, 'accounts.import')
+        }
       });
-      res.end('401 Unauthorized\n');
-      return;
     }
 
     /* ---------------- 静态资源（public 目录下任意文件） ---------------- */
@@ -625,6 +765,15 @@ const server = http.createServer(async (req, res) => {
         if (autoImportJobs) logger.info(`导入流水线：${autoImportJobs} 个新号自动入队 批次分阶段链 登录→授权→解锁GCP`);
       }
       // 导入不筛号：用户自证导入的都是活号；运行中撞人机会被 markScreenFromLogin 判死。
+      /* 渠道账号导入的号自动归本人（2026-12-14 用户裁决：导入即归属）。
+         只作用于本次新增（action=added）；updated 是存量重导，不抢已有归属。 */
+      if (!dryRun && req.user.role === 'channel' && result.added > 0) {
+        for (const i of result.items || []) {
+          if (i.action !== 'added') continue;
+          const acc = getAccount(idForEmail(i.email));
+          if (acc) await bindAccountToChannelUser(acc.id, req.user.id).catch(() => null);
+        }
+      }
       return sendJson(res, 200, { ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childStorage, autoImportJobs });
     }
 
@@ -1184,7 +1333,8 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const reqProbe = acc.agy?.requestProbe || {};
-      const me = url.searchParams.get('owner') || '';
+      /* 认领归属：会话 owner 就是登录账号 id（2026-12-14 改制，不再读 ?owner=） */
+      const me = req.user.id;
       const claim = qrClaimLive(acc.id);
       return sendJson(res, 200, {
         ok: true,
@@ -1215,14 +1365,12 @@ const server = http.createServer(async (req, res) => {
        /qrs 扫码台轮询这里；`?cid=<渠道key>` 时**整页收窄到该渠道**：
        队列卡片 / 扫码记录 / 待解锁账号三者都只显示「未绑定或已绑定本渠道」的账号。 */
     if (method === 'GET' && p === '/api/qr-queue') {
-      const me = url.searchParams.get('owner') || '';
-      const cid = url.searchParams.get('cid') || '';
-      /* 渠道必须存在才算生效（删掉的渠道 key 不能把页面清空） */
-      const ch = cid ? getChannel(cid) : null;
-      const scopeCid = ch ? cid : '';
-      // 扫码台各区按账号当前角色统一过滤，母号不展示，也不在轮询时补建会话。
-      // 带 cid 时再叠一层渠道可见性：已绑定其它渠道的账号不出现在本渠道页。
-      const accounts = listAccounts().filter(a => a.role !== 'master' && channelAccountVisible(a, scopeCid));
+      /* 2026-12-14 改制：作用域由**登录账号**决定，不再信任 URL 参数。
+         owner = 当前登录账号 id（扫码归属/认领人一律以会话为准）；
+         渠道角色 → 只看「未绑定或已绑定本人」的号；超管/管理员 → 全量。 */
+      const me = req.user.id;
+      const channelUser = req.user.role === 'channel' ? req.user : null;
+      const accounts = listAccounts().filter(a => a.role !== 'master' && channelUserCanSeeAccount(a, channelUser));
       const visibleIds = new Set(accounts.map(a => a.id));
       const seen = new Set();
       const items = [];
@@ -1256,7 +1404,7 @@ const server = http.createServer(async (req, res) => {
           claimedByMe: Boolean(claim && claim.owner === me),
           claimedBy: claim ? claim.owner : '',
           claimAgoMs: claim ? Date.now() - claim.at : 0,
-          channelId: accRow?.channelId || ''
+          channelUserId: accRow?.channelUserId || ''
         });
       };
       for (const e of runner.qrQueueList()) pushItem(e.accountId, e.at, e.email, e.shell);
@@ -1294,50 +1442,49 @@ const server = http.createServer(async (req, res) => {
           authorized: Boolean(agy.refreshToken),
           probeError: agy.requestProbe?.error || agy.requestProbe?.detail || '',
           busy: busyIds.has(a.id),
-          channelId: a.channelId || ''
+          channelUserId: a.channelUserId || ''
         });
       }
       candidates.sort((a, b) => String(a.email).localeCompare(String(b.email)));
-      /* 身份扫码统计（counts 按认领身份累计）+ sessions=扫码会话流水（ScanSession：
-         每张码一条 产码→认领→复核→判决，扫码台明细表与卡片时间线都读它）。 */
+      /* 身份扫码统计（counts 按账号 id 累计）+ sessions=扫码会话流水。
+         渠道角色：记录跟账号走——账号已归本人 → 全部记录可见；未绑定账号 → 只看本人扫的。 */
       const qs = qrStatsSnapshot();
-      // 先过滤再截取，避免母号记录挤掉其他账号的最近会话。
-      const sessions = qrSessionList(Infinity).filter(s => visibleIds.has(s.accountId)).slice(0, 40);
-      /* 渠道视图（/qrc?cid=<key>）：记录跟账号走——
-         账号已绑定本渠道 → 它的全部扫码记录都归本渠道（含加入渠道前扫的，
-         因为账号归属是账号级事实）；账号未绑定 → 只显示扫它的那个渠道的记录。
-         没带 cid 时退回全局（旧行为不变）。渠道必须存在，否则 cid 视为无效。 */
-      let viewSessions = sessions;
+      let viewSessions = qrSessionList(Infinity).filter(s => visibleIds.has(s.accountId)).slice(0, 40);
       let stats = qs.counts;
       let channel = null;
-      if (scopeCid) {
-        channel = ch;
+      if (channelUser) {
+        const stat = channelUserStats()[me] || {};
+        channel = { id: me, email: req.user.email, total: stat.total || 0, today: stat.today || 0, accounts: stat.accounts || 0 };
         viewSessions = qrSessionList(Infinity)
           .filter((s) => {
             const acc = getAccount(s.accountId);
-            return acc && acc.role !== 'master' && channelSessionVisible(s, acc, scopeCid);
+            return acc && acc.role !== 'master' && channelUserSessionVisible(s, acc, channelUser);
           })
           .slice(0, 40);
-        stats = { [scopeCid]: channel.total };
+        stats = { [me]: channel.total };
       }
       return sendJson(res, 200, {
         ok: true, items, serverTime: Date.now(), candidates,
         stats, sessions: viewSessions, channel,
-        /* 页面据此显示「本渠道视图」标识；未带 cid 时为 null */
-        scope: scopeCid || null
+        /* 页面据此显示「本渠道视图」标识；非渠道账号为 null */
+        scope: channelUser ? me : null,
+        me: { id: me, email: req.user.email, role: req.user.role }
       });
     }
 
-    /* 认领/释放：manual_qr 中才允许；他人持有且未过期 → 409。owner 是操作员本地令牌。 */
+    /* 认领/释放：manual_qr 中才允许；他人持有且未过期 → 409。
+       owner = 当前登录账号 id（2026-12-14 改制：不再信任 body.owner / localStorage）。 */
     const mQrClaim = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr-claim$/);
     if (mQrClaim && method === 'POST') {
-      const body = await readBody(req);
       const acc = getAccount(mQrClaim[1]);
       if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
+      if (!channelUserCanSeeAccount(acc, req.user.role === 'channel' ? req.user : null)) {
+        return sendJson(res, 403, { ok: false, error: '该账号不属于你' });
+      }
       if ((acc.agy?.shell?.state || '') !== 'manual_qr') {
         return sendJson(res, 409, { ok: false, error: '当前不在待扫码状态' });
       }
-      const owner = String(body.owner || '').slice(0, 64) || 'anon';
+      const owner = req.user.id;
       const cr = await qrSessionClaim(acc.id, owner, { leaseMs: QR_CLAIM_MS });
       if (!cr.ok) {
         return sendJson(res, 409, { ok: false, error: cr.error, claimedBy: cr.claimedBy || '', claimAgoMs: cr.claimAgoMs || 0 });
@@ -1349,20 +1496,20 @@ const server = http.createServer(async (req, res) => {
       if (sh.state === 'manual_qr' && sh.scanOwner !== owner) {
         await patchAccount(acc.id, { agy: { ...prev, shell: { ...sh, scanOwner: owner } } });
       }
-      /* 操作即绑定（2026-12-14 用户裁决）：渠道操作员认领二维码 → 该账号记到渠道名下。
-         已绑其它渠道的账号不会被抢（bindAccountChannel 空才写）；未绑定账号谁先认领归谁。 */
-      const bound = await bindAccountChannel(acc.id, owner).catch(() => null);
-      return sendJson(res, 200, { ok: true, owner, leaseMs: QR_CLAIM_MS, channelId: bound?.channelId || '' });
+      /* 操作即绑定（2026-12-14 用户裁决）：渠道账号认领二维码 → 该号记到渠道名下。
+         已绑其它渠道的号不会被抢（先到先得）；未绑定账号谁先认领归谁。 */
+      const bound = await bindAccountToChannelUser(acc.id, owner).catch(() => null);
+      return sendJson(res, 200, { ok: true, owner, leaseMs: QR_CLAIM_MS, channelUserId: bound?.channelUserId || '' });
     }
     const mQrRelease = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr-release$/);
     if (mQrRelease && method === 'POST') {
-      const body = await readBody(req);
       const acc = getAccount(mQrRelease[1]);
-      const rel = await qrSessionRelease(mQrRelease[1], String(body.owner || ''));
+      const owner = req.user.id;
+      const rel = await qrSessionRelease(mQrRelease[1], owner);
       if (rel.ok && acc) {
         const prev = acc.agy || {};
         const sh = prev.shell || {};
-        if (sh.scanOwner === String(body.owner || '')) {
+        if (sh.scanOwner === owner) {
           await patchAccount(acc.id, { agy: { ...prev, shell: { ...sh, scanOwner: '' } } });
         }
       }
@@ -1370,12 +1517,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     /* 扫码台：聚合全部待扫码 QR 的队列页。轮询 /api/qr-queue，卡片内可确认/换新/终止。
-       /qrc 为别名，/qrc/<身份|渠道key> 直达链接自动以该身份进入。 */
-    if (method === 'GET' && (p === '/qrs' || p === '/qrc' || /^\/qrc\/[a-z0-9-]+$/.test(p))) {
-      /* 渠道 key → 备注映射注入页面：页头徽章显示可读名（avoid「渠道·abc12345…」一排乱码） */
-      const chNotes = {};
-      for (const c of listChannels()) chNotes[c.key] = c.note || '';
-      const chNotesJson = JSON.stringify(chNotes).replace(/</g, '\\u003c');
+       /qrc 为别名。2026-12-14 改制：身份/渠道并入登录账号，页面不再有身份徽章切换，
+       作用域由服务端按登录账号决定（/qrc 与 /qrs 等价）。 */
+    if (method === 'GET' && (p === '/qrs' || p === '/qrc' || /^\/qrc(\/[A-Za-z0-9]+)?$/.test(p))) {
+      const me = req.user;
+      const meJson = JSON.stringify({ id: me.id, email: me.email, role: me.role, roleLabel: ROLE_LABEL[me.role] || me.role }).replace(/</g, '\\u003c');
+      const backLink = can(me, 'console')
+        ? '<a href="/" style="margin-left:auto;color:#58a6ff;font-size:13px;text-decoration:none">← 返回控制台</a>'
+        : '<a href="/api/auth/logout" id="logout" style="margin-left:auto;color:#8b949e;font-size:13px;text-decoration:none">退出登录</a>';
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>扫码队列 · foogle</title>
@@ -1386,8 +1535,19 @@ const server = http.createServer(async (req, res) => {
 <span id="scope" style="display:none;padding:2px 10px;border-radius:11px;font-size:12px;background:rgba(88,166,255,.14);color:#58a6ff;border:1px solid rgba(88,166,255,.4)"></span>
 <span id="cnt" style="color:#8b949e;font-size:13px"></span>
 <button onclick="poll()" style="padding:4px 12px;border:1px solid #30363d;background:transparent;color:#8b949e;border-radius:6px;cursor:pointer;font-size:12px">↻ 刷新</button>
-<span style="color:#8b949e;font-size:12px">身份</span><span id="who" style="display:flex;gap:6px;align-items:center"></span>
-<a href="/" style="margin-left:auto;color:#58a6ff;font-size:13px;text-decoration:none">← 返回控制台</a>
+<button id="impBtn" onclick="openImport()" style="padding:4px 12px;border:1px solid rgba(88,166,255,.4);background:rgba(88,166,255,.12);color:#58a6ff;border-radius:6px;cursor:pointer;font-size:12px">＋ 导入账号</button>
+<span id="who" style="display:flex;gap:6px;align-items:center"></span>
+${backLink}
+</div>
+<!-- 导入账号（渠道角色唯一的控制台动作：导入即归本渠道） -->
+<div id="impBox" style="display:none;margin-top:14px;background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px">
+  <div style="font-size:13px;color:#8b949e;margin-bottom:8px">每行一个账号，格式：<code style="color:#e6edf3">email----password----recovery----totp</code>（后三段可空）。导入的账号自动归到你名下。</div>
+  <textarea id="impText" spellcheck="false" style="width:100%;min-height:120px;box-sizing:border-box;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:10px;font-family:ui-monospace,monospace;font-size:12.5px" placeholder="user1@gmail.com----pass----null----JBSWY3DPEHPK3PXP"></textarea>
+  <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+    <button onclick="submitImport(this)" style="padding:7px 16px;border:1px solid rgba(63,185,80,.45);background:rgba(63,185,80,.14);color:#3fb950;border-radius:6px;cursor:pointer;font-size:12.5px;font-weight:600">导入</button>
+    <button onclick="document.getElementById('impBox').style.display='none'" style="padding:7px 14px;border:1px solid #30363d;background:transparent;color:#8b949e;border-radius:6px;cursor:pointer;font-size:12.5px">取消</button>
+    <span id="impMsg" style="font-size:12.5px;color:#8b949e"></span>
+  </div>
 </div>
 <div id="empty" style="display:none;color:#8b949e;padding:48px 0;text-align:center">暂无待扫码的 QR —— 点「↻ 刷新」查看最新队列</div>
 <div id="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-top:16px"></div>
@@ -1402,70 +1562,65 @@ ${qrReportHtml}
 <script>
 var focus=new URLSearchParams(location.search).get('focus')||location.hash.slice(1);
 var serverNow=0,localAt=0;
-/* 操作员身份（2026-12-11 用户裁决 + 12-12 加 other + 12-14 加渠道）：
-   预设 laos/bt/other 三个内置身份 + 渠道管理里创建的全部渠道 key，页头点选切换；
-   /qrc/<身份|渠道key> 直达链接自动以该身份进入。认领 QR 归属当前身份，他人可见持码者。
-   徽章上的数字 = 该身份完成的扫码数（复核通过后记账）。 */
-var PRESETS=['laos','bt','other'];
-/* 渠道 key 由服务端注入：/qrc/<hex> 不在上述三层字面量里，
-   因此用正则识别，并把渠道 key 追加到 PRESETS（页头徽章同样可点选）。
-   两种进入方式等价：/qrc/<hash>（路径形态）与 /qrc?cid=<hash>（渠道管理页复制的链接）。
-   长度 32（新）或 64（历史 key）都认——见 store.js#RE_CHANNEL_KEY。 */
-function isChannelId(x){return /^(?:[0-9a-f]{32}|[0-9a-f]{64})$/.test(x||'');}
-var channelNotes={}; /* 渠道 key → 备注，供页头徽章显示可读名 */
-channelNotes=${chNotesJson};
+/* 当前登录账号（2026-12-14 用户裁决：身份/渠道并入账号体系，owner 一律取服务端会话，
+   页面不再有身份徽章可切换，也不读写 localStorage.foogle_qr_owner）。 */
+var ME=${meJson};
+var owner=ME.id;
 var statsMap={};
-var qs=new URLSearchParams(location.search);
-var cid=qs.get('cid')||'';
-var owner=localStorage.getItem('foogle_qr_owner');
-var seg=location.pathname.split('/');
-if(isChannelId(cid)){owner=cid;localStorage.setItem('foogle_qr_owner',owner);}
-else if(seg[1]==='qrc'&&(PRESETS.indexOf(seg[2]||'')>=0||isChannelId(seg[2]))){owner=seg[2];localStorage.setItem('foogle_qr_owner',owner);}
-if(isChannelId(cid)&&PRESETS.indexOf(cid)<0)PRESETS.push(cid);
-else if(seg[1]==='qrc'&&isChannelId(seg[2]||'')&&PRESETS.indexOf(seg[2])<0)PRESETS.push(seg[2]);
-/* 页面数据作用域（2026-12-14 用户裁决）：/qrc?cid=X 或 /qrc/<hash> 直达 = 锁定该渠道，
- * 整页（队列/扫码记录/待解锁账号）只显示 X 的账号，**切身份徽章不解锁**——
- * 外协操作员拿到的链接永远是「只看自己的号」。
- * 普通 /qrc 无 cid 时跟随当前身份：选中渠道身份就收窄到该渠道，选 laos/bt 则看全局。 */
-var urlCid=isChannelId(cid)?cid:(seg[1]==='qrc'&&isChannelId(seg[2]||'')?seg[2]:'');
-function scopeOf(){return urlCid||(isChannelId(owner)?owner:'');}
-/* 已建渠道全部进身份列表——操作员可直接点选切换，不必各自带链接 */
-Object.keys(channelNotes).forEach(function(k){if(PRESETS.indexOf(k)<0)PRESETS.push(k);});
-if(!owner){owner='op-'+Math.random().toString(36).slice(2,10);localStorage.setItem('foogle_qr_owner',owner);}
-function setOwner(o){if(o===owner)return;owner=o;localStorage.setItem('foogle_qr_owner',o);renderOwner();poll();}
-function chLabel(o){return isChannelId(o)?('渠道·'+(channelNotes[o]||o.slice(0,8)+'…')):o;}
+function chLabel(){return ME.email;}
 function renderOwner(){
-  var w=document.getElementById('who');w.innerHTML='';
-  PRESETS.forEach(function(o){
-    var on=o===owner;
-    var n=Number(statsMap[o]||0);
-    var label=chLabel(o);
-    var b=h('span','padding:2px 12px;border-radius:11px;cursor:pointer;font-size:12px;border:1px solid '+(on?'#58a6ff':'#30363d')+';color:'+(on?'#58a6ff':'#8b949e')+';background:'+(on?'rgba(88,166,255,.12)':'transparent'),label+(n>0?' <b style="font-weight:700">'+n+'</b>':''));
-    if(isChannelId(o))b.title=o;
-    b.onclick=function(){setOwner(o)};
-    w.appendChild(b);
-  });
-  if(PRESETS.indexOf(owner)<0)w.appendChild(h('span','color:#6e7681;font-size:11px','当前为访客 '+owner+'，点上方身份进入'));
+  var w=document.getElementById('who');if(!w)return;w.innerHTML='';
+  var n=Number(statsMap[ME.id]||0);
+  var badge=ME.role==='channel'?'渠道':(ME.role==='super'?'超级管理员':'管理员');
+  w.appendChild(h('span','padding:2px 12px;border-radius:11px;font-size:12px;border:1px solid #58a6ff;color:#58a6ff;background:rgba(88,166,255,.12)',ME.email+' · '+badge+(n>0?' <b style="font-weight:700">'+n+'</b>':'')));
+}
+function scopeOf(){return ME.role==='channel'?ME.id:'';}
+if(ME.role==='channel'){
+  var lk=document.getElementById('logout');if(lk)lk.onclick=function(e){e.preventDefault();fetch('/api/auth/logout',{method:'POST'}).then(function(){location.href='/login';});};
 }
 var mine=new Set(); /* 我认领中的 accountId：静默续租防 lease 过期 */
 function h(t,s,x){var e=document.createElement(t);if(s)e.style.cssText=s;if(x!=null)e.innerHTML=x;return e;}
+/* 导入账号（2026-12-14 用户裁决：渠道角色只有扫码 + 导入两项权限）。
+   导入成功后服务端按登录账号自动归属，这里只负责提交与反馈。 */
+function openImport(){
+  var box=document.getElementById('impBox');
+  box.style.display=box.style.display==='none'?'block':'none';
+  if(box.style.display==='block')document.getElementById('impText').focus();
+}
+function submitImport(btn){
+  var ta=document.getElementById('impText'),msg=document.getElementById('impMsg');
+  var text=(ta.value||'').trim();
+  if(!text){msg.style.color='#d29922';msg.textContent='先粘贴账号文本';return;}
+  btn.disabled=true;msg.style.color='#8b949e';msg.textContent='导入中…';
+  fetch('/api/accounts/import',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({text,defaults:{role:'standalone'},mastersOnly:false})})
+    .then(function(r){return r.json();})
+    .then(function(j){
+      btn.disabled=false;
+      if(!j.ok){msg.style.color='#f85149';msg.textContent='导入失败：'+(j.error||'未知错误');return;}
+      msg.style.color='#3fb950';
+      msg.textContent='已导入 '+j.added+' 个'+(j.updated?('，更新 '+j.updated+' 个'):'')+(j.skipped?('，跳过 '+j.skipped+' 个'):'');
+      if(j.added>0){ta.value='';poll();}
+    })
+    .catch(function(){btn.disabled=false;msg.style.color='#f85149';msg.textContent='网络错误';});
+}
 function act(id,kind,btn){
   btn.disabled=true;
-  fetch('/api/accounts/'+id+(kind==='refresh'?'/qr-refresh':'/qr-resolve'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(kind==='refresh'?{}:{action:kind,owner:owner})})
+  fetch('/api/accounts/'+id+(kind==='refresh'?'/qr-refresh':'/qr-resolve'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(kind==='refresh'?{}:{action:kind})})
     .then(function(r){return r.json();})
     .then(function(j){if(!j.ok){btn.disabled=false;alert(j.error||'操作失败');}poll();})
     .catch(function(){btn.disabled=false;});
 }
 function claim(id,btn){
   btn.disabled=true;
-  fetch('/api/accounts/'+id+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner:owner})})
+  fetch('/api/accounts/'+id+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
     .then(function(r){return r.json();})
     .then(function(j){if(!j.ok)alert(j.error||'已被认领');poll();})
     .catch(function(){btn.disabled=false;});
 }
 function release(id,btn){
   btn.disabled=true;
-  fetch('/api/accounts/'+id+'/qr-release',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner:owner})})
+  fetch('/api/accounts/'+id+'/qr-release',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
     .then(function(){mine.delete(id);poll();})
     .catch(function(){btn.disabled=false;});
 }
@@ -1487,7 +1642,7 @@ function card(it){
   }else if(it.claimedByMe&&it.hasQr&&it.mtime){
     mine.add(it.id);
     var img=h('img','width:220px;image-rendering:pixelated;background:#fff;padding:8px;border-radius:8px');
-    img.src='/api/accounts/'+it.id+'/qr.png?t='+it.mtime+'&owner='+encodeURIComponent(owner);
+    img.src='/api/accounts/'+it.id+'/qr.png?t='+it.mtime;
     box.appendChild(img);
   }else if(it.claimed){
     mine.delete(it.id);
@@ -1557,7 +1712,7 @@ function stateChip(a){
 }
 function unlock(id,btn){
   btn.disabled=true;
-  fetch('/api/accounts/'+id+'/gcpunlock',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner:owner})})
+  fetch('/api/accounts/'+id+'/gcpunlock',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
     .then(function(r){return r.json();})
     .then(function(j){if(!j.ok){btn.disabled=false;alert(j.error||'提交失败');}poll();})
     .catch(function(){btn.disabled=false;});
@@ -1570,7 +1725,7 @@ function unlockAll(btn){
   if(!ids.length)return;
   btn.disabled=true;
   Promise.all(ids.map(function(id){
-    return fetch('/api/accounts/'+id+'/gcpunlock',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner:owner})}).then(function(r){return r.json();}).catch(function(){return null;});
+    return fetch('/api/accounts/'+id+'/gcpunlock',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(r){return r.json();}).catch(function(){return null;});
   })).then(function(rs){
     var ok=rs.filter(function(j){return j&&j.ok;}).length;
     if(ok<ids.length)alert('已提交 '+ok+'/'+ids.length+'（其余提交失败）');
@@ -1607,15 +1762,14 @@ function render(items,sessions){
   document.getElementById('empty').style.display=items.length?'none':'block';
   items.forEach(function(it){g.appendChild(card(it));});
 }
-/* 渠道视图标识：锁定 cid 的页面在标题旁写明「只看本渠道账号」，
-   避免外协操作员误以为队列是全局的。 */
+/* 渠道视图标识：渠道账号的页面在标题旁写明「只看本渠道账号」。 */
 function renderScope(d){
   var elx=document.getElementById('scope');
   if(!elx)return;
-  var sc=urlCid||(d&&d.scope)||'';
+  var sc=(d&&d.scope)||'';
   if(!sc){elx.style.display='none';elx.textContent='';return;}
   elx.style.display='inline-block';
-  elx.textContent='本渠道视图 · '+(channelNotes[sc]||sc.slice(0,8)+'…');
+  elx.textContent='本渠道视图';
   elx.title='只显示本渠道的扫码记录与待解锁账号（未绑定账号也可见，谁先操作归谁）';
 }
 function fmtAgo(ts){
@@ -1632,7 +1786,7 @@ function renewMine(){
   if(Date.now()-lastRenew<30000)return;
   lastRenew=Date.now();
   mine.forEach(function(id){
-    fetch('/api/accounts/'+id+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner:owner})}).catch(function(){});
+    fetch('/api/accounts/'+id+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(function(){});
   });
 }
 /* 周期刷新（2026-12-14 v2 用户裁决）：基线 15s 一刷保持队列/明细/候选新鲜；
@@ -1643,8 +1797,7 @@ function transientOn(it){return it.refreshRequested||it.state==='manual_checking
 function schedule(ms){if(transTimer)clearTimeout(transTimer);transTimer=setTimeout(function(){transTimer=null;poll();},ms);}
 function poll(){
   if(document.hidden){schedule(IDLE_MS);return;}
-  var sc=scopeOf();
-  fetch('/api/qr-queue?owner='+encodeURIComponent(owner)+(sc?'&cid='+encodeURIComponent(sc):''),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+  fetch('/api/qr-queue',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
     if(d.ok){
       serverNow=d.serverTime;localAt=Date.now();statsMap=d.stats||{};renderOwner();renderScope(d);render(d.items||[],d.sessions||[]);renderDone();renderAccs(d.candidates||[]);renewMine();
       if((d.items||[]).some(transientOn)){
@@ -1696,9 +1849,7 @@ renderOwner();setInterval(renewMine,30000);poll();
 <div id="probe" style="color:#8b949e;font-size:12px;margin-top:14px;max-width:720px;text-align:center;line-height:1.7"></div>
 <script>
 var accountId=${JSON.stringify(acc.id)};
-var owner=localStorage.getItem('foogle_qr_owner');
-if(!owner){owner='op-'+Math.random().toString(36).slice(2,10);localStorage.setItem('foogle_qr_owner',owner);}
-var statusUrl='/api/accounts/'+accountId+'/qr-status?owner='+encodeURIComponent(owner);
+var statusUrl='/api/accounts/'+accountId+'/qr-status';
 var imgUrl='/api/accounts/'+accountId+'/qr.png';
 var mine=false;
 var mtime=${mtime};
@@ -1732,7 +1883,7 @@ function applyState(st){
   var showImg=shellState==='manual_qr' && st.hasQr && st.mtime && mine;
   if(showImg && st.mtime!==mtime || (showImg && !el('qr').src)){
     mtime=st.mtime;
-    el('qr').src=imgUrl+'?t='+mtime+'&owner='+encodeURIComponent(owner);
+    el('qr').src=imgUrl+'?t='+mtime;
   }
   el('qr').style.display=showImg?'block':'none';
   if(shellState==='manual_qr' && st.hasQr && !mine){
@@ -1814,13 +1965,13 @@ async function resolveQr(action){
   if(shellState!=='manual_qr') return;
   el('doneBtn').disabled=true; el('failBtn').disabled=true;
   try{
-    await fetch('/api/accounts/'+accountId+'/qr-resolve',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:action,owner:owner})});
+    await fetch('/api/accounts/'+accountId+'/qr-resolve',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:action})});
   }catch(e){}
   poll();
 }
 async function claimQr(){
   try{
-    var r=await fetch('/api/accounts/'+accountId+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner:owner})});
+    var r=await fetch('/api/accounts/'+accountId+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
     var j=await r.json();
     if(!j.ok) el('tip').textContent=j.error||'认领失败';
   }catch(e){}
@@ -1831,7 +1982,7 @@ var lastRenew=0;
 function renewMine(){
   if(!mine||Date.now()-lastRenew<30000)return;
   lastRenew=Date.now();
-  fetch('/api/accounts/'+accountId+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({owner:owner})}).catch(function(){});
+  fetch('/api/accounts/'+accountId+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(function(){});
 }
 async function refreshQr(){
   if(shellState!=='manual_qr') return;
@@ -1901,16 +2052,17 @@ setInterval(renewMine,30000); poll();
           /* 复核/解锁已在途——done 幂等直返，别重复触发复核 */
           return sendJson(res, 200, { ok: true, state: sh0.state });
         }
-        /* 归属：确认者身份记进 shell.scanOwner + session.owner（runner 复核通过时计入 qrStats） */
-        const who = String(body.owner || '').slice(0, 64);
+        /* 归属：确认者 = 当前登录账号（2026-12-14 改制；不再读 body.owner）。
+           记进 shell.scanOwner + session.owner，runner 复核通过时计入 qrStats。 */
+        const who = req.user.id;
         const detail = '操作员已提交扫码确认，系统复核中…';
         await patchAccount(acc.id, {
-          agy: { ...prev, shell: { ...sh0, state: 'manual_checking', detail, checkedAt: Date.now(), source: 'manual', ...(who ? { scanOwner: who } : {}) } }
+          agy: { ...prev, shell: { ...sh0, state: 'manual_checking', detail, checkedAt: Date.now(), source: 'manual', scanOwner: who } }
         });
         await qrSessionVerifying(acc.id, 'manual_checking').catch(() => {});
-        if (who) await qrSessionClaim(acc.id, who, { leaseMs: QR_CLAIM_MS }).catch(() => {});
-        /* 操作即绑定：确认扫码的操作员身份是渠道 → 账号记到该渠道名下（未绑定才写） */
-        if (who) await bindAccountChannel(acc.id, who).catch(() => null);
+        await qrSessionClaim(acc.id, who, { leaseMs: QR_CLAIM_MS }).catch(() => {});
+        /* 操作即绑定：渠道账号确认扫码 → 账号记到该渠道名下（未绑定才写） */
+        await bindAccountToChannelUser(acc.id, who).catch(() => null);
         /* 兜底：shellunlock 任务已不在（重启/异常）时拉新 gcpunlock 接管复核——
            它先跑探测，未通才重走 Cloud Shell+QR。有活任务时任务自己复核，别抢。 */
         let jobId = '';
@@ -1939,9 +2091,10 @@ setInterval(renewMine,30000); poll();
       const fs = await import('node:fs');
       const qrFile = `${process.cwd()}/data/qr/${mQr[1]}.png`;
       if (!fs.existsSync(qrFile)) return sendJson(res, 404, { ok: false, error: '无 QR 截图' });
-      /* 认领门控：有活跃认领时非持有者不给图——防止两个操作员同时扫同一张码 */
+      /* 认领门控：有活跃认领时非持有者不给图——防止两个操作员同时扫同一张码。
+         持有者 = 登录账号 id（2026-12-14 改制）。 */
       const claim = qrClaimLive(mQr[1]);
-      const want = url.searchParams.get('owner') || '';
+      const want = req.user.id;
       if (claim && want !== claim.owner) {
         return sendJson(res, 403, { ok: false, error: '该 QR 已被其他操作者认领', claimedBy: claim.owner });
       }
@@ -1960,6 +2113,10 @@ setInterval(renewMine,30000); poll();
     if (mAcc && method === 'GET') {
       const acc = getAccount(mAcc[1]);
       if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
+      /* 渠道角色只能看自己名下或公共池的号（防止猜 id 读取别家渠道的号） */
+      if (!channelUserCanSeeAccount(acc, req.user.role === 'channel' ? req.user : null)) {
+        return sendJson(res, 403, { ok: false, error: '该账号不属于你' });
+      }
       const snapshot = snapshotAccounts(0);
       const account = accountView(acc, { secrets: true, snapshot });
       if (acc.role === 'master') {
@@ -2546,8 +2703,10 @@ setInterval(renewMine,30000); poll();
       /* 操作即绑定：扫码台「解锁GCP」提交时带 owner（当前 cid 身份）。
          渠道身份操作 → 账号记到该渠道名下（未绑定才写；已绑其它渠道的不会被抢）。
          普通控制台提交不带 owner，不触发绑定。 */
-      if (action === 'gcpunlock' && body.owner) {
-        await bindAccountChannel(acc.id, String(body.owner)).catch(() => null);
+      /* 操作即绑定：渠道账号在扫码台提交「解锁GCP」→ 账号记到该渠道名下（先到先得）。
+         一律以登录账号为准（2026-12-14 改制）；非渠道角色调用不产生绑定。 */
+      if (action === 'gcpunlock' && req.user.role === 'channel') {
+        await bindAccountToChannelUser(acc.id, req.user.id).catch(() => null);
       }
       if (action === 'family') {
         // 对单个子号直接调 family（邀请并加入）：自动重定向到所属母号并仅锁定该子号
@@ -2986,30 +3145,82 @@ setInterval(renewMine,30000); poll();
       return sendJson(res, 200, { ok: r.ok !== false, ...r });
     }
 
-    /* ---------------- 渠道管理（2026-12-14）：扫码外协方 ---------------- */
-    // 总览 + 渠道列表（统计由 qrSessions 实时聚合，见 store.js#listChannels）
-    if (method === 'GET' && p === '/api/channels') {
-      return sendJson(res, 200, { ok: true, overview: channelOverview(), channels: listChannels() });
+    /* ---------------- 系统账号（登录体系，2026-12-14） ----------------
+     * 账号统一由后台添加，不开放注册。id 16 位字母数字，登录名=邮箱，密码创建时随机生成。
+     * 权限（用户裁决）：
+     *   super  全部
+     *   admin  不能增删账号、不能改角色；可创建「渠道」账号、可改任意账号密码
+     *   channel 只扫码 + 导入（server 顶部 channelAllowed 已挡页面）
+     * 列表不含哈希；创建/重置接口把明文密码**一次性**返回给调用者展示。 */
+    const usersList = () => {
+      const stat = channelUserStats();
+      return listUsers().map((u) => (u.role === 'channel' ? { ...u, ...(stat[u.id] || {}) } : u));
+    };
+    if (method === 'GET' && p === '/api/users') {
+      if (!can(req.user, 'users.read')) return sendJson(res, 403, { ok: false, error: '无权查看账号列表' });
+      return sendJson(res, 200, { ok: true, users: usersList(), roles: USER_ROLES.map((r) => ({ id: r, label: ROLE_LABEL[r] })) });
     }
-    if (method === 'POST' && p === '/api/channels') {
-      const body = await readBody(req);
-      const r = await createChannel({ note: String(body.note || '').slice(0, 200) });
+    if (method === 'POST' && p === '/api/users') {
+      const body = await readBody(req).catch(() => ({}));
+      const role = String(body.role || 'channel');
+      if (!USER_ROLES.includes(role)) return sendJson(res, 400, { ok: false, error: '角色不合法' });
+      /* 谁能建谁：超管可建任意角色；管理员只能建渠道账号（用户裁决） */
+      if (role === 'channel' ? !can(req.user, 'users.create.channel') : req.user.role !== 'super') {
+        return sendJson(res, 403, { ok: false, error: '无权创建该角色的账号' });
+      }
+      const r = await createUser({ email: body.email, role, createdBy: req.user.id });
       if (r.error) return sendJson(res, 400, { ok: false, error: r.error });
-      logger.info(`新建渠道 ${r.channel.key.slice(0, 12)}…${r.channel.note ? ` (${r.channel.note})` : ''}`);
-      return sendJson(res, 200, { ok: true, channel: r.channel, overview: channelOverview() });
+      logger.info(`新建系统账号 ${r.user.email}（${ROLE_LABEL[role]}）by ${req.user.email}`);
+      return sendJson(res, 200, { ok: true, user: r.user, password: r.password });
     }
-    /* 单渠道路由：key 长度 32（新）或 64（历史）——与 store.js#RE_CHANNEL_KEY 同规 */
-    const mChannel = p.match(/^\/api\/channels\/([0-9a-f]{32}|[0-9a-f]{64})$/);
-    if (mChannel && method === 'PATCH') {
-      const body = await readBody(req);
-      const c = await updateChannelNote(mChannel[1], body.note);
-      if (!c) return sendJson(res, 404, { ok: false, error: '渠道不存在' });
-      return sendJson(res, 200, { ok: true, channel: c, overview: channelOverview() });
+    const mUser = p.match(/^\/api\/users\/([A-Za-z0-9]{16})$/);
+    if (mUser && method === 'PATCH') {
+      const body = await readBody(req).catch(() => ({}));
+      const target = getUser(mUser[1]);
+      if (!target) return sendJson(res, 404, { ok: false, error: '账号不存在' });
+      if (body.role !== undefined) {
+        if (!can(req.user, 'users.role.change')) return sendJson(res, 403, { ok: false, error: '无权修改角色' });
+        if (!USER_ROLES.includes(String(body.role))) return sendJson(res, 400, { ok: false, error: '角色不合法' });
+        await setUserRole(target.id, String(body.role));
+      }
+      if (body.password !== undefined) {
+        /* 改密码：超管/管理员可改任意人；本人也可以改自己的 */
+        const self = target.id === req.user.id;
+        if (!self && !can(req.user, 'users.password.change')) return sendJson(res, 403, { ok: false, error: '无权修改该账号密码' });
+        const r = await setUserPassword(target.id, String(body.password || ''));
+        if (r.error) return sendJson(res, 400, { ok: false, error: r.error });
+        return sendJson(res, 200, { ok: true, user: getUser(target.id), password: r.password });
+      }
+      return sendJson(res, 200, { ok: true, user: getUser(target.id) });
     }
-    if (mChannel && method === 'DELETE') {
-      const removed = await removeChannel(mChannel[1]);
-      if (!removed) return sendJson(res, 404, { ok: false, error: '渠道不存在' });
-      return sendJson(res, 200, { ok: true, overview: channelOverview() });
+    if (mUser && method === 'POST' && p.endsWith('/password')) {
+      /* 兼容形态：POST /api/users/:id/password（上面 PATCH 也支持） */
+      const body = await readBody(req).catch(() => ({}));
+      const target = getUser(mUser[1]);
+      if (!target) return sendJson(res, 404, { ok: false, error: '账号不存在' });
+      const self = target.id === req.user.id;
+      if (!self && !can(req.user, 'users.password.change')) return sendJson(res, 403, { ok: false, error: '无权修改该账号密码' });
+      const r = await setUserPassword(target.id, String(body.password || ''));
+      if (r.error) return sendJson(res, 400, { ok: false, error: r.error });
+      return sendJson(res, 200, { ok: true, user: r.user, password: r.password });
+    }
+    if (mUser && method === 'DELETE') {
+      if (!can(req.user, 'users.delete')) return sendJson(res, 403, { ok: false, error: '无权删除账号' });
+      if (mUser[1] === req.user.id) return sendJson(res, 400, { ok: false, error: '不能删除当前登录的账号' });
+      const removed = await removeUser(mUser[1]);
+      if (!removed) return sendJson(res, 404, { ok: false, error: '账号不存在' });
+      return sendJson(res, 200, { ok: true });
+    }
+
+    /* ---------------- 渠道（按系统账号聚合，2026-12-14 改制） ----------------
+     * 渠道 = role=channel 的系统账号；旧 db.channels 键与扫码身份 laos/bt/other 已作废。
+     * 渠道页只显示渠道账号及其名下账号数/扫码数；账号归属一律用 channelUserId（=渠道账号 id）。 */
+    if (method === 'GET' && p === '/api/channels') {
+      return sendJson(res, 200, { ok: true, overview: channelOverview(), channels: listChannelUsers() });
+    }
+    if (method === 'GET' && p === '/api/channels/mine') {
+      /* 渠道角色自己的名下账号（扫码台导入页用；超管/管理员返回全量候选） */
+      return sendJson(res, 200, { ok: true, overview: channelOverview(), channels: listChannelUsers() });
     }
 
     /* ---------------- 账号推送（2026-12-14）：凭证推到外部号池 ---------------- */
@@ -3387,10 +3598,24 @@ setInterval(() => {
   autoProbeSweep();
 }, AUTO_PROBE_TICK_MS).unref();
 
-server.listen(PORT, HOST, () => {
+server.listen(PORT, HOST, async () => {
   logger.ok(`Foogle 控制台: http://${HOST}:${PORT}`);
   logger.dim(`配置: ${abs('config/settings.json')}`);
   logger.dim(`账号: ${listAccounts().length} 个 | Chrome 主版本: ${chromeMajor()}`);
+  /* 首个超级管理员自举（2026-12-14 用户裁决：启动自动建 + 日志打印密码一次）。
+     库里已有任何系统账号就跳过；可用 FOOGLE_ADMIN_EMAIL / FOOGLE_ADMIN_PASSWORD 指定。 */
+  try {
+    const boot = await ensureBootstrapAdmin();
+    if (boot) {
+      logger.warn('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      logger.warn(`已创建首个超级管理员：${boot.user.email}`);
+      logger.warn(`初始密码：${boot.password}`);
+      logger.warn('（只显示这一次，请立即登录后修改）');
+      logger.warn('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    }
+  } catch (e) {
+    logger.error(`系统账号自举失败: ${e?.message || e}`);
+  }
 });
 
 async function shutdown(sig) {
