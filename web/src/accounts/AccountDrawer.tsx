@@ -4,17 +4,19 @@ import type { FormEvent, PropsWithChildren, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { sameGoogleAccount } from '../../../src/util/gmail.js';
 import { ApiError, api, errorMessage } from '../api';
+import { useJobs } from '../live';
 import { Badge, Button, Dialog, Loading, Notice, Panel } from '../ui';
 import type { Tone } from '../ui';
 import {
-  AccountFlags, InviteBadge, PoolAccountLink, QrActions, StatusBadge, SubscriptionBadge, TotpButton,
-  clock, familyLabels, paymentLabels, proxyInfoLine, roleLabels, shellLabels, unlockLabels, useCopy
+  AccountFlags, HistoryOutcome, InviteBadge, PoolAccountLink, QrActions, StatusBadge, SubscriptionBadge, TotpButton,
+  clock, familyLabels, gcpStatus, paymentLabels, proxyInfoLine, roleLabels, shellLabels, useCopy
 } from './account-display';
 import { accountPath, actionLabel, batchFeedback, post } from './account-requests';
 import type { AccountOperations, BatchResult } from './account-requests';
 import { SupplementDialog } from './AccountDialogs';
+import { PullChildrenDialog } from './PullChildrenDialog';
 import { isMarkedDead, isRelatedChild } from './model';
-import type { Account, AccountEvidence, AccountIndex, AccountKind, AccountProxyInfo, AccountRosterMember, FamilyMember, RemovalTarget } from './model';
+import type { Account, AccountEvidence, AccountIndex, AccountKind, AccountProxyInfo, AccountRosterMember, AgyQuota, AgyRequestProbe, FamilyMember, RemovalTarget } from './model';
 
 type FamilyTarget = Pick<Account, 'id' | 'email'>;
 
@@ -127,7 +129,8 @@ function AccountActions({ account, operations, onRemove, onDead }: DrawerHandler
       <Button variant={account.poolContainerId ? 'danger' : 'secondary'} disabled={busy} onClick={changePool}>{account.poolContainerId ? '出池' : '入池'}</Button>
     </ActionGroup>}
     <ActionGroup label="账号记录">
-      <Button variant="danger" disabled={deleting || busy} onClick={() => onRemove([account], isMaster ? 'masters' : 'children')}>{isMaster ? '删除母号' : '移除子号'}</Button>
+      <Button variant="danger" disabled={busy} onClick={() => onRemove([account], isMaster ? 'masters' : 'children')}
+        loading={deleting} loadingLabel={isMaster ? '正在删除…' : '正在移除…'}>{isMaster ? '删除母号' : '移除子号'}</Button>
     </ActionGroup>
   </DrawerSection>;
 }
@@ -152,29 +155,34 @@ function ScreenPanel({ account, operations, onDead }: Pick<DrawerHandlers, 'oper
   </DrawerSection>;
 }
 
-function FamilyPanel({ account, index, operations, onImport }: {
-  account: Account; index: AccountIndex; operations: AccountOperations; onImport: () => void;
+function FamilyPanel({ account, index, operations }: {
+  account: Account; index: AccountIndex; operations: AccountOperations;
 }) {
   const [supplement, setSupplement] = useState<FamilyMember>();
+  const [pulling, setPulling] = useState(false);
   const family = account.inspect?.family;
   const familyStatus = family?.state && familyLabels[family.state];
   const busy = operations.pending.has(account.id);
-  const refs = [...(family?.memberRefs ?? [])];
-  const members: FamilyMember[] = (family?.members ?? []).map(name => {
-    const match = refs.findIndex(ref => ref.name === name);
-    return match >= 0 ? refs.splice(match, 1)[0] : { name };
-  });
-  members.push(...refs);
+  const members: FamilyMember[] = family?.domVerified || family?.memberRefs?.length
+    ? family.memberRefs ?? []
+    : (family?.members ?? []).map(name => ({ name }));
+  const invitations = family?.invitations ?? [];
   const knownChildren = index.accounts.filter(child => child.role === 'child');
 
+  function childByEmail(email?: string) {
+    if (email?.trim()) return knownChildren.find(child => sameGoogleAccount(email, child.email));
+  }
+
   function kick(member: FamilyMember) {
-    if (!window.confirm(`将「${member.name}」踢出家庭组？\n\n该成员将失去家庭共享权益。`)) return;
+    const name = member.name || member.email || '该成员';
+    if (!window.confirm(`将「${name}」踢出家庭组？\n\n该成员将失去家庭共享权益。`)) return;
     void operations.queue(account.id, 'familyremove', { memberName: member.name, memberHref: member.href || '' });
   }
 
   return <DrawerSection title="家庭组" actions={<div className="actions">
+    <Button disabled={busy} title="刷新家庭成员与待处理邀请" onClick={() => void operations.queue(account.id, 'familysync')}>同步成员</Button>
     <Button disabled={busy} onClick={() => void operations.queue(account.id, 'familysetup')}>开启家庭组与共享</Button>
-    <Button onClick={onImport}>导入子号</Button>
+    <Button disabled={busy} onClick={() => setPulling(true)}>拉子号</Button>
   </div>}>
     {family ? <div className="grid gap-2">
       <div className="actions">
@@ -183,21 +191,44 @@ function FamilyPanel({ account, index, operations, onImport }: {
           family.sharing === 'on' ? '共享已开' : family.sharing === 'off' ? '共享未开' : '共享未知'
         }</Badge>}
         {family.memberCount != null && <span className="muted text-xs">成员 {family.memberCount}/5{family.full ? '（已满员）' : ''}</span>}
+        {family.state === 'manager' && family.domVerified != null && <Badge tone={family.domVerified ? 'success' : 'warning'}>
+          {family.domVerified ? '成员已复核' : '名单待复核'}
+        </Badge>}
         {family.checkedAt ? <span className="muted text-xs">{clock(family.checkedAt)}</span> : null}
       </div>
       {family.detail && <p className="muted text-xs wrap-anywhere">{family.detail}</p>}
-      {members.length > 0 && <ul className="divide-y divide-line rounded-md border border-line">
-        {members.map((member, index) => {
-          const managed = member.email && knownChildren.some(child => sameGoogleAccount(member.email || '', child.email));
-          return <li className="flex flex-wrap items-center justify-between gap-2 p-2.5" key={member.href || index}>
-            <div className="grid min-w-0 gap-1"><span className="wrap-anywhere">{member.name}</span>{member.email && <span className="muted text-xs wrap-anywhere">{member.email}</span>}</div>
-            <div className="actions gap-1">
-              {managed ? <Badge tone="success">已纳管</Badge> : <Button onClick={() => setSupplement(member)}>补充</Button>}
-              <Button variant="danger" disabled={busy} onClick={() => kick(member)}>踢出</Button>
-            </div>
-          </li>;
-        })}
+      {members.length > 0 && <ul aria-label="家庭成员" className="divide-y divide-line rounded-md border border-line">
+        {members.map((member, index) => <li className="flex flex-wrap items-center justify-between gap-2 p-2.5" key={member.href || index}>
+          <div className="grid min-w-0 gap-1">
+            <span className="wrap-anywhere">{member.name || '成员'}</span>
+            {member.email && <span className="muted text-xs wrap-anywhere">{member.email}</span>}
+          </div>
+          <div className="actions gap-1">
+            {childByEmail(member.email) ? <Badge tone="success">已纳管</Badge> : <Button onClick={() => setSupplement(member)}>补充</Button>}
+            <Button variant="danger" disabled={busy} onClick={() => kick(member)}>踢出</Button>
+          </div>
+        </li>)}
       </ul>}
+      {invitations.length > 0 && <div className="grid gap-2">
+        <h3 className="text-xs font-semibold">待处理邀请（{invitations.length}）</h3>
+        <ul aria-label="待处理邀请" className="divide-y divide-line rounded-md border border-line">
+          {invitations.map((invitation, index) => {
+            const email = invitation.email?.trim();
+            const name = invitation.name?.trim();
+            const child = childByEmail(email);
+            return <li className="flex flex-wrap items-center justify-between gap-2 p-2.5" key={invitation.id || index}>
+              <div className="grid min-w-0 gap-1">
+                <span className="wrap-anywhere">{name || email || '邀请'}</span>
+                {name && email && name !== email && <span className="muted text-xs wrap-anywhere">{email}</span>}
+              </div>
+              {!child ? <Badge>未纳管</Badge> : child.parentId !== account.id
+                ? <Badge tone="warning">{child.parentId ? '归属其他母号' : '待划分母号'}</Badge>
+                : <Button disabled={busy || operations.pending.has(child.id) || isMarkedDead(child)}
+                  onClick={() => void operations.queue(child.id, 'familyaccept', { masterId: account.id })}>接受邀请</Button>}
+            </li>;
+          })}
+        </ul>
+      </div>}
     </div> : <span className="muted">未侦察</span>}
     {!!account.familyKicks?.length && <details className="rounded-md border border-line px-3 py-2">
       <summary className="cursor-pointer text-xs font-semibold">踢出历史（{account.familyKicks.length}）</summary>
@@ -207,6 +238,8 @@ function FamilyPanel({ account, index, operations, onImport }: {
     </details>}
     {supplement && <SupplementDialog masterId={account.id} member={supplement} onClose={() => setSupplement(undefined)}
       onSaved={() => operations.refresh(account.id)} />}
+    {pulling && <PullChildrenDialog master={account} index={index} onClose={() => setPulling(false)}
+      onChanged={() => operations.refresh(account.id)} />}
   </DrawerSection>;
 }
 
@@ -296,12 +329,12 @@ const subscriptionLabels: Record<string, { label: string; tone: Tone }> = {
   error: { label: '侦察失败', tone: 'danger' }
 };
 
-function MasterInspection({ account, index, onImport, hideDead, ...handlers }: DrawerHandlers & {
-  account: Account; index: AccountIndex; onImport: () => void; hideDead: boolean;
+function MasterInspection({ account, index, hideDead, ...handlers }: DrawerHandlers & {
+  account: Account; index: AccountIndex; hideDead: boolean;
 }) {
   const subscription = account.inspect?.subscription;
   return <>
-    <FamilyPanel account={account} index={index} operations={handlers.operations} onImport={onImport} />
+    <FamilyPanel account={account} index={index} operations={handlers.operations} />
     <FamilyRoster account={account} hideDead={hideDead} {...handlers} />
     <DrawerSection title="付款资料"><StateEvidence evidence={account.inspect?.payments} labels={paymentLabels} /></DrawerSection>
     <DrawerSection title="订阅">
@@ -316,15 +349,77 @@ function MasterInspection({ account, index, onImport, hideDead, ...handlers }: D
   </>;
 }
 
+function RequestReview({ probe }: { probe: AgyRequestProbe }) {
+  const metadata = [
+    probe.status ? `HTTP ${probe.status}` : '',
+    probe.ms != null ? `${(probe.ms / 1000).toFixed(1)} 秒` : '',
+    probe.checkedAt ? clock(probe.checkedAt) : ''
+  ].filter(Boolean).join(' · ');
+  const detail = probe.error || probe.detail;
+  return <div className="grid gap-1 border-t border-line pt-2">
+    <div className="actions">
+      <h3 className="text-xs font-semibold">最近复核</h3>
+      {probe.ok != null && <Badge tone={probe.ok ? 'success' : 'danger'}>{probe.ok ? '请求成功' : '请求失败'}</Badge>}
+      {metadata && <span className="muted text-xs">{metadata}</span>}
+    </div>
+    {detail && <p className="muted text-xs wrap-anywhere">{detail}</p>}
+  </div>;
+}
+
+function QuotaDetails({ quota }: { quota: AgyQuota }) {
+  const buckets = (quota.groups ?? []).flatMap(group => group.buckets.flatMap(bucket =>
+    typeof bucket.remainingPct === 'number' && Number.isFinite(bucket.remainingPct)
+      ? [{ ...bucket, remainingPct: bucket.remainingPct, groupName: group.name }]
+      : []
+  ));
+  const models = quota.models?.filter(model => model.remainingPct != null) ?? [];
+
+  return <div className="grid gap-2 border-t border-line pt-2">
+    <div className="actions">
+      <h3 className="text-xs font-semibold">额度</h3>
+      {quota.ok != null && <Badge tone={quota.ok ? 'success' : 'danger'}>{quota.ok ? '查询成功' : '查询失败'}</Badge>}
+      {quota.checkedAt ? <span className="muted text-xs">{clock(quota.checkedAt)}</span> : null}
+    </div>
+    {quota.detail && <p className="muted text-xs wrap-anywhere">{quota.detail}</p>}
+    {buckets.length > 0 && <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      {buckets.map((bucket, index) => {
+        const windowName = bucket.window || bucket.id || '';
+        const windowLabel = /week/i.test(windowName) ? '周' : /day|24/i.test(windowName) ? '日' : windowName;
+        const label = [bucket.groupName || '额度', windowLabel].filter(Boolean).join(' · ');
+        const resetAt = bucket.resetTime ? Date.parse(bucket.resetTime)
+          : quota.checkedAt && bucket.resetInMs != null ? quota.checkedAt + bucket.resetInMs : undefined;
+        return <li className="grid gap-1 rounded-md border border-line p-2.5 text-xs" key={`${bucket.groupName}-${bucket.id || index}`}>
+          <div className="flex justify-between gap-2"><span className="min-w-0 wrap-anywhere">{label}</span><strong>{bucket.remainingPct}%</strong></div>
+          <progress className="h-2 w-full accent-accent" max={100} value={bucket.remainingPct} aria-label={label} />
+          {resetAt != null && Number.isFinite(resetAt) && <span className="muted">{clock(resetAt)} 重置</span>}
+        </li>;
+      })}
+    </ul>}
+    {models.length > 0 && <details className="rounded-md border border-line px-3 py-2 text-xs">
+      <summary className="cursor-pointer font-semibold">模型额度（{models.length}）</summary>
+      <ul className="mt-2 max-h-40 divide-y divide-line overflow-auto">
+        {models.map((model, index) => <li key={`${model.modelId}-${index}`} className="flex justify-between gap-2 py-1.5">
+          <span className="min-w-0 wrap-anywhere">{model.modelId}</span><strong>{model.remainingPct}%</strong>
+        </li>)}
+      </ul>
+    </details>}
+  </div>;
+}
+
 function AntigravityPanel({ account, operations }: { account: Account; operations: AccountOperations }) {
   const [token, setToken] = useState('');
   const agy = account.agy;
   const hasToken = Boolean(agy?.refreshToken);
   const authStats = agy?.lastAuthStats;
   const busy = operations.pending.has(account.id);
+  const jobs = useJobs('', hasToken);
+  const quotaBusy = jobs.data?.jobs.some(job => job.accountId === account.id && job.action === 'agyquota'
+    && (job.state === 'queued' || job.state === 'running'));
+  const gcp = gcpStatus(agy);
   const state = agy?.state === 'banned' ? { label: '已封禁', tone: 'danger' as const }
-    : hasToken ? { label: agy?.state === 'clean' ? '已授权 · 未封禁' : '已授权', tone: 'success' as const }
-      : { label: '未授权', tone: 'neutral' as const };
+    : agy?.state === 'unauthorized' ? { label: '授权已失效', tone: 'danger' as const }
+      : hasToken ? { label: agy?.state === 'clean' ? '已授权 · 未封禁' : '已授权', tone: 'success' as const }
+        : { label: '未授权', tone: 'neutral' as const };
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -338,7 +433,7 @@ function AntigravityPanel({ account, operations }: { account: Account; operation
     });
   }
 
-  return <DrawerSection title="反重力">
+  return <DrawerSection title="反重力 / GCP">
     <div className="actions">
       <Badge tone={state.tone}>{state.label}</Badge>
       {agy?.checkedAt ? <span className="muted text-xs">探测于 {clock(agy.checkedAt)}</span>
@@ -348,13 +443,25 @@ function AntigravityPanel({ account, operations }: { account: Account; operation
     <div className="actions">
       <Button disabled={busy} onClick={() => void operations.queue(account.id, 'agauth')}>授权</Button>
       <Button disabled={busy || !hasToken} onClick={() => void operations.queue(account.id, 'agprobe')}>探测</Button>
+      <Button disabled={busy || !hasToken} loading={quotaBusy} loadingLabel="查询额度中…"
+        onClick={() => void operations.queue(account.id, 'agyquota')}>额度</Button>
+      <Button disabled={busy || !hasToken || gcp?.state === 'unlocked' || isMarkedDead(account)}
+        title={!hasToken ? '授权后可解锁 GCP' : gcp?.state === 'unlocked' ? 'GCP 已解锁' : undefined}
+        onClick={() => void operations.queue(account.id, 'gcpunlock')}>解锁 GCP</Button>
       <Button disabled={busy} onClick={() => void operations.queue(account.id, 'cloudcheck')}>云检测</Button>
       <Button disabled={busy} onClick={() => void operations.queue(account.id, 'shellunlock')}>办理 Cloud Shell</Button>
     </div>
     {agy?.detail && <p className="muted text-xs wrap-anywhere">{agy.detail}</p>}
-    {agy?.unlock && <StateEvidence evidence={agy.unlock} labels={unlockLabels} />}
-    {agy?.shell && <StateEvidence evidence={agy.shell} labels={shellLabels} />}
+    {gcp && <div className="grid gap-1">
+      <div className="actions">
+        <Badge tone={gcp.tone}>{gcp.label}</Badge>
+        {gcp.checkedAt ? <span className="muted text-xs">{clock(gcp.checkedAt)}</span> : null}
+      </div>
+      {gcp.detail && gcp.detail !== agy?.detail && <p className="muted text-xs wrap-anywhere">{gcp.detail}</p>}
+    </div>}
     <QrActions account={account} operations={operations} />
+    {agy?.requestProbe && <RequestReview probe={agy.requestProbe} />}
+    {agy?.quota && <QuotaDetails quota={agy.quota} />}
     <form className="flex flex-wrap items-end gap-2" onSubmit={save}>
       <label className="min-w-40 flex-1">Refresh token<input type="password" autoComplete="off" className="field" value={token}
         disabled={busy} onChange={event => setToken(event.target.value)} /></label>
@@ -363,8 +470,9 @@ function AntigravityPanel({ account, operations }: { account: Account; operation
   </DrawerSection>;
 }
 
-function AccountInfo({ account, parent }: { account: Account; parent?: Account }) {
+function AccountInfo({ account, parent, channelNames }: { account: Account; parent?: Account; channelNames: ReadonlyMap<string, string> }) {
   const copy = useCopy();
+  const channelId = account.channelUserId || account.channelId;
 
   function secret(label: string, value?: string, visible?: string) {
     return <Info label={label}>{value ? <div className="actions gap-1">
@@ -380,6 +488,9 @@ function AccountInfo({ account, parent }: { account: Account; parent?: Account }
       {secret('2FA 密钥', account.totp)}
       {typeof account.agy?.refreshToken === 'string' && account.agy.refreshToken && secret('RT', account.agy.refreshToken)}
       <Info label="备注">{account.label}</Info>
+      {(channelId || account.role !== 'master') && <Info label="归属渠道">
+        {channelId ? channelNames.get(channelId) || channelId : '未绑定'}
+      </Info>}
       <Info label="角色">{roleLabels[account.role]}</Info>
       <Info label="所属母号">{account.parentId ? parent?.email || account.parentEmail : ''}</Info>
       {account.role !== 'master' && <Info label="池容器"><PoolAccountLink account={account} /></Info>}
@@ -394,6 +505,7 @@ function AccountTechnicalInfo({ account, profileBytes }: { account: Account; pro
   const fp = account.fingerprint;
   const proxy = account.proxyInfo;
   const history = account.history ?? [];
+  const pushes = Object.entries(account.push ?? {});
   const stats = account.stats;
   return <>
     <DrawerSection title="代理">
@@ -413,6 +525,20 @@ function AccountTechnicalInfo({ account, profileBytes }: { account: Account; pro
         {typeof profileBytes === 'number' && <Info label="会话空间">{new Intl.NumberFormat('zh-CN', { style: 'unit', unit: 'megabyte', maximumFractionDigits: 1 }).format(profileBytes / (1024 * 1024))}</Info>}
       </dl>
     </DrawerSection>}
+    {pushes.length > 0 && <DrawerSection title="最近推送">
+      <ul className="divide-y divide-line rounded-md border border-line text-xs">
+        {pushes.map(([target, result]) => <li key={target} className="grid gap-1 px-3 py-2">
+          <div className="actions">
+            <strong>{target === 'matrixrouter' ? 'MatrixRouter' : target === 'bykey' ? 'ByKey' : target}</strong>
+            <Badge tone={result.ok ? 'success' : 'danger'}>{result.ok ? '已入库' : '失败'}</Badge>
+            <time className="muted">{clock(result.at)}</time>
+          </div>
+          {result.remoteId && <p className="muted wrap-anywhere">入库编号 {result.remoteId}</p>}
+          {result.error && <p className="muted wrap-anywhere">{result.error}</p>}
+          {result.note && <p className="muted wrap-anywhere">{result.note}</p>}
+        </li>)}
+      </ul>
+    </DrawerSection>}
     <DrawerSection title="统计与历史">
       <div className="actions text-xs">
         <Badge>登录成功 {stats?.loginOk ?? 0} · 失败 {stats?.loginFail ?? 0}</Badge>
@@ -421,7 +547,7 @@ function AccountTechnicalInfo({ account, profileBytes }: { account: Account; pro
       {history.length ? <ul className="divide-y divide-line rounded-md border border-line text-xs">
         {history.map((entry, index) => <li key={index} className="flex flex-wrap items-start gap-2 px-3 py-2">
           <time className="muted whitespace-nowrap">{clock(entry.ts)}</time>
-          {entry.state === 'session_unconfirmed' ? <Badge tone="warning">待核对</Badge> : entry.ok === false && <Badge tone="danger">失败</Badge>}
+          <HistoryOutcome entry={entry} />
           <span className="wrap-anywhere">{actionLabel(entry.action || entry.type)}{(entry.detail || entry.msg) && ` · ${entry.detail || entry.msg}`}</span>
         </li>)}
       </ul> : <span className="muted">暂无历史</span>}
@@ -429,8 +555,9 @@ function AccountTechnicalInfo({ account, profileBytes }: { account: Account; pro
   </>;
 }
 
-export function AccountDrawer({ id, fallback, index, onClose, onImport, hideDead, ...handlers }: DrawerHandlers & {
-  id: string; fallback?: Account; index: AccountIndex; onClose: () => void; onImport: (account: Account) => void; hideDead: boolean;
+export function AccountDrawer({ id, fallback, index, onClose, hideDead, channelNames, ...handlers }: DrawerHandlers & {
+  id: string; fallback?: Account; index: AccountIndex; onClose: () => void; hideDead: boolean;
+  channelNames: ReadonlyMap<string, string>;
 }) {
   const details = useQuery({
     queryKey: ['account', id],
@@ -439,9 +566,13 @@ export function AccountDrawer({ id, fallback, index, onClose, onImport, hideDead
   });
   const account = details.data?.account;
   const parent = account?.parentId ? index.byId.get(account.parentId) : undefined;
+  const archive = account?.deleted ? { mode: 'deleted', label: '已删除账号' }
+    : account?.external ? { mode: 'external', label: '外部账号' } : null;
   return <Dialog title={account?.email || fallback?.email || '账号详情'} onClose={onClose} drawer>
     {details.error && <div className="mb-3"><Notice tone="danger">{errorMessage(details.error)}</Notice></div>}
-    {details.isPending ? <Loading>正在读取账号详情…</Loading> : account && <>
+    {details.isPending ? <Loading>正在读取账号详情…</Loading> : archive ? <Notice>
+      此账号已归档。<Link to={`/accounts/${archive.mode}`} className="text-link">查看{archive.label}</Link>
+    </Notice> : account && <>
       <div className="actions mb-3">
         <Badge>{roleLabels[account.role]}</Badge><StatusBadge account={account} />
         <SubscriptionBadge account={account} parent={parent} /><AccountFlags account={account} />
@@ -450,9 +581,9 @@ export function AccountDrawer({ id, fallback, index, onClose, onImport, hideDead
       {account.statusDetail && <p className="muted mb-3 text-xs wrap-anywhere">{account.statusDetail}</p>}
       <AccountActions account={account} {...handlers} />
       <ScreenPanel account={account} operations={handlers.operations} onDead={handlers.onDead} />
-      {account.role === 'master' && <MasterInspection account={account} index={index} hideDead={hideDead} onImport={() => onImport(account)} {...handlers} />}
+      {account.role === 'master' && <MasterInspection account={account} index={index} hideDead={hideDead} {...handlers} />}
       <AntigravityPanel account={account} operations={handlers.operations} />
-      <AccountInfo account={account} parent={parent} />
+      <AccountInfo account={account} parent={parent} channelNames={channelNames} />
       <AccountTechnicalInfo account={account} profileBytes={details.data?.profileBytes} />
     </>}
   </Dialog>;

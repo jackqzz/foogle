@@ -1,5 +1,5 @@
 import { copyFile, mkdir } from 'node:fs/promises';
-import { getAccount, patchAccount, qrSessionOpen, qrSessionResolve, qrSessionVerifying } from '../../../src/store.js';
+import { bindAccountToChannelUser, getAccount, patchAccount, qrSessionOpen, qrSessionResolve, qrSessionVerifying } from '../../../src/store.js';
 
 // The image decodes to a reserved example.test URL.
 const image = new URL('./demo-qr.png', import.meta.url);
@@ -14,13 +14,16 @@ export async function seedReadyQr(id, checkedAt, refresh = 0) {
   } } });
 }
 
-export async function seedDemoQr(now, { children }, { admin, channel }) {
+export async function seedDemoQr(now, { children }, { admin, channel, east }) {
   const child = key => children.find(account => account.key === key);
+  for (const [operator, keys] of [[channel, ['alex', 'faye', 'mika']], [east, ['della', 'vera']]]) {
+    for (const key of keys) await bindAccountToChannelUser(child(key).id, operator.id);
+  }
   await seedReadyQr(child('faye').id, now - 90_000);
   await seedReadyQr(child('vera').id, now - 60_000, 1);
   const checking = getAccount(child('xiu').id);
   await patchAccount(checking.id, { agy: { ...checking.agy, shell: {
-    state: 'manual_checking', checkedAt: now - 30_000, refresh: 1, detail: '样例扫码结果等待系统复核'
+    state: 'manual_confirmed', checkedAt: now - 30_000, refresh: 1, detail: '样例扫码结果等待系统复核'
   } } });
   for (const key of ['briar', 'chao', 'uma', 'beau']) {
     const account = getAccount(child(key).id);

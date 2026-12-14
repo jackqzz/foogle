@@ -69,7 +69,7 @@ async function seedAccounts() {
     [alex, { label: 'Alex', status: 'logged_in', inviteState: 'joined', lastLoginAt: now - 2 * 60_000, screen: { state: 'ok', checkedAt: now } }],
     [river, { label: 'River', status: 'dead', inviteState: 'sent', screen: { state: 'dead', reason: 'captcha', detail: '测试挑战', checkedAt: now } }],
     [kai, { label: 'Kai', status: 'needs_verification', inviteState: 'pending', statusDetail: '待人工确认' }],
-    [morgan, { label: 'Morgan', status: 'pending' }],
+    [morgan, { label: 'Morgan', status: 'pending', agy: { requestProbe: { ok: true, checkedAt: now } } }],
     [sam, { label: 'Sam', status: 'logged_out' }]
   ];
   for (const [email, patch] of updates) {
@@ -138,7 +138,8 @@ function seedRuntime() {
   const page = addSession(key, false);
   addSession(idForEmail(beta), true);
   addJob('000000000101', alpha, 'login', 'done', {
-    age: 240_000, result: { ok: true, state: 'logged_in', detail: '登录状态已核对' }
+    age: 240_000, result: { ok: true, state: 'logged_in', detail: '登录状态已核对' },
+    params: { auto: true, chain: { batch: 'imp-fixture-history', step: 0, steps: ['login', 'agauth', 'gcpunlock'] } }
   });
   addJob('000000000102', beta, 'verify', 'review', {
     age: 180_000, result: { ok: false, state: 'session_unconfirmed', detail: '登录态待重新核对' }
@@ -183,6 +184,7 @@ function seedRuntime() {
 await seedAccounts();
 await seedPoolsAndProxies();
 await seedReadyQr(idForEmail(kai), now);
+if (process.env.FOOGLE_FIXTURE_PAUSE_JOBS === '1') runner.pump = () => {};
 seedRuntime();
 await seedFixtureUsers();
 await import('../../../src/server.js');

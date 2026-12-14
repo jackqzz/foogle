@@ -4,13 +4,12 @@ import { useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { api, errorMessage } from '../api';
 import { Button, Loading, Notice, PageHeader, Panel, RefreshButton, useFeedback } from '../ui';
-import { countryChoices, settingsFields, settingsPatch, smsService } from './settingsModel';
-import type { Country, SettingsConfig, SettingsFields } from './settingsModel';
-
-type SettingsResponse = {
-  config: SettingsConfig;
-  meta: { node: string; chromeMajor: number; liveSessions: number };
-};
+import { ProbeFeedback } from './ProbeFeedback';
+import type { ProbeResponse } from './ProbeFeedback';
+import { PushTargetsSettings } from './PushTargetsSettings';
+import { pushTargetsKey } from './pushModel';
+import { configKey, countryChoices, settingsFields, settingsPatch, smsService } from './settingsModel';
+import type { Country, SettingsConfig, SettingsFields, SettingsResponse } from './settingsModel';
 
 type CountryCatalog = {
   items: Country[];
@@ -21,10 +20,9 @@ type CountryCatalog = {
 };
 
 type SmsCredentials = { apiKey: string; service: string; country: number };
-type CheckboxField = 'headless' | 'keepBrowserOpenOnError' | 'smsEnabled' | 'smsAutoCancel';
+type CheckboxField = 'headless' | 'keepBrowserOpenOnError' | 'smsEnabled' | 'smsAutoCancel' | 'matrixrouterEnabled' | 'bykeyEnabled';
 type TextField = Exclude<keyof SettingsFields, CheckboxField>;
 
-const configKey = ['config'];
 const countryKey = ['sms-countries'];
 const browserModes = {
   roxy: 'Roxy 指纹浏览器',
@@ -74,6 +72,7 @@ export function SettingsPage() {
       await Promise.all([
         client.invalidateQueries({ queryKey: configKey }),
         client.invalidateQueries({ queryKey: ['overview'] }),
+        client.invalidateQueries({ queryKey: pushTargetsKey }),
       ]);
     },
   });
@@ -89,6 +88,11 @@ export function SettingsPage() {
     gcTime: 0,
     mutationFn: (body: SmsCredentials) => api<{ balance: number }>('/api/sms/balance', { method: 'POST', body }),
   });
+  const roxyProbe = useMutation({
+    gcTime: 0,
+    mutationFn: (body: { baseUrl: string; apiKey: string }) =>
+      api<ProbeResponse>('/api/roxy/probe', { method: 'POST', body }),
+  });
 
   if (!query.data) return <>
     <PageHeader title="运行设置">
@@ -101,7 +105,7 @@ export function SettingsPage() {
 
   const baseline = settingsFields(query.data.config);
   const form = { ...baseline, ...changes };
-  const patch = settingsPatch(baseline, changes);
+  const patch = settingsPatch(baseline, changes, query.data.config.push);
   const hasChanges = Object.keys(patch).length > 0;
   const meta = query.data.meta;
 
@@ -116,6 +120,7 @@ export function SettingsPage() {
       if (!balance.isIdle) balance.reset();
       if (!refreshCatalog.isIdle) refreshCatalog.reset();
     }
+    if (name === 'roxyBaseUrl' || name === 'roxyApiKey') roxyProbe.reset();
   }
 
   function textField(name: TextField) {
@@ -163,14 +168,21 @@ export function SettingsPage() {
             {Object.entries(browserModes).map(([mode, label]) => <option value={mode} key={mode}>{label}</option>)}
           </select></label>
           <label>CDP 端点（attach 模式）<input className="field" placeholder="http://127.0.0.1:9222" {...textField('attachEndpoint')} /></label>
-          <label>Roxy API 地址<input className="field" placeholder="http://192.168.1.120:50000" {...textField('roxyBaseUrl')} /></label>
-          <label>Roxy API Key<input type="password" className="field" autoComplete="off" {...textField('roxyApiKey')} /></label>
+          <label>Roxy API 地址<input className="field" placeholder="http://192.168.1.120:50000" disabled={roxyProbe.isPending} {...textField('roxyBaseUrl')} /></label>
+          <label>Roxy API Key<input type="password" className="field" autoComplete="new-password" disabled={roxyProbe.isPending} {...textField('roxyApiKey')} /></label>
           <label>AdsPower API 地址<input className="field" placeholder="http://192.168.1.120:50325" {...textField('adsBaseUrl')} /></label>
           <label>AdsPower API Key<input type="password" className="field" autoComplete="off" {...textField('adsApiKey')} /></label>
           <div className="grid content-start gap-3 pt-1">
             <label className="flex items-center gap-2"><input type="checkbox" {...checkbox('headless')} />无头模式</label>
             <label className="flex items-center gap-2"><input type="checkbox" {...checkbox('keepBrowserOpenOnError')} />失败时保留窗口供人工处理</label>
           </div>
+        </div>
+        <div className="grid gap-2 border-t border-line px-4 py-3">
+          <Button className="justify-self-start" loading={roxyProbe.isPending} loadingLabel="测试中…" onClick={() => roxyProbe.mutate({
+            baseUrl: form.roxyBaseUrl.trim(), apiKey: form.roxyApiKey.trim(),
+          })}>测试 Roxy 连通性</Button>
+          <p className="text-xs text-muted">可直接测试当前输入。API Key 留空或保留掩码时使用已保存的 Key。</p>
+          <ProbeFeedback result={roxyProbe.data} error={roxyProbe.error} />
         </div>
       </Panel>
 
@@ -219,6 +231,7 @@ export function SettingsPage() {
           {balance.isError && <Notice tone="danger">余额查询失败，{smsError(errorMessage(balance.error))}</Notice>}
         </div>}
       </Panel>
+      <PushTargetsSettings form={form} update={update} />
     </fieldset>
   </form>;
 }

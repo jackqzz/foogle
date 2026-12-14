@@ -164,9 +164,11 @@ function familyInspection(state, key, children, checkedAt) {
     .map((child, index) => rosterMember(child.label, child.email, index + 1));
   if (key === 'aurora') members.push(rosterMember('Lin · 访客', `guest.lin@${domain}`, 5));
   const sharing = ['cedar', 'grove', 'spruce', 'tide'].includes(key) ? 'off' : 'on';
+  const invitations = children.filter(child => child.parentKey === key && child.inviteState === 'sent' && child.status !== 'dead')
+    .map((child, index) => ({ id: String(804_300 + index), name: child.label, email: child.email }));
   return {
     state, sharing, memberCount: members.length, capacity: 6, full: members.length === 5,
-    members: members.map(member => member.name), memberRefs: members, checkedAt,
+    members: members.map(member => member.name), memberRefs: members, invitations, domVerified: key !== 'cedar', checkedAt,
     detail: `已核对 ${members.length} 位家庭成员，${sharing === 'on' ? '套餐共享已开启' : '套餐共享待开启'}`
   };
 }
@@ -189,18 +191,29 @@ function subscriptionInspection(plan, now, checkedAt) {
 
 function cloudInspection(account, checkedAt) {
   const state = account.key === 'echo' ? 'banned'
-    : ['aurora', 'bay', 'alex', 'della', 'ivy', 'orbit', 'mika'].includes(account.key) ? 'clean' : 'unknown';
+    : account.key === 'marlowe' ? 'unauthorized'
+      : ['aurora', 'bay', 'alex', 'della', 'gray', 'ivy', 'orbit', 'mika'].includes(account.key) ? 'clean' : 'unknown';
   if (state === 'unknown' && !account.shell) return null;
   const shell = account.shell ? { state: account.shell, checkedAt, detail: shellDetails[account.shell] } : null;
   return {
     state, shell,
-    detail: state === 'clean' ? '最近一次示例检查通过' : state === 'banned' ? '示例账号访问已停用' : '',
+    detail: state === 'clean' ? '最近一次示例检查通过' : state === 'banned' ? '示例账号访问已停用'
+      : state === 'unauthorized' ? '示例授权已过期' : '',
     checkedAt: state === 'unknown' ? 0 : checkedAt,
     refreshToken: state === 'unknown' ? '' : 'demo-placeholder-refresh-token',
     authorizedAt: state === 'unknown' ? 0 : checkedAt - 19 * minute,
     unlock: state === 'clean' ? { state: 'unlocked', project: `demo-cloud-${account.key}`, detail: '示例项目已关联', checkedAt }
       : state === 'banned' ? { state: 'ineligible', detail: '示例账号无法关联项目', checkedAt } : null,
-    lastAuthStats: state === 'unknown' ? null : { totalMs: 7_254, browserRequests: 11, nodeCalls: [] }
+    lastAuthStats: state === 'unknown' ? null : { totalMs: 7_254, browserRequests: 11, nodeCalls: [] },
+    ...(account.key === 'aurora' || account.key === 'alex' ? {
+      requestProbe: { ok: true, status: 200, ms: 840, checkedAt, detail: '样例请求已通过' },
+      quota: {
+        ok: true, checkedAt, detail: '样例额度同步完成', groups: [{ name: 'Gemini', buckets: [
+          { id: 'demo-hourly', window: '小时额度', remainingPct: 75, resetTime: new Date(checkedAt + 63 * minute).toISOString() },
+          { id: 'demo-weekly', window: '每周额度', remainingPct: 42, resetTime: new Date(checkedAt + 3 * day).toISOString() }
+        ] }], models: [{ modelId: 'gemini-example', remainingPct: 75 }]
+      }
+    } : {})
   };
 }
 
@@ -267,9 +280,26 @@ export async function seedDemoAccounts(now) {
       history: checked ? [{ ts: now - (65 + index % 19) * minute, action: 'verify', ok: loggedIn, state: status, detail: statusDetail }] : [],
       ...(['fjord', 'lark', 'sol'].includes(key) ? { password: '', totp: '', recovery: '' } : {}),
       ...(key === 'aurora' ? {
-        familyKicks: [{ name: 'Morgan', email: `former.morgan@${domain}`, memberId: '804207', method: 'protocol', at: now - 4 * day }]
+        familyKicks: [{ name: 'Morgan', email: `former.morgan@${domain}`, memberId: '804207', method: 'protocol', at: now - 4 * day }],
+        push: {
+          matrixrouter: { ok: true, remoteId: 'demo-remote-101', at: now - 31 * minute },
+          bykey: { ok: false, error: '样例目标暂不可用', at: now - 16 * minute }
+        }
       } : {})
     });
   }
   return { masters, children, standalone };
+}
+
+export async function seedDemoArchive(now) {
+  const external = [accountIdentity('handoff', 'child'), accountIdentity('delivery', 'standalone')];
+  const deleted = [accountIdentity('removed', 'child'), accountIdentity('obsolete', 'standalone')];
+  for (const [index, account] of [...external, ...deleted].entries()) {
+    const isExternal = external.includes(account);
+    const at = now - (index + 1) * day;
+    await importGroup([account], { role: account.role });
+    await patchAccount(account.id, isExternal
+      ? { label: '演示 · 已交付', status: 'logged_in', external: true, externalAt: at, externalBy: 'export' }
+      : { label: '演示 · 可恢复', status: 'logged_out', deleted: true, deletedAt: at });
+  }
 }

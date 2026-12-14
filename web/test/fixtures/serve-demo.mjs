@@ -1,16 +1,17 @@
 import http from 'node:http';
 import { seedCountries, writeCache } from '../../../src/google/sms-catalog.js';
-import { seedDemoAccounts } from './demo-accounts.mjs';
+import { seedDemoAccounts, seedDemoArchive } from './demo-accounts.mjs';
 import { seedDemoResources } from './demo-resources.mjs';
 import { seedDemoRuntime } from './demo-runtime.mjs';
 import { seedDemoQr } from './demo-qr.mjs';
-import { seedFixtureUsers } from './system-users.mjs';
+import { seedDemoUsers } from './system-users.mjs';
 
 const reads = new Set([
   '/api/overview', '/api/health', '/api/events', '/api/accounts', '/api/export', '/api/export-text',
-  '/api/jobs', '/api/logs', '/api/pool', '/api/proxies', '/api/config', '/api/sms/active', '/api/qr-queue', '/api/auth/me'
+  '/api/jobs', '/api/logs', '/api/pool', '/api/proxies', '/api/config', '/api/sms/active', '/api/qr-queue', '/api/auth/me',
+  '/api/users', '/api/channels', '/api/channels/mine', '/api/push/targets'
 ]);
-const accountView = /^\/api\/accounts\/[0-9a-f]+(?:\/(?:children|profile|totp|qr\.png))?$/;
+const accountView = /^\/api\/accounts\/[0-9a-f]+(?:\/(?:children|profile|totp|qr-status|qr\.png))?$/;
 const manualAnswer = /^\/api\/accounts\/[0-9a-f]+\/container-jobs\/[0-9a-f]+\/answer$/;
 
 function demoAllows(req) {
@@ -28,9 +29,10 @@ function demoAllows(req) {
 
 const now = Date.now();
 const accounts = await seedDemoAccounts(now);
+await seedDemoArchive(now);
 const pools = await seedDemoResources(now, accounts);
 await seedDemoRuntime(now, accounts, pools);
-const users = await seedFixtureUsers();
+const users = await seedDemoUsers();
 await seedDemoQr(now, accounts, users);
 writeCache({
   source: 'seed', fetchedAt: now,

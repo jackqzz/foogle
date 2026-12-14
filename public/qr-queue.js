@@ -80,10 +80,17 @@ function sendAction(id, kind) {
 function renderOperator() {
   const user = queue?.me;
   if (!user) return;
-  const count = Number(queue.stats?.[user.id] || 0);
+  const channel = queue.channel;
+  const count = channel?.total ?? Number(queue.stats?.[user.id] || 0);
+  const today = document.querySelector('#operator-today');
+  const accounts = document.querySelector('#operator-accounts');
   document.querySelector('#active-operator').textContent = [user.email, roleLabels[user.role]].filter(Boolean).join(' · ');
   document.querySelector('#operator-scope').hidden = !queue.scope;
   document.querySelector('#operator-count').textContent = `${count} 次扫码完成`;
+  today.hidden = !channel;
+  today.textContent = channel ? `今日扫码 ${channel.today} 次` : '';
+  accounts.hidden = !channel;
+  accounts.textContent = channel ? `归属账号 ${channel.accounts} 个` : '';
   document.querySelector('#admin-console').hidden = !['admin', 'super'].includes(user.role);
 }
 
@@ -160,7 +167,7 @@ function renderCard(item) {
   title.append(details);
   const header = element('header', 'card-title');
   const meta = element('div', 'card-meta');
-  const checking = item.state === 'manual_checking';
+  const checking = item.state === 'manual_checking' || item.state === 'manual_confirmed';
   const unlocking = item.state === 'unlocking';
   const ready = Boolean(item.hasQr && item.mtime);
   let status = item.claimedByMe ? '等待扫码' : '待认领';
@@ -275,7 +282,7 @@ function renderQueue() {
 
 function scheduleTransitionRefresh() {
   const transitioning = queue?.items?.some(item =>
-    item.refreshRequested || ['manual_checking', 'unlocking'].includes(item.state) || !item.hasQr);
+    item.refreshRequested || ['manual_checking', 'manual_confirmed', 'unlocking'].includes(item.state) || !item.hasQr);
   transitionDeadline = transitioning ? transitionDeadline || Date.now() + 120_000 : 0;
   const delay = !document.hidden && Date.now() < transitionDeadline ? 2500 : 15_000;
   pollTimer = setTimeout(() => {

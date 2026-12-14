@@ -1,14 +1,16 @@
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, errorMessage } from '../api';
+import { configKey } from '../resources/settingsModel';
+import type { SettingsResponse } from '../resources/settingsModel';
 import { Badge, Button, Dialog, Empty, Loading, Notice, useFeedback } from '../ui';
-import { accountPath, batchFeedback, post, readAccounts } from './account-requests';
+import { accountPath, batchFeedback, post } from './account-requests';
 import { roleLabels, useCopy } from './account-display';
-import { accountImportBody, buildAccountIndex, confirmedImportIds, masterAssignment, textExportPath } from './model';
-import type { Account, AccountKind, FamilyMember, ImportIssue, ImportResult, TextExportScope } from './model';
+import { accountImportBody, masterAssignment, textExportPath } from './model';
+import type { Account, AccountKind, FamilyMember, ImportAction, ImportIssue, ImportResult, TextExportScope } from './model';
 
 const importActions = { warmup: '预热访问', login: '登录' } as const;
-type ImportAction = keyof typeof importActions;
 
 const importOutcomes: Record<string, string> = {
   added: '新增', updated: '更新', skipped: '跳过', conflict: '冲突', error: '错误'
@@ -68,8 +70,8 @@ function ImportPreview({ result }: { result: ImportResult }) {
   </div>;
 }
 
-export function ImportDialog({ kind, parentEmail, onClose, onImported }: {
-  kind: AccountKind; parentEmail?: string; onClose: () => void; onImported: () => void;
+export function ImportDialog({ kind, onClose, onImported }: {
+  kind: AccountKind; onClose: () => void; onImported: (batch?: string) => void;
 }) {
   const [text, setText] = useState('');
   const [proxy, setProxy] = useState('');
@@ -82,6 +84,12 @@ export function ImportDialog({ kind, parentEmail, onClose, onImported }: {
   const timer = useRef<number | undefined>(undefined);
   const savingRef = useRef(false);
   const notify = useFeedback();
+  const settings = useQuery({
+    queryKey: configKey,
+    queryFn: ({ signal }) => api<SettingsResponse>('/api/config', { signal }),
+    gcTime: 0
+  });
+  const policy = settings.data?.config.autoImport;
 
   function resetPreview() {
     request.current?.abort();
@@ -101,7 +109,7 @@ export function ImportDialog({ kind, parentEmail, onClose, onImported }: {
     try {
       const result = await api<ImportResult>('/api/accounts/import', {
         method: 'POST',
-        body: accountImportBody({ kind, text, proxy, parentEmail }, true),
+        body: accountImportBody({ kind, text, proxy }, true),
         signal: controller.signal
       });
       if (controller.signal.aborted) return;
@@ -120,7 +128,7 @@ export function ImportDialog({ kind, parentEmail, onClose, onImported }: {
       if (request.current === controller) request.current = null;
       if (!controller.signal.aborted) setPreviewing(false);
     }
-  }, [kind, text, proxy, parentEmail]);
+  }, [kind, text, proxy]);
 
   useEffect(() => {
     if (text.trim()) timer.current = window.setTimeout(() => void loadPreview(), 700);
@@ -138,7 +146,9 @@ export function ImportDialog({ kind, parentEmail, onClose, onImported }: {
     setError('');
     let result: ImportResult;
     try {
-      result = await post<ImportResult>('/api/accounts/import', accountImportBody({ kind, text, proxy, parentEmail }, false));
+      result = await post<ImportResult>('/api/accounts/import', accountImportBody({
+        kind, text, proxy, afterAction: after || undefined
+      }, false));
     } catch (failure) {
       setError(`导入失败 · ${errorMessage(failure)}`);
       savingRef.current = false;
@@ -146,35 +156,20 @@ export function ImportDialog({ kind, parentEmail, onClose, onImported }: {
       return;
     }
 
-    onImported();
+    onImported(result.autoImportBatch);
     const exhausted = result.proxyAssign?.exhausted?.length ?? 0;
     const assigned = result.proxyAssign?.assigned || 0;
     const summary = `导入完成 · 新增 ${result.added} · 更新 ${result.updated} · 跳过 ${result.skipped}`
       + (result.conflicts.length ? ` · 冲突 ${result.conflicts.length}` : '')
       + (assigned ? ` · 分配代理 ${assigned} 个` : '')
       + (exhausted ? ` · ${exhausted} 个账号缺可用代理` : '');
-    let feedback = summary;
-    let tone: 'success' | 'warning' = exhausted || result.conflicts.length || result.errors.length ? 'warning' : 'success';
-    if (after && (result.added || result.updated)) {
-      try {
-        const snapshot = buildAccountIndex(await readAccounts());
-        const ids = confirmedImportIds(kind, result.items, snapshot);
-        if (ids.length) {
-          const queued = await post<{ queued: number; skipped?: number }>('/api/batch', { action: after, ids, invitees: [] });
-          feedback += `。 ${batchFeedback(importActions[after], queued)}`;
-        } else {
-          feedback += '。未找到可提交后续任务的账号';
-          tone = 'warning';
-        }
-      } catch (failure) {
-        feedback += `。 ${importActions[after]}未入队 · ${errorMessage(failure)}`;
-        tone = 'warning';
-      } finally {
-        onImported();
-      }
-    }
+    const jobs = result.importJobs;
+    const feedback = jobs ? `。${batchFeedback(importActions[jobs.action], jobs)}`
+      : result.autoImportJobs ? `。自动流水线已入队 ${result.autoImportJobs} 个账号`
+        : after ? '。后端未返回入队结果' : '';
+    const hasWarnings = exhausted || result.conflicts.length || result.errors.length || jobs?.skipped || (after && !jobs?.queued);
     onClose();
-    notify(feedback, tone);
+    notify(summary + feedback, hasWarnings ? 'warning' : 'success');
   }
 
   const isMaster = kind === 'masters';
@@ -187,9 +182,7 @@ export function ImportDialog({ kind, parentEmail, onClose, onImported }: {
 
   return <Dialog title={isMaster ? '导入母号' : '导入子号'} onClose={() => { if (!saving) onClose(); }}>
     <form onSubmit={event => void commit(event)} className="grid gap-4">
-      <Notice>{isMaster ? '母号导入会跳过文本中标为子号的行。' : parentEmail
-        ? `默认归属 ${parentEmail}，行内显式归属按预览显示。`
-        : '普通行导入为子号，首次使用浏览器时分配池容器。'}</Notice>
+      <Notice>{isMaster ? '母号导入会跳过文本中标为子号的行。' : '普通行导入为子号，首次使用浏览器时分配池容器。'}</Notice>
       <label>账号文本
         <textarea className="field min-h-32 resize-y font-mono text-xs" placeholder="邮箱----密码----辅助邮箱----2FA" spellCheck={false}
           autoComplete="off" value={text} disabled={saving} onChange={event => { resetPreview(); setText(event.target.value); }} />
@@ -201,8 +194,13 @@ export function ImportDialog({ kind, parentEmail, onClose, onImported }: {
         </label>
         <label>导入后自动动作
           <select className="field" value={after} disabled={saving} onChange={event => setAfter(event.target.value as ImportAction | '')}>
-            <option value="">不执行</option><option value="warmup">预热访问</option><option value="login">登录</option>
+            <option value="">按自动化设置</option>
+            {Object.entries(importActions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
+          <span className="muted text-xs">{after ? '此次导入按所选动作入队。'
+            : settings.isPending ? '正在读取流水线设置…'
+              : settings.isError ? '暂未读取到流水线设置。'
+                : policy?.enabled && !(isMaster && policy.scope === 'children') ? '新增账号进入自动流水线。' : '当前设置下，此类导入无需入队。'}</span>
         </label>
       </div>
       <div className="actions justify-between">
@@ -223,13 +221,20 @@ const exportScopeLabels: Record<TextExportScope, string> = {
   all: '全部账号', masters: '仅母号', children: '仅子号', standalone: '仅独立号', by_parent: '指定母号下的子号'
 };
 
-export function TextExportDialog({ ids, masters, onClose }: { ids: string[]; masters: Account[]; onClose: () => void }) {
+type TextExportResult = { text: string; count: number; ids: string[] };
+
+export function TextExportDialog({ ids, masters, onClose, onMarked }: {
+  ids: string[]; masters: Account[]; onClose: () => void; onMarked: (ids: string[]) => void;
+}) {
   const [scope, setScope] = useState<TextExportScope>('all');
   const [parent, setParent] = useState(masters[0]?.id ?? '');
-  const [result, setResult] = useState<{ path: string; text: string; count: number }>();
+  const [result, setResult] = useState<TextExportResult & { path: string }>();
   const [error, setError] = useState<{ path: string; message: string }>();
+  const [busy, setBusy] = useState<'copy' | 'mark'>();
+  const [markError, setMarkError] = useState('');
   const output = useRef<HTMLTextAreaElement>(null);
   const copy = useCopy();
+  const notify = useFeedback();
   const path = textExportPath(ids, scope, parent);
 
   useEffect(() => {
@@ -237,7 +242,8 @@ export function TextExportDialog({ ids, masters, onClose }: { ids: string[]; mas
     const controller = new AbortController();
     setResult(undefined);
     setError(undefined);
-    void api<{ text: string; count: number }>(path, { signal: controller.signal })
+    setMarkError('');
+    void api<TextExportResult>(path, { signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) setResult({ path, ...data }); })
       .catch(failure => { if (!controller.signal.aborted) setError({ path, message: errorMessage(failure) }); });
     return () => controller.abort();
@@ -246,16 +252,39 @@ export function TextExportDialog({ ids, masters, onClose }: { ids: string[]; mas
   const current = result?.path === path ? result : undefined;
   const failure = error?.path === path ? error.message : '';
 
-  return <Dialog title="导出账号（文本）" onClose={onClose}>
+  async function copyExport(mark: boolean) {
+    if (busy || !current?.text || (mark && !current.ids?.length)) return;
+    if (mark && !window.confirm(`将导出的 ${current.count} 个账号移至「外部账号」？`)) return;
+    setBusy(mark ? 'mark' : 'copy');
+    setMarkError('');
+    try {
+      if (!await copy(current.text, ` ${current.count} 个账号`)) {
+        output.current?.select();
+        return;
+      }
+      if (mark) {
+        const response = await post<{ marked: number }>('/api/accounts/external', { ids: current.ids, on: true, by: 'export' });
+        onMarked(current.ids);
+        onClose();
+        notify(`已复制导出内容并标记 ${response.marked} 个外部账号`, 'success');
+      }
+    } catch (error) {
+      setMarkError(`已复制导出内容。标记外部失败 · ${errorMessage(error)}`);
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  return <Dialog title="导出账号（文本）" onClose={() => { if (!busy) onClose(); }}>
     <div className="grid gap-4">
       {ids.length ? <Notice>按列表勾选导出 {ids.length} 个账号。</Notice> : <div className="section-grid">
         <label>导出范围
-          <select className="field" value={scope} onChange={event => setScope(event.target.value as TextExportScope)}>
+          <select className="field" value={scope} disabled={Boolean(busy)} onChange={event => setScope(event.target.value as TextExportScope)}>
             {Object.entries(exportScopeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
         {scope === 'by_parent' && <label>选择母号
-          <select className="field" value={parent} onChange={event => setParent(event.target.value)}>
+          <select className="field" value={parent} disabled={Boolean(busy)} onChange={event => setParent(event.target.value)}>
             {masters.map(master => <option key={master.id} value={master.id}>{master.email}</option>)}
           </select>
         </label>}
@@ -264,11 +293,12 @@ export function TextExportDialog({ ids, masters, onClose }: { ids: string[]; mas
         导出 {current.count} 个账号 · 邮箱----密码----辅助邮箱----2FA----RT
         <textarea ref={output} readOnly spellCheck={false} autoComplete="off" className="field min-h-48 resize-y font-mono text-xs" value={current.text} />
       </label>}
+      {markError && <Notice tone="danger">{markError}</Notice>}
       <div className="actions justify-end">
-        <Button onClick={onClose}>关闭</Button>
-        <Button variant="primary" disabled={!current?.text} onClick={() => {
-          if (current?.text) void copy(current.text, ` ${current.count} 个账号`).then(ok => { if (!ok) output.current?.select(); });
-        }}>复制全部</Button>
+        <Button onClick={onClose} disabled={Boolean(busy)}>关闭</Button>
+        <Button disabled={!current?.text || busy === 'mark'} loading={busy === 'copy'} loadingLabel="正在复制…" onClick={() => void copyExport(false)}>复制全部</Button>
+        <Button variant="primary" disabled={!current?.text || !current.ids?.length || busy === 'copy'} loading={busy === 'mark'}
+          loadingLabel="正在导出…" onClick={() => void copyExport(true)}>导出并标记外部</Button>
       </div>
     </div>
   </Dialog>;

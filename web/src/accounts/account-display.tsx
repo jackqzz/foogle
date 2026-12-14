@@ -6,7 +6,7 @@ import type { Tone } from '../ui';
 import { accountPath, actionLabel, post } from './account-requests';
 import type { AccountOperations } from './account-requests';
 import { hasNoSubscription, isMarkedDead, statusLabels } from './model';
-import type { Account, AccountProxyInfo, AccountRole, Subscription } from './model';
+import type { Account, AccountEvidence, AccountHistory, AccountProxyInfo, AccountRole, Subscription } from './model';
 
 export const roleLabels: Record<AccountRole, string> = { master: '母号', child: '子号', standalone: '独立号' };
 
@@ -34,7 +34,7 @@ export const paymentLabels: Record<string, { label: string; tone: Tone }> = {
   error: { label: '侦察失败', tone: 'danger' }
 };
 
-export const unlockLabels: Record<string, { label: string; tone: Tone }> = {
+const unlockLabels: Record<string, { label: string; tone: Tone }> = {
   unlocked: { label: '已解锁', tone: 'success' },
   eligible: { label: '未解锁', tone: 'warning' },
   ineligible: { label: '不可解锁', tone: 'danger' },
@@ -47,9 +47,45 @@ export const shellLabels: Record<string, { label: string; tone: Tone }> = {
   bound_phone: { label: '原号验证', tone: 'warning' },
   disabled: { label: '云服务已禁', tone: 'danger' },
   manual_qr: { label: '待扫码', tone: 'warning' },
+  manual_checking: { label: '系统复核中', tone: 'info' },
+  unlocking: { label: '解锁中', tone: 'info' },
+  manual_confirmed: { label: '扫码待复核', tone: 'info' },
+  qr_unverified: { label: '解锁未核实', tone: 'warning' },
   qr_failed: { label: '扫码终止', tone: 'danger' },
+  probe_failed: { label: '复核失败', tone: 'danger' },
+  sms_failed: { label: '短信验证失败', tone: 'danger' },
   unknown: { label: '云服务未知', tone: 'neutral' }
 };
+
+function gcpBadge(state: string, evidence?: AccountEvidence | null) {
+  return {
+    state, ...(unlockLabels[state] ?? shellLabels[state] ?? unlockLabels.unknown),
+    detail: evidence?.detail, checkedAt: evidence?.checkedAt
+  };
+}
+
+export function gcpStatus(agy: Account['agy']) {
+  if (!agy) return;
+  const { unlock, shell, requestProbe } = agy;
+  if (agy.state === 'banned') return gcpBadge('ineligible', agy);
+  if (shell?.state === 'disabled') return gcpBadge('disabled', shell);
+  if (requestProbe?.ok === true) return gcpBadge('unlocked', unlock?.state === 'unlocked' ? unlock : requestProbe);
+  if (agy.unlockedForFamily) return gcpBadge('unlocked', unlock?.state === 'unlocked' ? unlock : shell);
+
+  const requestNeedsVerification = /verify your account|validation_required|further action is required|verify=/i.test(
+    `${requestProbe?.error || ''} ${requestProbe?.detail || ''}`
+  );
+  if (unlock?.state === 'unlocked' && !requestNeedsVerification) return gcpBadge('unlocked', unlock);
+  if (unlock?.state === 'ineligible') return gcpBadge('ineligible', unlock);
+
+  const needsVerification = requestNeedsVerification || unlock?.state === 'eligible';
+  const shellState = shell?.state;
+  if (shellState && shellState !== 'unknown' && Object.hasOwn(shellLabels, shellState) && (shellState !== 'clean' || !needsVerification)) {
+    return gcpBadge(shellState, shell);
+  }
+  if (needsVerification) return gcpBadge('eligible', requestNeedsVerification ? requestProbe : unlock);
+  if (unlock || shell || requestProbe) return gcpBadge('unknown', unlock ?? shell ?? requestProbe);
+}
 
 const statusTones: Record<string, Tone> = {
   logged_in: 'success', running: 'info', launching: 'info',
@@ -108,16 +144,15 @@ export function SubscriptionBadge({ account, parent }: { account: Account; paren
 
 export function AccountFlags({ account }: { account: Account }) {
   const agy = account.agy;
-  const unlock = agy?.unlock?.state ? unlockLabels[agy.unlock.state] : undefined;
-  const shell = agy?.shell?.state ? shellLabels[agy.shell.state] : undefined;
+  const gcp = gcpStatus(agy);
   return <>
     {account.live && <Badge tone="success">运行中</Badge>}
     {isMarkedDead(account) && account.status !== 'dead' && <Badge tone="danger">死号</Badge>}
     {account.hasPassword === false && <Badge tone="warning">缺密码</Badge>}
     {agy?.state === 'banned' ? <Badge tone="danger">反重力封</Badge>
+      : agy?.state === 'unauthorized' ? <Badge tone="danger">掉授权</Badge>
       : (agy?.state === 'clean' || agy?.refreshToken) && <Badge tone="success">已授权</Badge>}
-    {unlock && agy?.unlock?.state !== 'eligible' && agy?.unlock?.state !== 'unknown' && <Badge tone={unlock.tone}>{unlock.label}</Badge>}
-    {shell && agy?.shell?.state !== 'unknown' && <Badge tone={shell.tone}>{shell.label}</Badge>}
+    {gcp && gcp.state !== 'eligible' && gcp.state !== 'unknown' && <span title={gcp.detail}><Badge tone={gcp.tone}>{gcp.label}</Badge></span>}
   </>;
 }
 
@@ -127,29 +162,61 @@ export function proxyInfoLine(info?: AccountProxyInfo | null) {
   return [info.exitIp || '连通', info.country, info.ms == null ? '' : `${info.ms}ms`].filter(Boolean).join(' · ');
 }
 
+const reviewOutcomes = new Set(['session_unconfirmed', 'manual_qr', 'manual_checking', 'unlocking', 'manual_confirmed', 'qr_unverified']);
+
+export function HistoryOutcome({ entry }: { entry?: AccountHistory }) {
+  if (entry?.state && reviewOutcomes.has(entry.state)) return <Badge tone="warning">待核对</Badge>;
+  if (entry?.ok === false) return <Badge tone="danger">失败</Badge>;
+  return null;
+}
+
 export function LatestActivity({ account }: { account: Account }) {
   const latest = account.history?.[0];
   const succeeded = account.stats?.loginOk ?? 0;
   const failed = account.stats?.loginFail ?? 0;
   return <div className="grid gap-1 text-xs">
     <span className="actions">{actionLabel(latest?.action || latest?.type)}
-      {latest?.state === 'session_unconfirmed' ? <Badge tone="warning">待核对</Badge> : latest?.ok === false && <Badge tone="danger">失败</Badge>}
+      <HistoryOutcome entry={latest} />
     </span>
     <span className="muted whitespace-nowrap">{clock(latest?.ts)} · 登录 {succeeded}/{succeeded + failed}</span>
   </div>;
 }
 
+function copyWithSelection(text: string) {
+  const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.readOnly = true;
+  area.className = 'sr-only';
+  (previous?.closest('dialog[open]') ?? document.body).append(area);
+  try {
+    area.focus();
+    area.select();
+    area.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    area.remove();
+    previous?.focus({ preventScroll: true });
+  }
+}
+
 export function useCopy() {
   const notify = useFeedback();
   return async function copy(text: string, label: string) {
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(text);
-      notify(`已复制${label}`, 'success');
-      return true;
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
     } catch {
-      notify(`复制${label}失败`, 'warning');
-      return false;
+      // A browser can deny modern clipboard access while permitting a selected-text copy.
     }
+    if (!copied) copied = copyWithSelection(text);
+    notify(copied ? `已复制${label}` : `复制${label}失败`, copied ? 'success' : 'warning');
+    return copied;
   };
 }
 
@@ -189,22 +256,32 @@ export function TotpButton({ id }: { id: string }) {
 }
 
 export function QrActions({ account, operations }: { account: Account; operations: AccountOperations }) {
-  if (account.agy?.shell?.state !== 'manual_qr') return null;
+  const state = gcpStatus(account.agy)?.state;
+  const href = `/qr/${encodeURIComponent(account.id)}`;
+  if (state === 'manual_checking' || state === 'unlocking' || state === 'manual_confirmed') {
+    return <a className="text-link text-xs" href={href} target="_blank" rel="noreferrer">查看扫码进度</a>;
+  }
+  if (state !== 'manual_qr') return null;
   if (!account.hasQr) return <span className="muted text-xs">待截图</span>;
   const busy = operations.pending.has(account.id);
+  const canSubmit = Boolean(account.agy?.refreshToken);
 
   function resolve(action: 'done' | 'fail') {
     if (action === 'fail' && !window.confirm('终止此账号的扫码验证？')) return;
     void operations.run(account.id, async () => {
-      await post(accountPath(account.id, 'qr-resolve'), { action });
-      operations.refresh(account.id);
-      operations.notify(action === 'done' ? '已记录扫码完成' : '已终止扫码验证', 'success');
+      try {
+        await post(accountPath(account.id, 'qr-resolve'), { action });
+        operations.notify(action === 'done' ? '已提交扫码结果，系统复核中' : '已终止扫码验证', action === 'done' ? 'info' : 'success');
+      } finally {
+        operations.refresh(account.id);
+      }
     });
   }
 
   return <div className="actions">
-    <a className="text-link text-xs" href={`/qr/${encodeURIComponent(account.id)}`} target="_blank" rel="noreferrer">查看二维码</a>
-    <Button variant="quiet" className="min-h-7 px-1.5 py-0 text-xs" disabled={busy} onClick={() => resolve('done')}>已扫完</Button>
+    <a className="text-link text-xs" href={href} target="_blank" rel="noreferrer">查看二维码</a>
+    <Button variant="quiet" className="min-h-7 px-1.5 py-0 text-xs" disabled={busy || !canSubmit}
+      title={canSubmit ? '提交扫码结果，等待系统复核' : '授权后可提交扫码复核'} onClick={() => resolve('done')}>已扫完</Button>
     <Button variant="quiet" className="min-h-7 px-1.5 py-0 text-xs" disabled={busy} onClick={() => resolve('fail')}>终止</Button>
   </div>;
 }

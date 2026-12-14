@@ -10,6 +10,8 @@ import type { Tone } from './ui';
 
 const alertLabels: Record<string, { name: string; link: string; linkLabel: string; tone: Tone }> = {
   'manual-jobs': { name: '任务待人工处理', link: '/tasks?status=manual', linkLabel: '查看任务', tone: 'warning' },
+  'waiting-qr': { name: '账号待扫码', link: '/qrs', linkLabel: '打开扫码台', tone: 'warning' },
+  'reviewing-qr': { name: '扫码结果复核中', link: '/qrs', linkLabel: '打开扫码台', tone: 'info' },
   'failed-jobs': { name: '任务执行失败', link: '/tasks?status=failed', linkLabel: '查看任务', tone: 'danger' },
   'review-jobs': { name: '任务结果待核对', link: '/tasks?status=review', linkLabel: '查看任务', tone: 'warning' },
   'failed-proxies': { name: '代理体检失败', link: '/proxies?status=fail', linkLabel: '查看代理', tone: 'danger' },
@@ -57,7 +59,9 @@ function Alerts({ snapshot }: { snapshot: Overview }) {
         <div className="flex items-center gap-2"><Badge tone={alert.tone}>{alert.count}</Badge><span>{alert.name}</span></div>
         <div className="actions">
           {alert.code === 'dead-accounts' && <Link className="text-link text-xs" to="/accounts/masters?health=dead&showDead=1">查看母号<span className="sr-only"> · {alert.name}</span></Link>}
-          <Link className="text-link text-xs" to={alert.link}>{alert.linkLabel}<span className="sr-only"> · {alert.name}</span></Link>
+          {alert.link === '/qrs'
+            ? <a className="text-link text-xs" href={alert.link}>{alert.linkLabel}<span className="sr-only"> · {alert.name}</span></a>
+            : <Link className="text-link text-xs" to={alert.link}>{alert.linkLabel}<span className="sr-only"> · {alert.name}</span></Link>}
         </div>
       </li>)}</ul>}
   </Panel>;
@@ -103,8 +107,14 @@ export function OverviewPage() {
         <Metric title="纳管账号" value={snapshot.accounts.total} detail={`${snapshot.accounts.unassigned} 个子号或独立号未划分`} icon={Users} href="/accounts/masters" />
         <Metric title="已登录账号" value={snapshot.accounts.loggedIn} detail="按账号记录的登录状态统计" icon={Activity} href="/accounts/masters?status=logged_in" />
         <Metric title="存活浏览器" value={snapshot.browser.alive} detail={`共记录 ${snapshot.browser.total} 个浏览器会话`} icon={Monitor} href="/tasks?tab=logs" />
-        <Metric title="排队任务" value={snapshot.runtime.queued} detail={`运行 ${runningJobs(snapshot.runtime)} · 待人工 ${snapshot.runtime.manual}`} icon={ListTodo} href="/tasks" />
+        <Metric title="排队任务" value={snapshot.runtime.queued} detail={`占用并发 ${runningJobs(snapshot.runtime)} · 待人工 ${snapshot.runtime.manual}`} icon={ListTodo} href="/tasks" />
       </div>
+      <Panel title="扫码进度" actions={<a className="text-link text-xs" href="/qrs">打开扫码工作台</a>}>
+        <dl className="grid grid-cols-2 divide-x divide-line">
+          <div className="px-4 py-3"><dt className="text-xs text-muted">待扫码</dt><dd className="text-lg font-semibold tabular-nums">{snapshot.runtime.waitingQr ?? 0}</dd></div>
+          <div className="px-4 py-3"><dt className="text-xs text-muted">扫码复核中</dt><dd className="text-lg font-semibold tabular-nums">{snapshot.runtime.reviewingQr ?? 0}</dd></div>
+        </dl>
+      </Panel>
       <div className="overview-grid"><AccountStatus snapshot={snapshot} /><Alerts snapshot={snapshot} /></div>
       <ResourceStatus snapshot={snapshot} />
     </div>}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { copyFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { channelCredentials, startFixtureServer } from './fixture-server.mjs';
@@ -106,8 +106,8 @@ test('missing assets, API endpoints and QR views retain their 404 responses', as
 });
 
 test('session login protects the console and QR queue and keeps channels scoped to scanning', async (t) => {
-  const { baseUrl, request, login } = await withServer(t);
-  for (const route of ['/', '/app/accounts/children', '/qrs', '/qrc']) {
+  const { baseUrl, request, login, rootDir } = await withServer(t);
+  for (const route of ['/', '/app/accounts/children', '/app/accounts/deleted', '/app/users', '/app/automation', '/app/channels', '/qrs', '/qrc']) {
     const response = await fetch(baseUrl + route, { headers: { accept: 'text/html' }, redirect: 'manual' });
     assert.equal(response.status, 302, route);
     assert.equal(response.headers.get('location'), '/login?next=' + encodeURIComponent(route));
@@ -134,8 +134,19 @@ test('session login protects the console and QR queue and keeps channels scoped 
     assert.match(response.headers.get('content-security-policy'), /nonce-/);
   }
   assert.equal((await channel.request('/app/')).status, 403);
+  for (const route of ['/app/users', '/app/channels', '/app/automation', '/api/accounts?deleted=1', '/api/push/targets']) {
+    assert.equal((await channel.request(route)).status, 403, route);
+  }
   assert.equal((await channel.request('/api/overview')).status, 403);
   assert.equal((await channel.request('/api/qr-queue')).status, 200);
+  const { items } = await json(channel.request, '/api/qr-queue');
+  assert.equal((await channel.request(`/api/accounts/${items[0].id}`)).status, 403);
+  const orphanId = 'abcabc012345';
+  const qrDir = path.join(rootDir, 'data', 'qr');
+  await copyFile(path.join(qrDir, items[0].id + '.png'), path.join(qrDir, orphanId + '.png'));
+  for (const read of [request, channel.request]) {
+    assert.equal((await read(`/api/accounts/${orphanId}/qr.png`)).status, 404);
+  }
   assert.deepEqual(await json(channel.request, '/api/health'), { ok: true });
 
   const asset = await request('/app/assets/fixture.js');
@@ -218,7 +229,7 @@ test('overview counts effective pool use and stale sessions without exposing cre
     dead: 1
   });
   assert.equal(overview.statusLabels.logged_in, '已登录');
-  assert.deepEqual(overview.runtime, { queued: 1, active: 1, activeParallel: 0, done: 1, review: 1, failed: 1, manual: 1 });
+  assert.deepEqual(overview.runtime, { queued: 1, active: 1, activeParallel: 0, done: 1, review: 1, failed: 1, manual: 1, waitingQr: 1, reviewingQr: 0 });
   assert.deepEqual(overview.browser, { total: 2, alive: 1 });
   assert.deepEqual(overview.proxies, { total: 3, assigned: 2, free: 1, bad: 1 });
   assert.deepEqual(overview.pools, { total: 2, occupancy: 3, assigned: 4, capacity: 5, full: 1, withoutProxy: 1 });
@@ -232,7 +243,8 @@ test('overview counts effective pool use and stale sessions without exposing cre
       { code: 'manual-jobs', count: 1 },
       { code: 'review-jobs', count: 1 },
       { code: 'stale-sessions', count: 1 },
-      { code: 'unproxied-pools', count: 1 }
+      { code: 'unproxied-pools', count: 1 },
+      { code: 'waiting-qr', count: 1 }
     ]
   );
   assert.doesNotMatch(JSON.stringify(overview), /example\.test|fixture-(?:proxy-)?password|fixture-refresh-token|JBSWY3DPEHPK3PXP/);

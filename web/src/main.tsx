@@ -1,5 +1,6 @@
-import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, AppWindow, Boxes, ExternalLink, Globe, ListTodo, LogOut, Moon, PanelRight, ScanLine, Settings, Square, Sun, UserRound, Users } from 'lucide-react';
+import { QueryClient, QueryClientProvider, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Activity, AppWindow, Archive, Boxes, ExternalLink, Globe, ListTodo, LogOut, Moon, Network, PanelRight, ScanLine, Settings, Shield, Square, Sun, Trash2, UserRound, Users, Workflow } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes } from 'react-router-dom';
@@ -9,18 +10,38 @@ import type { ActivityTab } from './ActivityPanel';
 import { LiveProvider, useConnection, useOverview } from './live';
 import { OverviewPage } from './OverviewPage';
 import { TasksPage } from './TasksPage';
+import { AccountArchivePage } from './accounts/AccountArchivePage';
 import { AccountsPage } from './accounts/AccountsPage';
+import { AutomationPage } from './resources/AutomationPage';
 import { PoolsPage } from './resources/PoolsPage';
 import { ProxiesPage } from './resources/ProxiesPage';
 import { SettingsPage } from './resources/SettingsPage';
 import { runningJobs } from './runtime';
+import { ChannelsPage } from './system/ChannelsPage';
+import { UsersPage } from './system/UsersPage';
+import { useSession } from './system/session';
+import type { SessionCaps } from './system/session';
 import { Badge, Button, Dialog, FeedbackProvider, Notice, PageHeader, useFeedback } from './ui';
 import './styles.css';
 
-const navigation = [
+type NavItem = { to: string; label: string; icon: LucideIcon; capability?: keyof SessionCaps };
+
+const navigation: { label: string; links: NavItem[] }[] = [
   { label: '运行', links: [{ to: '/overview', label: '运维概览', icon: Activity }, { to: '/tasks', label: '任务与日志', icon: ListTodo }] },
-  { label: '账号与资源', links: [{ to: '/accounts/masters', label: '母号', icon: UserRound }, { to: '/accounts/children', label: '子号', icon: Users }, { to: '/pools', label: '池容器', icon: Boxes }, { to: '/proxies', label: '代理池', icon: Globe }] },
-  { label: '系统', links: [{ to: '/settings', label: '设置', icon: Settings }] }
+  { label: '账号与资源', links: [
+    { to: '/accounts/masters', label: '母号', icon: UserRound },
+    { to: '/accounts/children', label: '子号', icon: Users },
+    { to: '/accounts/external', label: '外部账号', icon: Archive },
+    { to: '/accounts/deleted', label: '已删除账号', icon: Trash2 },
+    { to: '/pools', label: '池容器', icon: Boxes },
+    { to: '/proxies', label: '代理池', icon: Globe }
+  ] },
+  { label: '系统', links: [
+    { to: '/automation', label: '自动化', icon: Workflow },
+    { to: '/users', label: '系统账号', icon: Shield, capability: 'usersRead' },
+    { to: '/channels', label: '渠道', icon: Network, capability: 'console' },
+    { to: '/settings', label: '设置', icon: Settings }
+  ] }
 ];
 const isDemo = document.documentElement.dataset.foogleDemo === 'true';
 
@@ -46,11 +67,7 @@ function Layout() {
   const connection = useConnection();
   const client = useQueryClient();
   const notify = useFeedback();
-  const session = useQuery({
-    queryKey: ['session'],
-    queryFn: () => api<{ user: { role: string } | null }>('/api/auth/me'),
-    staleTime: 30_000
-  });
+  const session = useSession();
   const logout = useMutation({
     mutationFn: () => api('/api/auth/logout', { method: 'POST' }),
     onSuccess: () => location.assign('/login'),
@@ -88,7 +105,8 @@ function Layout() {
       <nav className="navigation" aria-label="主导航">
         {navigation.map(group => <div className="nav-group" key={group.label}>
           <div className="nav-title">{group.label}</div>
-          {group.links.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} className="nav-link"><Icon size={17} aria-hidden="true" />{label}</NavLink>)}
+          {group.links.filter(({ capability }) => !capability || session.data?.caps?.[capability])
+            .map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} className="nav-link"><Icon size={17} aria-hidden="true" />{label}</NavLink>)}
         </div>)}
       </nav>
       <div className="sidebar-footer">
@@ -143,10 +161,15 @@ createRoot(document.getElementById('root')!).render(<QueryClientProvider client=
       <Route index element={<Navigate replace to="/accounts/masters" />} />
       <Route path="accounts/masters" element={<AccountsPage key="masters" kind="masters" />} />
       <Route path="accounts/children" element={<AccountsPage key="children" kind="children" />} />
+      <Route path="accounts/external" element={<AccountArchivePage key="external" mode="external" />} />
+      <Route path="accounts/deleted" element={<AccountArchivePage key="deleted" mode="deleted" />} />
       <Route path="overview" element={<OverviewPage />} />
       <Route path="tasks" element={<TasksPage />} />
       <Route path="pools" element={<PoolsPage />} />
       <Route path="proxies" element={<ProxiesPage />} />
+      <Route path="automation" element={<AutomationPage />} />
+      <Route path="users" element={<UsersPage />} />
+      <Route path="channels" element={<ChannelsPage />} />
       <Route path="settings" element={<SettingsPage />} />
       <Route path="*" element={<PageHeader title="页面不存在"><Link to="/accounts/masters" className="text-link">返回账号列表</Link></PageHeader>} />
     </Route></Routes>

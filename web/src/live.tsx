@@ -20,20 +20,26 @@ export function useOverview() {
   return useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api<Overview>('/api/overview', { signal }), refetchInterval: 15000 });
 }
 
-export function useJobs(phase: string, enabled: boolean) {
+export function useJobs(phase: string, enabled: boolean, filters: { batch?: string; step?: string } = {}) {
   const params = new URLSearchParams({ accounts: '1' });
   if (phase) params.set('phase', phase);
-  return useQuery({ queryKey: ['jobs', phase], queryFn: ({ signal }) => api<{ jobs: Job[]; runtime: Runtime }>(`/api/jobs?${params}`, { signal }), enabled });
+  if (filters.batch) params.set('batch', filters.batch);
+  if (filters.step) params.set('step', filters.step);
+  return useQuery({
+    queryKey: ['jobs', phase, filters.batch, filters.step],
+    queryFn: ({ signal }) => api<{ jobs: Job[]; runtime: Runtime; batch?: { id: string; steps: string[] } }>(`/api/jobs?${params}`, { signal }),
+    enabled
+  });
 }
 
 export function useLogs(enabled: boolean) {
   return useQuery({ queryKey: ['logs'], queryFn: ({ signal }) => api<{ logs: Log[] }>('/api/logs', { signal }), enabled });
 }
 
-const sharedKeys = ['accounts', 'account', 'jobs', 'logs', 'overview', 'pools', 'proxies', 'config'];
+const sharedKeys = ['accounts', 'account', 'jobs', 'logs', 'overview', 'pools', 'proxies', 'config', 'channels'];
 const refreshKeys = {
-  account: ['accounts', 'account', 'overview', 'pools'],
-  accounts: ['accounts', 'account', 'overview', 'pools', 'proxies'],
+  account: ['accounts', 'account', 'overview', 'jobs', 'pools', 'channels'],
+  accounts: ['accounts', 'account', 'overview', 'jobs', 'pools', 'proxies', 'channels'],
   job: ['jobs', 'overview'],
   jobs: ['jobs', 'overview'],
   log: ['logs']

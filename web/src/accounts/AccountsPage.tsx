@@ -3,6 +3,8 @@ import { Download, Plus, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '../api';
+import { PushDialog } from '../resources/PushDialog';
+import { useChannels } from '../system/channels';
 import { Badge, Button, Empty, Loading, Notice, PageHeader, Panel, RefreshButton } from '../ui';
 import { AccountDrawer } from './AccountDrawer';
 import { AssignMasterDialog, ImportDialog, TextExportDialog } from './AccountDialogs';
@@ -21,8 +23,9 @@ import type { Account, AccountKind, AccountIndex, BatchAction, RemovalTarget } f
 const listActions: BatchAction[] = ['launch', 'login', 'close', 'verify', 'payments', 'shellunlock', 'agauth'];
 
 type DialogState =
-  | { view: 'import'; kind: AccountKind; parentEmail?: string }
+  | { view: 'import'; kind: AccountKind }
   | { view: 'export'; ids: string[] }
+  | { view: 'push'; ids: string[] }
   | { view: 'assign'; ids: string[] };
 
 function useFilterPreference(key: string) {
@@ -44,10 +47,16 @@ function describeTargets(targets: RemovalTarget[]) {
   return targets.length > limit ? `${preview}\n…共 ${targets.length} 个账号` : preview;
 }
 
-function AccountRow({ account, parent, childCount, checked, onChecked, onDetails, onDead, operations }: {
+function accountChannel(account: Account | undefined, names: ReadonlyMap<string, string>) {
+  const id = account?.channelUserId || account?.channelId;
+  return id && (names.get(id) || id);
+}
+
+function AccountRow({ account, parent, childCount, channel, checked, onChecked, onDetails, onDead, operations }: {
   account: Account;
   parent?: Account;
   childCount: number;
+  channel?: string;
   checked: boolean;
   onChecked: (checked: boolean) => void;
   onDetails: () => void;
@@ -76,6 +85,7 @@ function AccountRow({ account, parent, childCount, checked, onChecked, onDetails
         {account.hasTotp && <TotpButton id={account.id} />}
       </div>}
       {account.label && <span className="muted block max-w-56 text-xs wrap-anywhere">{account.label}</span>}
+      {channel && <span className="muted block max-w-56 text-xs wrap-anywhere">渠道 {channel}</span>}
     </td>
     <td>
       <div className="actions gap-1"><StatusBadge account={account} /><AccountFlags account={account} /></div>
@@ -127,8 +137,9 @@ function AccountRow({ account, parent, childCount, checked, onChecked, onDetails
   </tr>;
 }
 
-function AccountsTable({ rows, kind, index, picked, hideDead, operations, onChecked, onAll, onDetails, onDead }: {
+function AccountsTable({ rows, kind, index, channelNames, picked, hideDead, operations, onChecked, onAll, onDetails, onDead }: {
   rows: Account[]; kind: AccountKind; index: AccountIndex; picked: ReadonlySet<string>; hideDead: boolean; operations: AccountOperations;
+  channelNames: ReadonlyMap<string, string>;
   onChecked: (id: string, checked: boolean) => void; onAll: (checked: boolean) => void;
   onDetails: (id: string) => void; onDead: (account: Account) => void;
 }) {
@@ -153,6 +164,7 @@ function AccountsTable({ rows, kind, index, picked, hideDead, operations, onChec
     <tbody>
       {rows.map(account => <AccountRow key={account.id} account={account}
         parent={account.parentId ? index.byId.get(account.parentId) : undefined}
+        channel={accountChannel(account, channelNames)}
         childCount={counts.get(account.id) ?? 0} checked={picked.has(account.id)} operations={operations}
         onChecked={checked => onChecked(account.id, checked)} onDetails={() => onDetails(account.id)} onDead={() => onDead(account)} />)}
     </tbody>
@@ -167,8 +179,12 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<DialogState>();
   const [removedIds, setRemovedIds] = useState<string[]>();
+  const [importBatch, setImportBatch] = useState<string>();
+  const [cleanupErrors, setCleanupErrors] = useState<string[]>([]);
   const operations = useAccountOperations();
   const snapshot = useQuery({ queryKey: ['accounts'], queryFn: ({ signal }) => readAccounts(signal) });
+  const channels = useChannels();
+  const channelNames = useMemo(() => new Map(channels.data?.channels.map(channel => [channel.id, channel.email])), [channels.data]);
   const index = useMemo(() => buildAccountIndex(snapshot.data), [snapshot.data]);
   const filter = useMemo(() => readAccountFilters(params), [params]);
   const rows = useMemo(() => visibleAccounts(index, kind, { ...filter, search, hideDead, hideNoSub }),
@@ -178,10 +194,12 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
   const pickedSet = new Set(pickedIds);
   const eligible = picked.filter(isRelatedChild);
   const masters = index.masters.map(({ master }) => master);
+  const pushSelection = dialog?.view === 'push' ? picked.filter(account => dialog.ids.includes(account.id)) : [];
   const detailId = params.get('account');
   const childPage = kind === 'children';
   const allDead = picked.length > 0 && picked.every(isMarkedDead);
   const batchBusy = operations.pending.has('batch');
+  const removing = operations.pending.has('remove');
   const filterHidesDead = hideDead && !filter.showDead;
 
   useEffect(() => {
@@ -242,17 +260,23 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
     const deleteMaster = role === 'masters';
     const joined = targets.filter(account => account.inviteState === 'joined').length;
     const explanation = deleteMaster ? '这些母号下的子号会解除关联并转为独立号。'
-      : '这会删除系统中的账号记录。'
+      : '账号将移至「已删除账号」，可以恢复。'
         + (joined ? `其中 ${joined} 个账号仍标为已加入家庭，可用「踢出家庭」处理 Google 家庭组成员资格。` : '');
     if (!window.confirm(`${deleteMaster ? '删除母号' : '移除子号'}（${targets.length}）？\n\n${describeTargets(targets)}\n\n${explanation}`)) return;
 
     const ids = targets.map(account => account.id);
     void operations.run('remove', async () => {
-      const result = await post<{ removed: number }>('/api/accounts/' + (deleteMaster ? 'delete' : 'remove-children'), { ids });
+      setCleanupErrors([]);
+      const result = await post<{ removed: number; envs?: { deletedWindows: number; errors: string[] } }>('/api/accounts/delete', {
+        ids, ...(deleteMaster ? {} : { soft: true })
+      });
       clearSelected(ids);
       setRemovedIds(ids);
       operations.refresh();
-      operations.notify(`已${deleteMaster ? '删除' : '移除'} ${result.removed} 个账号`, 'success');
+      const errors = result.envs?.errors ?? [];
+      setCleanupErrors(errors);
+      const windows = result.envs?.deletedWindows ? ` · 已清理 ${result.envs.deletedWindows} 个窗口` : '';
+      operations.notify(`已${deleteMaster ? '删除' : '移除'} ${result.removed} 个账号${windows}`, errors.length ? 'warning' : 'success');
     });
   }
 
@@ -303,6 +327,16 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
       <Button variant="primary" onClick={() => setDialog({ view: 'import', kind })}><Plus size={15} aria-hidden="true" />{childPage ? '导入子号' : '导入母号'}</Button>
     </PageHeader>
 
+    {importBatch && <div className="mb-4"><Notice tone="success">
+      <span className="actions">导入流水线已入队 <Link className="text-link" to={`/tasks?batch=${encodeURIComponent(importBatch)}`}>查看本批任务</Link>
+        <Button variant="quiet" className="min-h-7 px-2 py-0.5 text-xs" onClick={() => setImportBatch(undefined)}>关闭提示</Button></span>
+    </Notice></div>}
+    {cleanupErrors.length > 0 && <div className="mb-4"><Notice tone="warning">
+      <span>部分浏览器窗口清理失败</span>
+      <ul className="my-2 list-disc ps-4 text-xs">{cleanupErrors.map((error, index) => <li key={index}>{error}</li>)}</ul>
+      <Button variant="quiet" className="text-xs" onClick={() => setCleanupErrors([])}>关闭提示</Button>
+    </Notice></div>}
+
     <Panel>
       <div className="grid gap-3 border-b border-line px-4 py-3.5">
         <div className="actions">
@@ -337,31 +371,31 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
             <Button className="min-h-7 px-2 py-0.5 text-xs" disabled={!eligible.length || batchBusy} onClick={() => submitBatch('family')}>邀请并加入</Button>
             <Button className="min-h-7 px-2 py-0.5 text-xs" disabled={!eligible.length || batchBusy} onClick={() => submitBatch('familyremove')}>踢出家庭</Button>
           </>}
-          <Button className="min-h-7 px-2 py-0.5 text-xs" disabled={!picked.length || operations.pending.has('cpa')} onClick={exportCpa}>
-            {operations.pending.has('cpa') ? '正在导出…' : '导出 CPA'}
-          </Button>
+          <Button className="min-h-7 px-2 py-0.5 text-xs" disabled={!picked.length} onClick={exportCpa}
+            loading={operations.pending.has('cpa')} loadingLabel="正在导出…">导出 CPA</Button>
+          <Button className="min-h-7 px-2 py-0.5 text-xs" disabled={!picked.length} onClick={() => setDialog({ view: 'push', ids: pickedIds })}>推送账号</Button>
           <Button className="min-h-7 px-2 py-0.5 text-xs" disabled={!picked.length || operations.pending.has('mark-dead')} onClick={() => markDead(pickedIds, !allDead)}>{allDead ? '解除死号' : '标死号'}</Button>
-          <Button variant="danger" className="min-h-7 px-2 py-0.5 text-xs" disabled={!picked.length || operations.pending.has('remove')} onClick={() => remove(picked, kind)}>{childPage ? '移除子号' : '删除母号'}</Button>
+          <Button variant="danger" className="min-h-7 px-2 py-0.5 text-xs" disabled={!picked.length} onClick={() => remove(picked, kind)}
+            loading={removing} loadingLabel={childPage ? '正在移除…' : '正在删除…'}>{childPage ? '移除子号' : '删除母号'}</Button>
         </div>
       </div>
 
       {snapshot.error && <div className="p-3"><Notice tone="danger">{errorMessage(snapshot.error)}</Notice></div>}
       {snapshot.isPending ? <Loading>正在读取账号…</Loading> : rows.length ? <AccountsTable rows={rows} kind={kind}
-        index={index} picked={pickedSet} operations={operations} hideDead={filterHidesDead}
+        index={index} channelNames={channelNames} picked={pickedSet} operations={operations} hideDead={filterHidesDead}
         onChecked={check} onAll={checked => setSelected(new Set(checked ? rows.map(account => account.id) : []))}
         onDetails={id => setParam('account', id)} onDead={account => markDead([account.id], !isMarkedDead(account), account.id)} />
         : !snapshot.error && <Empty>{index.accounts.length ? '没有符合当前筛选条件的账号' : '暂无账号'}</Empty>}
     </Panel>
     {detailId && <AccountDrawer key={detailId} id={detailId} fallback={index.byId.get(detailId)} index={index} operations={operations}
+      channelNames={channelNames}
       hideDead={filterHidesDead} onClose={() => setParam('account', undefined, true)}
-      onImport={account => {
-        setParam('account', undefined, true);
-        setDialog({ view: 'import', kind: 'children', parentEmail: account.email });
-      }}
       onRemove={remove} onDead={markDead} />}
-    {dialog?.view === 'import' && <ImportDialog kind={dialog.kind} parentEmail={dialog.parentEmail}
-      onClose={() => setDialog(undefined)} onImported={() => operations.refresh()} />}
-    {dialog?.view === 'export' && <TextExportDialog ids={dialog.ids} masters={masters} onClose={() => setDialog(undefined)} />}
+    {dialog?.view === 'import' && <ImportDialog kind={dialog.kind}
+      onClose={() => setDialog(undefined)} onImported={batch => { setImportBatch(batch); operations.refresh(); }} />}
+    {dialog?.view === 'export' && <TextExportDialog ids={dialog.ids} masters={masters} onClose={() => setDialog(undefined)}
+      onMarked={ids => { clearSelected(ids); setRemovedIds(ids); operations.refresh(); }} />}
+    {dialog?.view === 'push' && <PushDialog accounts={pushSelection} onClose={() => setDialog(undefined)} onPushed={() => operations.refresh()} />}
     {dialog?.view === 'assign' && <AssignMasterDialog ids={dialog.ids} masters={masters}
       onClose={() => setDialog(undefined)} onAssigned={() => { clearSelected(dialog.ids); operations.refresh(); }}
       validate={() => dialog.ids.every(id => pickedSet.has(id))} />}

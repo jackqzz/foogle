@@ -1,4 +1,21 @@
-export type SettingsConfig = {
+import type { AutomationConfig, AutomationMeta } from './automationModel';
+
+export type PushTargetConfig = {
+  name?: string;
+  type?: string;
+  format?: string;
+  enabled?: boolean;
+  baseUrl?: string;
+  token?: string;
+  group?: string;
+  username?: string;
+  password?: string;
+  batch?: string;
+};
+
+type PushConfig = { targets?: Partial<Record<string, PushTargetConfig>> };
+
+export type SettingsConfig = AutomationConfig & {
   maxConcurrentInstances?: number;
   browserMode?: string;
   headless?: boolean;
@@ -8,6 +25,7 @@ export type SettingsConfig = {
   adspower?: { baseUrl?: string; apiKey?: string };
   proxy?: { upstream?: string; maxAccountsPerProxy?: number };
   family?: { invitees?: string[] };
+  push?: PushConfig;
   sms?: {
     enabled?: boolean;
     apiKey?: string;
@@ -21,8 +39,16 @@ export type SettingsConfig = {
   };
 };
 
+export type SettingsResponse = {
+  config: SettingsConfig;
+  meta: AutomationMeta & { node: string; chromeMajor: number; liveSessions: number };
+};
+
+export const configKey = ['config'];
+
 export function settingsFields(config: SettingsConfig) {
   const { roxy, adspower, proxy, family, sms } = config;
+  const { matrixrouter, bykey } = config.push?.targets ?? {};
   return {
     maxConcurrentInstances: String(config.maxConcurrentInstances ?? 3),
     browserMode: config.browserMode || 'sidecar',
@@ -45,6 +71,15 @@ export function settingsFields(config: SettingsConfig) {
     smsTimeoutSeconds: String(Math.round((sms?.codeTimeoutMs || 90000) / 1000)),
     smsMaxNumbers: String(sms?.maxNumbers ?? 2),
     smsAutoCancel: sms?.autoCancelOnFail !== false,
+    matrixrouterEnabled: matrixrouter?.enabled !== false,
+    matrixrouterBaseUrl: matrixrouter?.baseUrl ?? '',
+    matrixrouterToken: matrixrouter?.token ?? '',
+    matrixrouterGroup: matrixrouter?.group || 'shared',
+    bykeyEnabled: bykey?.enabled !== false,
+    bykeyBaseUrl: bykey?.baseUrl ?? '',
+    bykeyUsername: bykey?.username ?? '',
+    bykeyPassword: bykey?.password ?? '',
+    bykeyBatch: bykey?.batch ?? '',
   };
 }
 
@@ -59,7 +94,7 @@ export function smsService(value: string) {
   return value.trim() || 'go';
 }
 
-export function settingsPatch(baseline: SettingsFields, changes: Partial<SettingsFields>): SettingsConfig {
+export function settingsPatch(baseline: SettingsFields, changes: Partial<SettingsFields>, push?: PushConfig): SettingsConfig {
   function edit<K extends keyof SettingsFields>(key: K) {
     const value = changes[key];
     return value !== baseline[key] ? value : undefined;
@@ -73,6 +108,27 @@ export function settingsPatch(baseline: SettingsFields, changes: Partial<Setting
   const maxPrice = edit('smsMaxPrice');
   const seconds = edit('smsTimeoutSeconds');
   const maxNumbers = edit('smsMaxNumbers');
+  const bykey = changedGroup({
+    enabled: edit('bykeyEnabled'),
+    baseUrl: edit('bykeyBaseUrl')?.trim(),
+    username: edit('bykeyUsername')?.trim(),
+    password: edit('bykeyPassword')?.trim(),
+    batch: edit('bykeyBatch')?.trim(),
+  });
+  const savedByKey = push?.targets?.bykey;
+  const targets = changedGroup({
+    matrixrouter: changedGroup({
+      enabled: edit('matrixrouterEnabled'),
+      baseUrl: edit('matrixrouterBaseUrl')?.trim(),
+      token: edit('matrixrouterToken')?.trim(),
+      group: edit('matrixrouterGroup'),
+    }),
+    bykey: bykey && (savedByKey?.type ? bykey : {
+      ...bykey,
+      name: savedByKey?.name || 'ByKey',
+      type: 'agyopen',
+    }),
+  });
 
   return changedGroup({
     maxConcurrentInstances: concurrency === undefined ? undefined : Number(concurrency) || 3,
@@ -95,6 +151,7 @@ export function settingsPatch(baseline: SettingsFields, changes: Partial<Setting
     family: changedGroup({
       invitees: edit('familyInvitees')?.split(/[,;\s]+/).filter(Boolean),
     }),
+    push: targets && { targets },
     sms: changedGroup({
       enabled: edit('smsEnabled'),
       apiKey: edit('smsApiKey')?.trim(),

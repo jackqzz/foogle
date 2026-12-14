@@ -35,7 +35,7 @@ const jobRows = [
   ['spruce', 'probe', 'done', '已记录 Google One 存储套餐'],
   ['faye', 'login', 'manual', '请确认演示登录步骤后继续'],
   ['uma', 'shellunlock', 'manual', '请确认演示终端已就绪'],
-  ['xiu', 'shellunlock', 'manual', '请确认演示终端的验证结果'],
+  ['xiu', 'gcpunlock', 'qr-review', '样例扫码结果等待系统复核', 2],
   ['jade', 'probe', 'running', '正在汇总家庭和续费记录'],
   ['noa', 'familyaccept', 'running', '正在核对家庭邀请状态'],
   ['quartz', 'launch', 'running', '正在准备演示窗口'],
@@ -44,19 +44,26 @@ const jobRows = [
   ['gray', 'familyaccept', 'queued', '等待核对家庭邀请'],
   ['nico', 'cloudcheck', 'queued', '等待同池的任务完成'],
   ['sol', 'verify', 'queued', '等待身份核对'],
-  ['tide', 'payments', 'queued', '等待检查付款资料']
+  ['tide', 'payments', 'queued', '等待检查付款资料'],
+  ['vera', 'login', 'done', '本批登录已经核对', 0],
+  ['vera', 'agauth', 'done', '本批授权记录已更新', 1],
+  ['vera', 'gcpunlock', 'qr-waiting', '样例二维码等待认领', 2],
+  ['aurora', 'payments', 'payment-review', '请在浏览器确认关闭付款资料。系统将在 90 秒内观察结果']
 ];
 
 const actionLabels = {
   launch: '启动窗口', close: '关闭窗口', login: '登录', verify: '登录态核对',
   familyaccept: '接受邀请', family: '家庭邀请', familysetup: '家庭组设置', payments: '付款检查',
   precheck: '账号复检', cloudcheck: '云检测', shellunlock: '终端验证', containerscan: '池内对账',
-  agprobe: '反重力探测', agauth: '反重力授权', probe: '状态检查'
+  agprobe: '反重力探测', agauth: '反重力授权', probe: '状态检查', gcpunlock: 'GCP 解锁'
 };
 
 const phaseLevels = {
-  done: 'ok', queued: 'info', failed: 'error', manual: 'warn', running: 'step', review: 'warn', cancelled: 'dim'
+  done: 'ok', queued: 'info', failed: 'error', manual: 'warn', running: 'step', review: 'warn', cancelled: 'dim',
+  'payment-review': 'warn', 'qr-waiting': 'warn', 'qr-review': 'info'
 };
+const runningPhases = ['running', 'manual', 'payment-review', 'qr-waiting', 'qr-review'];
+const importBatch = { batch: 'imp-demo-dec14', steps: ['login', 'agauth', 'gcpunlock'] };
 
 function stubSession(key, closed = false) {
   liveSessions.set(key, {
@@ -69,12 +76,10 @@ function seedLog(level, message, ts, meta) {
   logger[level](message, meta).ts = ts;
 }
 
-function jobSlot(action) {
-  return ['shellunlock', 'familyaccept'].includes(action) ? 'activeParallel' : 'active';
-}
-
 function finishJob(job, state, detail) {
-  if (job.state === 'running') runner[jobSlot(job.action)]--;
+  if (job.slot === 'par') runner.activeParallel--;
+  if (job.slot === 'normal') runner.active--;
+  job.slot = null;
   const ok = state === 'done';
   Object.assign(job, { state, endedAt: Date.now(), result: { ok, detail }, error: ok ? '' : detail });
   runner.emit('job', job);
@@ -109,25 +114,32 @@ export async function seedDemoRuntime(now, { masters, children, standalone }, po
 
   // Queued jobs remain available for inspection without dispatching the real runner.
   runner.pump = () => {};
-  for (const [index, [key, action, phase, detail]] of jobRows.entries()) {
+  for (const [index, [key, action, phase, detail, step]] of jobRows.entries()) {
     const account = accounts.get(key);
     assert.ok(account, key);
     const id = (0xd300_0000_0001 + index).toString(16);
-    const state = phase === 'manual' ? 'running' : phase;
+    const state = runningPhases.includes(phase) ? 'running' : phase;
     const createdAt = now - (jobRows.length - index) * 83_000;
     const startedAt = state === 'queued' || state === 'cancelled' ? 0 : createdAt + 1_000;
     const endedAt = ['queued', 'running'].includes(state) ? 0 : (startedAt || createdAt) + 1_500 * (index % 15 + 1);
     const parentId = phase === 'manual' ? accounts.get(account.parentKey).id : '';
+    const slot = state === 'running' && !phase.startsWith('qr-')
+      ? (['shellunlock', 'familyaccept'].includes(action) ? 'par' : 'normal') : null;
     const job = {
-      id, accountId: account.id, action, state, createdAt, startedAt, endedAt,
-      params: parentId ? { containerParent: parentId } : {},
+      id, accountId: account.id, action, state, createdAt, startedAt, endedAt, slot,
+      params: {
+        ...(parentId ? { containerParent: parentId } : {}),
+        ...(step != null ? { auto: true, chain: { ...importBatch, step } } : {})
+      },
       result: endedAt && state !== 'cancelled' ? { ok: state === 'done', detail } : null,
       error: ['failed', 'cancelled'].includes(state) ? detail : ''
     };
     runner.jobs.set(id, job);
     if (state === 'queued') runner.queue.push(job);
-    if (state === 'running') runner[jobSlot(action)]++;
+    if (slot === 'par') runner.activeParallel++;
+    if (slot === 'normal') runner.active++;
     if (parentId) waitForDemoAnswer(job, parentId, detail);
+    if (phase === 'payment-review') job.manual = { kind: 'payments', message: detail };
 
     const meta = { accountId: account.id, jobId: id };
     seedLog('info', `${account.email} · ${actionLabels[action]}任务已登记`, createdAt, meta);
@@ -144,7 +156,10 @@ export async function seedDemoRuntime(now, { masters, children, standalone }, po
   runner.stopAll = async () => {
     for (const job of runner.queue.splice(0)) finishJob(job, 'cancelled', '演示队列已停止');
     for (const job of runner.jobs.values()) {
-      if (job.state === 'running' && !job.manual) finishJob(job, 'cancelled', '演示任务已停止');
+      if (job.state === 'running' && !job.manual?.parentId) {
+        delete job.manual;
+        finishJob(job, 'cancelled', '演示任务已停止');
+      }
     }
     return stopAll();
   };

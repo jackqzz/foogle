@@ -33,9 +33,12 @@ export function batchFeedback(label: string, result: BatchResult) {
 const actionLabels: Record<string, string> = {
   ...batchLabels,
   familysetup: '开启家庭组与共享',
+  familysync: '同步家庭成员',
   containerscan: '扫描池登录态',
   precheck: '人机复检',
   agprobe: '探测',
+  agyquota: '查询额度',
+  gcpunlock: '解锁 GCP',
   cloudcheck: '云检测',
   'mark-dead': '手动标记死号',
   'unmark-dead': '解除死号标记',
@@ -59,7 +62,7 @@ export function useAccountOperations() {
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
 
   function refresh(id?: string) {
-    const keys = [['accounts'], id ? ['account', id] : ['account'], ['overview'], ['pools'], ['jobs'], ['proxies']];
+    const keys = [['accounts'], id ? ['account', id] : ['account'], ['overview'], ['pools'], ['jobs'], ['proxies'], ['channels']];
     void Promise.all(keys.map(queryKey => client.invalidateQueries({ queryKey })));
   }
 

@@ -1,7 +1,7 @@
 import { Activity } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { activityAction, activityClock, jobDuration, LogLevelFilter, LogRows, ManualTask, recentLogs, TaskAccount, TaskBadge, taskStates } from './activity-display';
+import { activityAction, activityClock, jobDuration, LogLevelFilter, LogRows, ManualTask, recentLogs, TaskAccount, TaskBadge, TaskBatch, taskStates } from './activity-display';
 import { errorMessage } from './api';
 import { useConnection, useJobs, useLogs } from './live';
 import { taskPhase } from './runtime';
@@ -18,9 +18,13 @@ function TaskTable({ jobs }: { jobs: Job[] }) {
         <td>
           <div className="text-xs"><TaskAccount job={job} /></div>
           <span className="mt-0.5 inline-block font-semibold">{activityAction(job.action)}</span>
+          {job.params?.chain?.batch && <div className="text-xs"><TaskBatch job={job} /></div>}
         </td>
         <td className="align-top"><TaskBadge job={job} /></td>
-        <td className="max-w-[480px] wrap-anywhere text-xs text-muted">{job.error || job.result?.detail || '—'}{job.manual && <ManualTask job={job} />}</td>
+        <td className="max-w-[480px] wrap-anywhere text-xs text-muted">
+          {job.error || job.result?.detail || job.qrDetail || (!job.manual && '—')}
+          {job.manual && <ManualTask job={job} />}
+        </td>
         <td className="whitespace-nowrap text-xs tabular-nums text-muted">{activityClock(job.createdAt)}{duration && <span className="block">{duration}</span>}</td>
       </tr>;
     })}</tbody>
@@ -31,7 +35,9 @@ export function TasksPage() {
   const [params, setParams] = useSearchParams();
   const showingLogs = params.get('tab') === 'logs';
   const filter = params.get('status') || '';
-  const jobs = useJobs(filter, !showingLogs);
+  const batch = params.get('batch') || '';
+  const step = params.get('step') || '';
+  const jobs = useJobs(filter, !showingLogs, { batch, step });
   const logs = useLogs(showingLogs);
   const query = showingLogs ? logs : jobs;
   const [logLevel, setLogLevel] = useState('');
@@ -39,6 +45,14 @@ export function TasksPage() {
   const connection = useConnection();
   const visibleJobs = (jobs.data?.jobs || []).filter(job => !filter || taskPhase(job) === filter);
   const visibleLogs = recentLogs(logs.data?.logs, logLevel, clearBefore);
+
+  function filterBy(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (key === 'batch') next.delete('step');
+    setParams(next);
+  }
 
   return <>
     <PageHeader title="任务与日志" description={showingLogs ? '查看当前服务的最近 400 条日志' : '查看队列进度、人工处理和任务结果'}>
@@ -51,12 +65,18 @@ export function TasksPage() {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2.5">
         {showingLogs ? <><LogLevelFilter value={logLevel} onChange={setLogLevel} /><Button variant="quiet" onClick={() => setClearBefore(Date.now())}>清屏</Button></> : <>
-          <select className="field max-w-44" aria-label="任务状态" value={filter} onChange={event => {
-            const next = new URLSearchParams(params);
-            if (event.target.value) next.set('status', event.target.value);
-            else next.delete('status');
-            setParams(next);
-          }}><option value="">全部状态</option>{Object.entries(taskStates).map(([value, status]) => <option key={value} value={value}>{status.label}</option>)}</select>
+          <div className="actions">
+            <select className="field max-w-44" aria-label="任务状态" value={filter} onChange={event => filterBy('status', event.target.value)}>
+              <option value="">全部状态</option>{Object.entries(taskStates).map(([value, status]) => <option key={value} value={value}>{status.label}</option>)}
+            </select>
+            {batch && <>
+              <Button variant="quiet" onClick={() => filterBy('batch', '')}>批次 {batch} ×</Button>
+              {!!jobs.data?.batch?.steps.length && <select className="field max-w-44" aria-label="批次阶段" value={step} onChange={event => filterBy('step', event.target.value)}>
+                <option value="">全部阶段</option>
+                {jobs.data.batch.steps.map((action, index) => <option key={index} value={index}>{index + 1} · {activityAction(action)}</option>)}
+              </select>}
+            </>}
+          </div>
           <span className="text-xs text-muted">{visibleJobs.length} 条任务</span>
         </>}
       </div>

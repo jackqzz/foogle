@@ -1,7 +1,7 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api, errorMessage } from './api';
-import { manualAnswerPath, taskPhase } from './runtime';
+import { manualTaskView, taskPhase } from './runtime';
 import type { Job, Log } from './runtime';
 import { Badge, Button, Notice, useFeedback } from './ui';
 import type { Tone } from './ui';
@@ -10,6 +10,8 @@ export const taskStates: Record<string, { label: string; tone: Tone }> = {
   queued: { label: '排队中', tone: 'neutral' },
   running: { label: '运行中', tone: 'info' },
   manual: { label: '待人工', tone: 'warning' },
+  'qr-waiting': { label: '待扫码', tone: 'warning' },
+  'qr-review': { label: '扫码复核', tone: 'info' },
   review: { label: '待核对', tone: 'warning' },
   done: { label: '完成', tone: 'success' },
   failed: { label: '失败', tone: 'danger' },
@@ -21,7 +23,8 @@ const actionLabels: Record<string, string> = {
   family: '家庭邀请', familyaccept: '接受邀请', familyremove: '踢出家庭', familysetup: '家庭组设置',
   familycancel: '取消邀请', payments: '关闭付款资料', chain: '一键链路',
   precheck: '登录复检', containerscan: '扫描登录态', probe: '状态探测', warmup: '预热访问',
-  agauth: '反重力授权', agprobe: '反重力探测', cloudcheck: '云检测', shellunlock: 'Cloud Shell 验证'
+  agauth: '反重力授权', agprobe: '反重力探测', cloudcheck: '云检测', shellunlock: 'Cloud Shell 验证',
+  familysync: '同步成员', agyquota: '额度', gcpunlock: '解锁 GCP'
 };
 
 const logTones: Record<string, Tone> = { ok: 'success', error: 'danger', warn: 'warning', step: 'info' };
@@ -48,23 +51,33 @@ export function TaskAccount({ job }: { job: Job }) {
   return <Link className="text-link wrap-anywhere" to={`/accounts/${kind}?account=${encodeURIComponent(job.accountId)}`}>{label}</Link>;
 }
 
+export function TaskBatch({ job }: { job: Job }) {
+  const chain = job.params?.chain;
+  if (!chain?.batch) return null;
+  return <Link className="text-link wrap-anywhere" to={ '/tasks?batch=' + encodeURIComponent(chain.batch) }>
+    批次 {chain.batch} · {chain.step + 1}/{chain.steps.length}
+  </Link>;
+}
+
 export function ManualTask({ job }: { job: Job }) {
-  const path = manualAnswerPath(job);
+  const manual = manualTaskView(job);
   const client = useQueryClient();
   const notify = useFeedback();
   const mutationKey = ['job-answer', job.id];
   const busy = useIsMutating({ mutationKey }) > 0;
   const request = useMutation({
     mutationKey,
-    mutationFn: (answer: 'done' | 'skip') => api(path!, { method: 'POST', body: { answer } }),
+    mutationFn: (answer: 'done' | 'skip') => api(manual!.answerPath!, { method: 'POST', body: { answer } }),
     onSuccess: () => notify('已提交处理结果，等待后端核对', 'success'),
     onSettled: () => client.invalidateQueries({ queryKey: ['jobs'] })
   });
-  if (!path || !job.manual) return null;
+  if (!manual) return null;
   return <div className="mt-2 flex flex-wrap items-center gap-2">
-    <span className="text-xs text-muted">{job.manual.message}</span>
-    <Button disabled={busy || request.isSuccess} onClick={() => request.mutate('done')}>{job.action === 'login' ? '已登录，复核邮箱' : '终端已可用，确认'}</Button>
-    <Button variant="quiet" disabled={busy || request.isSuccess} onClick={() => request.mutate('skip')}>跳过此号</Button>
+    <span className="text-xs text-muted">{manual.message}</span>
+    {manual.answerPath && <>
+      <Button disabled={busy || request.isSuccess} onClick={() => request.mutate('done')}>{job.action === 'login' ? '已登录，复核邮箱' : '终端已可用，确认'}</Button>
+      <Button variant="quiet" disabled={busy || request.isSuccess} onClick={() => request.mutate('skip')}>跳过此号</Button>
+    </>}
     {request.error && <Notice tone="danger">{errorMessage(request.error)}</Notice>}
   </div>;
 }

@@ -288,21 +288,60 @@ function countAliveSessions() {
   return alive;
 }
 
+function isRunningQrJob(job) {
+  return job.state === 'running' && ['gcpunlock', 'shellunlock'].includes(job.action);
+}
+
+function qrPhase(account, verifying = false) {
+  const state = account?.agy?.shell?.state;
+  if (state === 'manual_qr') return 'qr-waiting';
+  if (state === 'manual_checking' || state === 'unlocking' || (verifying && state === 'manual_confirmed')) return 'qr-review';
+  return '';
+}
+
+async function prepareBatchPools(accounts, source) {
+  // The runner needs the pool key before dispatch to serialize jobs sharing a window.
+  const ids = accounts.filter(account => account.role !== 'master' && !account.poolContainerId).map(account => account.id);
+  if (!ids.length) return;
+  try {
+    const { assignChildrenToPool } = await import('./pool.js');
+    const results = await assignChildrenToPool(ids);
+    const assigned = results.filter(result => result.ok).length;
+    if (assigned) logger.info(`${source}: ${assigned}/${ids.length} 个未入池子号已预分配池容器`);
+  } catch (error) {
+    logger.warn(`${source}: 池预分配异常（任务继续，ensureSession 还有兜底）: ${String(error?.message || error).slice(0, 100)}`);
+  }
+}
+
 async function overviewSnapshot() {
   const { total, loggedIn, byStatus } = storeStats();
   const records = listAccounts();
   const parents = new Set(records.filter(account => account.parentId && account.parentId !== account.id).map(account => account.parentId));
   const roles = { master: 0, child: 0, standalone: 0 };
+  const jobs = runner.jobList(Infinity);
+  const verifying = new Set(jobs.filter(isRunningQrJob).map(job => job.accountId));
   let unassigned = 0;
   let dead = 0;
+  let waitingQr = 0;
+  let reviewingQr = 0;
   for (const account of records) {
     const role = roleOf(account, parents);
     roles[role]++;
     if (role !== 'master' && !account.parentId) unassigned++;
     if (account.status === 'dead' || account.screen?.state === 'dead') dead++;
+    if (role !== 'master') {
+      const phase = qrPhase(account, verifying.has(account.id));
+      if (phase === 'qr-waiting') waitingQr++;
+      if (phase === 'qr-review') reviewingQr++;
+    }
   }
   const accounts = { total, masters: roles.master, children: roles.child, standalone: roles.standalone, loggedIn, byStatus, unassigned, dead };
-  const runtime = { ...runner.stats(), manual: runner.jobList(0).filter(job => job.state === 'running' && job.manual).length };
+  const runtime = {
+    ...runner.stats(),
+    manual: jobs.filter(job => job.state === 'running' && job.manual).length,
+    waitingQr,
+    reviewingQr
+  };
   const browser = { total: liveSessions.size, alive: countAliveSessions() };
   const { items: _items, ...proxies } = listProxies();
   const { poolView } = await import('./pool.js');
@@ -318,6 +357,8 @@ async function overviewSnapshot() {
 
   const alerts = Object.entries({
     'manual-jobs': runtime.manual,
+    'waiting-qr': runtime.waitingQr,
+    'reviewing-qr': runtime.reviewingQr,
     'failed-jobs': runtime.failed,
     'review-jobs': runtime.review,
     'failed-proxies': proxies.bad,
@@ -395,6 +436,7 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     importedBy: acc.importedBy || '',
     importedAt: Number(acc.importedAt || 0),
     /* 外部使用标记（2026-12-14）：导出交付的号从系统视野抽走——专属「外部」视图才看得到 */
+    deleted: Boolean(acc.deleted),
     external: Boolean(acc.external),
     externalAt: acc.externalAt || 0,
     externalBy: acc.externalBy || '',
@@ -413,6 +455,7 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
           // 反重力：refreshToken 属于密钥——仅 secrets 视图（抽屉详情接口）才下发
           refreshToken: secrets ? acc.agy.refreshToken || '' : Boolean(acc.agy.refreshToken),
           authorizedAt: acc.agy.authorizedAt || 0,
+          unlockedForFamily: agyUnlockedOf(acc),
           state: acc.agy.state || 'unknown',
           detail: acc.agy.detail || '',
           checkedAt: acc.agy.checkedAt || 0,
@@ -525,7 +568,6 @@ function channelAllowed(method, p) {
   if (p === '/api/auth/me' || p === '/api/auth/logout') return true;
   if (p === '/api/channels/mine' && method === 'GET') return true;
   if (p === '/api/channels/scans' && method === 'GET') return true; // 本渠道扫码按日统计
-  if (/^\/api\/accounts\/[0-9a-f]+$/.test(p) && method === 'GET') return true; // 抽屉详情（只读自己的号）
   return false;
 }
 
@@ -553,7 +595,7 @@ function channelQrAccountDenied(user, pathname) {
   const match = pathname.match(CHANNEL_QR_ACCOUNT);
   if (!match) return false;
   const account = getAccount(match[1] || match[2]);
-  return Boolean(account && (account.role === 'master' || !channelUserCanSeeAccount(account, user)));
+  return Boolean(account && (account.role === 'master' || account.deleted || account.external || !channelUserCanSeeAccount(account, user)));
 }
 
 /** 管理员不能做的写操作（与超级管理员的唯一差别之外的部分在 /api/users 里判定）。 */
@@ -758,6 +800,24 @@ const server = http.createServer(async (req, res) => {
       };
       /* 外部使用专属视图：external=1 → 只看标外部的号（扁平列表，不走树） */
       const extOnly = ['1', 'true', 'yes'].includes(String(url.searchParams.get('external') || '').toLowerCase());
+      const deletedOnly = url.searchParams.get('deleted') === '1';
+      if (deletedOnly) {
+        const accounts = listAccounts({ ...filter, includeDeleted: true, includeExternal: true })
+          .filter(account => account.deleted)
+          .map(account => ({
+            id: account.id,
+            email: account.email,
+            role: roleOf(account),
+            label: account.label || '',
+            parentEmail: account.parentEmail || '',
+            status: account.status || '',
+            statusLabel: STATUS[account.status] || account.status || '',
+            external: Boolean(account.external),
+            deleted: true,
+            deletedAt: account.deletedAt || 0
+          }));
+        return sendJson(res, 200, { ok: true, accounts });
+      }
       if (extOnly) filter.onlyExternal = true;
       const treeMode = !extOnly && ['1', 'true', 'yes'].includes(
         String(url.searchParams.get('tree') || '').toLowerCase()
@@ -828,6 +888,13 @@ const server = http.createServer(async (req, res) => {
     if (method === 'POST' && p === '/api/accounts/import') {
       const body = await readBody(req);
       const dryRun = body.dryRun === true || body.dryRun === '1' || body.dryRun === 'true';
+      const afterAction = body.afterAction ?? '';
+      if (afterAction !== '' && afterAction !== 'warmup' && afterAction !== 'login') {
+        return sendJson(res, 400, { ok: false, error: '导入后续动作只能选择预热或登录' });
+      }
+      if (afterAction && !can(req.user, 'console')) {
+        return sendJson(res, 403, { ok: false, error: '该账号没有手动派发导入后续任务的权限' });
+      }
       // 解析 / 校验 / 冲突判定全在 store.js：这里只透传（含 dryRun 选项）
       /* importedBy = 执行导入的登录账号（母号/子号两条路径都记——2026-12-14 用户裁决）。
          dryRun 只算不写，不记导入人。 */
@@ -884,31 +951,6 @@ const server = http.createServer(async (req, res) => {
          容量按活体填充，死号豁免规则保证漏斗收缩后不会虚占窗口。
          childStorage 参数保留兼容但已无意义。 */
       const childStorage = 'pool';
-      /* 自动化·导入流水线（config.autoImport，2026-12-14）：本批新增账号自动入队
-         「登录→授权反重力→解锁GCP」**批次分阶段链**——chain.batch 同批，runner 等
-         整批登录落定才齐推授权、整批授权落定才齐推解锁（撞人工扫码进 /qrc 队列）。
-         只对 action=added 生效——updated 是既有号重导凭据，不打扰；
-         前端手动选过动作的先入队了，这里 submit 撞 DUPLICATE_JOB 自动跳过。 */
-      let autoImportJobs = 0;
-      if (!dryRun && result.added > 0 && config.autoImport?.enabled) {
-        const scope = config.autoImport.scope || 'all';
-        const impBatch = `imp${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
-        for (const i of result.items || []) {
-          if (i.action !== 'added') continue;
-          if (scope === 'children' && i.role !== 'child') continue;
-          const acc = getAccount(idForEmail(i.email));
-          if (!acc) continue;
-          try {
-            runner.submit({
-              accountId: acc.id, action: 'login',
-              params: { chain: { batch: impBatch, steps: ['login', 'agauth', 'gcpunlock'], step: 0 }, auto: true }
-            });
-            autoImportJobs++;
-          } catch { /* 同号已有任务在队——链已由前端选择带着，跳过 */ }
-        }
-        if (autoImportJobs) logger.info(`导入流水线：${autoImportJobs} 个新号自动入队 批次分阶段链 登录→授权→解锁GCP`);
-      }
-      // 导入不筛号：用户自证导入的都是活号；运行中撞人机会被 markScreenFromLogin 判死。
       /* 渠道账号导入的号自动归本人（2026-12-14 用户裁决：导入即归属）。
          只作用于本次新增（action=added）；updated 是存量重导，不抢已有归属。 */
       if (!dryRun && req.user.role === 'channel' && result.added > 0) {
@@ -918,7 +960,52 @@ const server = http.createServer(async (req, res) => {
           if (acc) await bindAccountToChannelUser(acc.id, req.user.id).catch(() => null);
         }
       }
-      return sendJson(res, 200, { ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childStorage, autoImportJobs });
+      let importJobs;
+      let autoImportJobs = 0;
+      let autoImportBatch = '';
+      if (!dryRun && afterAction) {
+        const role = body.mastersOnly === true ? 'master' : body.defaults?.role;
+        const imported = new Map((result.items || []).filter(item => ['added', 'updated'].includes(item.action))
+          .map(item => [idForEmail(item.email), item.role]));
+        const ids = [...imported].filter(([, itemRole]) => !ROLE_SET.has(role) || itemRole === role).map(([id]) => id);
+        const targets = listAccounts({ ids, ...(ROLE_SET.has(role) ? { role } : {}) });
+        importJobs = { action: afterAction, queued: 0, skipped: imported.size - targets.length };
+        await prepareBatchPools(targets, `导入后 ${afterAction}`);
+        for (const account of targets) {
+          try {
+            runner.submit({ accountId: account.id, action: afterAction });
+            importJobs.queued++;
+          } catch (error) {
+            importJobs.skipped++;
+            if (error?.code !== 'DUPLICATE_JOB') logger.warn('导入后续任务未入队：' + error.message);
+          }
+        }
+      } else if (!dryRun && result.added > 0 && config.autoImport?.enabled) {
+        const scope = config.autoImport.scope || 'all';
+        const batch = `imp${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
+        for (const item of result.items || []) {
+          if (item.action !== 'added' || (scope === 'children' && item.role !== 'child')) continue;
+          const account = getAccount(idForEmail(item.email));
+          if (!account) continue;
+          try {
+            runner.submit({
+              accountId: account.id, action: 'login',
+              params: { chain: { batch, steps: ['login', 'agauth', 'gcpunlock'], step: 0 }, auto: true }
+            });
+            autoImportJobs++;
+          } catch (error) {
+            if (error?.code !== 'DUPLICATE_JOB') logger.warn('导入流水线任务未入队：' + error.message);
+          }
+        }
+        if (autoImportJobs) {
+          autoImportBatch = batch;
+          logger.info('导入流水线：' + autoImportJobs + ' 个新号自动入队');
+        }
+      }
+      return sendJson(res, 200, {
+        ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childStorage, autoImportJobs,
+        ...(autoImportBatch ? { autoImportBatch } : {}), ...(importJobs ? { importJobs } : {})
+      });
     }
 
     /* ---------------- 补充子号资料（家庭成员 → 纳管子号） ----------------
@@ -1134,6 +1221,7 @@ const server = http.createServer(async (req, res) => {
          缺省仍走 removeAccounts 真删（记录+代理+会话全清） */
       if (body.soft === true || body.soft === '1' || body.soft === 'true') {
         const r = await softRemoveAccounts(ids);
+        runner.cancelArchivedJobs(ids);
         return sendJson(res, 200, { ok: true, removed: r.removed, soft: true });
       }
       const envs = await purgeEnvsBeforeDelete(ids);
@@ -1157,6 +1245,7 @@ const server = http.createServer(async (req, res) => {
       if (!ids.length) return sendJson(res, 400, { ok: false, error: 'ids 为空' });
       const on = body.on !== false;
       const r = await markAccountsExternal(ids, { on, by: String(body.by || 'manual') });
+      if (on) runner.cancelArchivedJobs(ids);
       runner.emit('accounts', listAccounts());
       logger.info(`${on ? '标记外部使用' : '移出外部标记'}：${r.marked} 个账号`);
       return sendJson(res, 200, { ok: true, ...r });
@@ -1556,6 +1645,8 @@ const server = http.createServer(async (req, res) => {
           channelUserId: accRow?.channelUserId || ''
         });
       };
+      const qrJobs = runner.jobList(500).filter(job => ['gcpunlock', 'shellunlock'].includes(job.action));
+      const verifyingIds = new Set(qrJobs.filter(job => job.state === 'running').map(job => job.accountId));
       for (const e of runner.qrQueueList()) pushItem(e.accountId, e.at, e.email, e.shell);
       for (const a of accounts) {
         const sh = a.agy?.shell || {};
@@ -1564,13 +1655,14 @@ const server = http.createServer(async (req, res) => {
              补一条让 claim/resolve 端点有账可认（幂等，有则不动） */
           await qrSessionEnsure(a).catch(() => {});
           pushItem(a.id, sh.checkedAt || 0, a.email, sh);
+        } else if (sh.state === 'manual_confirmed' && verifyingIds.has(a.id)) {
+          pushItem(a.id, sh.checkedAt || 0, a.email, sh);
         }
       }
       items.sort((a, b) => a.at - b.at);
       /* 待解锁候选：有 RT、未解锁、未死号、不在扫码队列的号——扫码台页面直接拉起。 */
       const busyIds = new Set(
-        runner.jobList(500)
-          .filter((j) => ['queued', 'running'].includes(j.state) && ['gcpunlock', 'shellunlock'].includes(j.action))
+        qrJobs.filter((j) => ['queued', 'running'].includes(j.state))
           .map((j) => j.accountId)
       );
       const candidates = [];
@@ -1949,7 +2041,7 @@ setInterval(renewMine,30000); poll();
     /* QR 截图端点（2026-12-10 人工扫码模式）：shellunlock 保鲜循环产物 */
     const mQr = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr\.png$/);
     if (mQr && method === 'GET') {
-      const fs = await import('node:fs');
+      if (!getAccount(mQr[1])) return sendJson(res, 404, { ok: false, error: '账号不存在' });
       const qrFile = `${process.cwd()}/data/qr/${mQr[1]}.png`;
       if (!fs.existsSync(qrFile)) return sendJson(res, 404, { ok: false, error: '无 QR 截图' });
       /* 认领门控：有活跃认领时非持有者不给图——防止两个操作员同时扫同一张码。
@@ -1974,10 +2066,6 @@ setInterval(renewMine,30000); poll();
     if (mAcc && method === 'GET') {
       const acc = getAccount(mAcc[1]);
       if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
-      /* 渠道角色只能看自己名下或公共池的号（防止猜 id 读取别家渠道的号） */
-      if (!channelUserCanSeeAccount(acc, req.user.role === 'channel' ? req.user : null)) {
-        return sendJson(res, 403, { ok: false, error: '该账号不属于你' });
-      }
       const snapshot = snapshotAccounts(0);
       const account = accountView(acc, { secrets: true, snapshot });
       if (acc.role === 'master') {
@@ -2777,22 +2865,7 @@ setInterval(renewMine,30000); poll();
         targets = listAccounts({ status: body.status || undefined, q: body.q || undefined });
       }
       if (role) targets = filterByRole(targets, role);
-      /* 惰性入池的执行点（2026-12-07 用户裁决）：导入不分配，但浏览器动作是资源消耗点——
-         提交前把未入池的非母号账号预分配掉。必须赶在任务入队前：
-         串行键在派发时按 poolContainerId 解析，未分配子号键为空会并发互踩同池窗口。 */
-      if (!['close'].includes(action)) {
-        const unpooled = targets.filter((a) => a.role !== 'master' && !a.poolContainerId);
-        if (unpooled.length) {
-          try {
-            const { assignChildrenToPool } = await import('./pool.js');
-            const rs = await assignChildrenToPool(unpooled.map((a) => a.id));
-            const okCount = rs.filter((x) => x.ok).length;
-            if (okCount) logger.info(`批量${action}: ${okCount}/${rs.length} 个未入池子号已预分配池容器`);
-          } catch (e) {
-            logger.warn(`批量${action}: 池预分配异常（任务继续，ensureSession 还有兜底）: ${String(e?.message || e).slice(0, 100)}`);
-          }
-        }
-      }
+      if (action !== 'close') await prepareBatchPools(targets, `批量${action}`);
       /* family 只能由母号发出，且只邀请明确选中的子号——绝不扩大成容器内全部子号。
          勾选子号 → 按母号分组，仅把选中的子号邮箱传入对应母号的 invitees；
          未勾子号且未传明确 invitees → 拒绝提交，避免误邀全容器。 */
@@ -2948,18 +3021,38 @@ setInterval(renewMine,30000); poll();
 
     if (method === 'GET' && p === '/api/jobs') {
       const phase = url.searchParams.get('phase');
-      let jobs = phase
-        ? runner.jobList(Infinity).filter(job => (job.state === 'running' && job.manual ? 'manual' : job.state) === phase).slice(0, 80)
-        : runner.jobList(80);
-      if (url.searchParams.get('accounts') === '1') {
-        const all = snapshotAccounts();
-        const byId = new Map(all.map(account => [account.id, account]));
-        jobs = jobs.map(job => {
-          const account = byId.get(job.accountId);
-          return account ? { ...job, accountEmail: account.email, accountRole: roleOf(account, all) } : job;
-        });
-      }
-      return sendJson(res, 200, { ok: true, jobs, runtime: runner.stats() });
+      const batch = url.searchParams.get('batch');
+      const step = url.searchParams.get('step');
+      const addAccount = url.searchParams.get('accounts') === '1';
+      const all = addAccount || phase ? snapshotAccounts() : [];
+      const byId = new Map(all.map(account => [account.id, account]));
+      const recent = batch || step !== null || phase ? runner.jobList(Infinity) : runner.jobList(80);
+      const candidates = batch ? recent.filter(job => job.params?.chain?.batch === batch) : recent;
+      const matching = step !== null || phase
+        ? candidates.filter(job => {
+            const chain = job.params?.chain;
+            if (step !== null && String(chain?.step) !== step) return false;
+            if (!phase) return true;
+            const scan = isRunningQrJob(job) ? qrPhase(byId.get(job.accountId), true) : '';
+            const current = job.state === 'running' && job.manual ? 'manual' : scan || job.state;
+            return current === phase;
+          })
+        : candidates;
+      const parentIds = new Set(all.filter(account => account.parentId && account.parentId !== account.id).map(account => account.parentId));
+      const jobs = matching.slice(0, 80).map(job => {
+        const account = byId.get(job.accountId);
+        const scan = isRunningQrJob(job) ? qrPhase(account, true) : '';
+        return {
+          ...job,
+          ...(scan ? { qrPhase: scan, qrDetail: account.agy.shell.detail || '' } : {}),
+          ...(addAccount && account ? { accountEmail: account.email, accountRole: roleOf(account, parentIds) } : {})
+        };
+      });
+      const chain = batch ? candidates[0]?.params?.chain : null;
+      return sendJson(res, 200, {
+        ok: true, jobs, runtime: runner.stats(),
+        ...(chain ? { batch: { id: chain.batch, steps: chain.steps } } : {})
+      });
     }
 
     if (method === 'GET' && p === '/api/logs') {
@@ -3107,8 +3200,14 @@ setInterval(renewMine,30000); poll();
       return sendJson(res, 200, { ok: true, overview: channelOverview(), channels: listChannelUsers() });
     }
     if (method === 'GET' && p === '/api/channels/mine') {
-      /* 渠道角色自己的名下账号（扫码台导入页用；超管/管理员返回全量候选） */
-      return sendJson(res, 200, { ok: true, overview: channelOverview(), channels: listChannelUsers() });
+      const channels = listChannelUsers();
+      if (req.user.role !== 'channel') return sendJson(res, 200, { ok: true, overview: channelOverview(), channels });
+      const mine = channels.filter(channel => channel.id === req.user.id);
+      const { today = 0, total = 0, accounts = 0 } = mine[0] || {};
+      return sendJson(res, 200, {
+        ok: true, channels: mine,
+        overview: { channels: mine.length, today, total, activeToday: Number(today > 0), accounts, unbound: 0 }
+      });
     }
     /* 渠道扫码按日统计（2026-12-14）：?from=YYYY-MM-DD&to=YYYY-MM-DD，UTC+8 日历日、含两端。
        缺省=今天。渠道角色只看自己那一行（不泄露他人扫码量），超管/管理员看全量。 */
@@ -3379,14 +3478,16 @@ async function autoProbeSweep() {
           logger.info(`自动清理：${items.length} 个死号子号经母号 ${getAccount(mid)?.email} 排入踢出家庭`);
         } catch { /* 该母号已有踢出任务在跑——下轮接着收 */ }
       }
-      for (const d of direct) {
+      for (const candidate of direct) {
+        const d = getAccount(candidate.id);
+        if (!d || d.deleted || d.external || !deadReasonOf(d)) continue;
         /* 独立号有自有 Roxy 环境——真删前连带清窗（子号走池窗跳过） */
         if (d.role !== 'child') {
           await destroyAccountEnvs(d).catch((e) => logger.dim(`自动清理清窗失败: ${String(e?.message || e).slice(0, 100)}`));
         }
-        await removeAccountsEx([d.id], {});
-        directDeleted++;
-        logger.info(`自动清理死号: ${d.email}（${deadReasonOf(d)}）`);
+        const removed = await removeAccountsEx([d.id], { skipArchived: true });
+        directDeleted += removed.removed;
+        if (removed.removed) logger.info(`自动清理死号: ${d.email}（${deadReasonOf(d)}）`);
       }
       if (directDeleted || kicked) runner.emit('accounts', listAccounts());
     }

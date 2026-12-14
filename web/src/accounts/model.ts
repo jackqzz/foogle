@@ -32,6 +32,7 @@ export const accountStatusFilters = {
   ...statusLabels,
   agy_banned: '反重力已封',
   agy_clean: '反重力未封',
+  agy_unauthorized: '反重力授权失效',
   agy_unchecked: '反重力未测'
 } as const
 
@@ -52,6 +53,36 @@ export interface FamilyMember {
   name: string
   email?: string
   href?: string
+}
+
+export interface FamilyInvitation {
+  id?: string
+  name?: string
+  email?: string
+}
+
+export interface AgyRequestProbe extends AccountEvidence {
+  ok?: boolean
+  status?: number
+  ms?: number
+  error?: string
+}
+
+export interface AgyQuota {
+  ok?: boolean
+  checkedAt?: number
+  detail?: string
+  groups?: {
+    name: string
+    buckets: {
+      id?: string
+      window?: string
+      remainingPct?: number | null
+      resetTime?: string
+      resetInMs?: number | null
+    }[]
+  }[]
+  models?: { modelId: string; remainingPct?: number | null; resetTime?: string }[]
 }
 
 export interface AccountRosterMember {
@@ -87,6 +118,10 @@ export interface Account {
   email: string
   role: AccountRole
   label?: string
+  channelUserId?: string
+  channelId?: string
+  deleted?: boolean
+  external?: boolean
   status?: string
   statusLabel?: string
   statusDetail?: string
@@ -132,6 +167,8 @@ export interface Account {
       full?: boolean
       members?: string[]
       memberRefs?: FamilyMember[]
+      invitations?: FamilyInvitation[]
+      domVerified?: boolean
     }
     payments?: AccountEvidence
     subscription?: Subscription
@@ -139,10 +176,14 @@ export interface Account {
   agy?: AccountEvidence & {
     refreshToken?: string | boolean
     authorizedAt?: number
-    unlock?: AccountEvidence & { project?: string }
-    shell?: AccountEvidence
-    lastAuthStats?: { totalMs?: number; browserRequests?: number; nodeCalls?: unknown[] }
+    unlockedForFamily?: boolean
+    unlock?: (AccountEvidence & { project?: string }) | null
+    shell?: AccountEvidence | null
+    requestProbe?: AgyRequestProbe | null
+    quota?: AgyQuota | null
+    lastAuthStats?: { totalMs?: number; browserRequests?: number; nodeCalls?: unknown[] } | null
   } | null
+  push?: Record<string, { ok: boolean; remoteId?: string; providerId?: string; error?: string; note?: string; at?: number }> | null
   familyKicks?: { email?: string; name?: string; memberId?: string; at?: number; method?: string }[]
   containerChildren?: AccountRosterMember[]
   childrenProfileId?: string
@@ -250,6 +291,7 @@ export function readAccountFilters(params: URLSearchParams): Omit<AccountFilters
 function matchesStatus(account: Account, status?: AccountStatusFilter): boolean {
   if (status === 'agy_banned') return account.agy?.state === 'banned'
   if (status === 'agy_clean') return account.agy?.state === 'clean'
+  if (status === 'agy_unauthorized') return account.agy?.state === 'unauthorized'
   if (status === 'agy_unchecked') return !['banned', 'clean'].includes(account.agy?.state ?? '')
   return !status || account.status === status
 }
@@ -286,6 +328,23 @@ export function selectedRows(rows: Account[], selected: ReadonlySet<string>): Ac
   return rows.filter((account) => selected.has(account.id))
 }
 
+export function pullCandidates(index: AccountIndex, masterId: string) {
+  return index.accounts.filter(account => account.role !== 'master').map(account => {
+    const parent = account.parentId ? index.byId.get(account.parentId) : undefined
+    const parentEmail = parent?.email || account.parentEmail || '其他母号'
+    const hasOtherParent = Boolean(account.parentId && account.parentId !== masterId)
+    const invite = account.inviteState?.toLowerCase()
+    let unavailable = ''
+    if (isMarkedDead(account)) unavailable = '死号'
+    else if (invite === 'conflict') unavailable = '已在其他家庭'
+    else if (invite === 'joined') unavailable = hasOtherParent ? `已加入 ${parentEmail} 的家庭` : '已加入家庭'
+    else if (hasOtherParent && (invite === 'sent' || invite === 'pending')) unavailable = `${parentEmail} 有待处理邀请`
+    else if (!account.agy?.unlockedForFamily) unavailable = '未通过 GCP 解锁复核'
+    const note = account.parentId === masterId ? '本母号子号' : hasOtherParent ? `当前归属 ${parentEmail}，选中后重新关联` : '未划分'
+    return { account, unavailable, note }
+  }).sort((a, b) => Number(Boolean(a.unavailable)) - Number(Boolean(b.unavailable)) || a.account.email.localeCompare(b.account.email))
+}
+
 export function isRelatedChild(account: Account): boolean {
   return account.role === 'child' && Boolean(account.parentId)
 }
@@ -320,11 +379,13 @@ export function masterAssignment(ids: string[], parentEmail: string) {
   return { ids, set }
 }
 
+export type ImportAction = 'warmup' | 'login'
+
 export interface ImportDraft {
   kind: AccountKind
   text: string
   proxy?: string
-  parentEmail?: string
+  afterAction?: ImportAction
 }
 
 export interface ImportItem {
@@ -357,6 +418,9 @@ export interface ImportResult {
     children?: { id: string; email: string; isNew?: boolean }[]
   }[]
   proxyAssign?: { assigned?: number; exhausted?: string[] } | null
+  importJobs?: { action: ImportAction; queued: number; skipped: number }
+  autoImportJobs?: number
+  autoImportBatch?: string
 }
 
 export function accountImportBody(draft: ImportDraft, dryRun: boolean) {
@@ -366,26 +430,12 @@ export function accountImportBody(draft: ImportDraft, dryRun: boolean) {
     text: draft.text,
     defaults: {
       role,
-      ...(proxy ? { proxy } : {}),
-      ...(role === 'child' && draft.parentEmail ? { parentEmail: draft.parentEmail } : {})
+      ...(proxy ? { proxy } : {})
     },
     dryRun,
     mastersOnly: role === 'master',
-    ...(!dryRun ? { childStorage: 'pool' } : {})
+    ...(!dryRun ? { childStorage: 'pool', ...(draft.afterAction ? { afterAction: draft.afterAction } : {}) } : {})
   }
-}
-
-export function confirmedImportIds(kind: AccountKind, items: ImportItem[], index: AccountIndex): string[] {
-  const role = kind === 'masters' ? 'master' : 'child'
-  const byEmail = new Map(index.accounts.filter((account) => account.role === role)
-    .map((account) => [account.email.toLowerCase(), account.id]))
-  const ids = new Set<string>()
-  for (const item of items) {
-    if (item.role !== role || (item.action !== 'added' && item.action !== 'updated')) continue
-    const id = byEmail.get(item.email.toLowerCase())
-    if (id) ids.add(id)
-  }
-  return [...ids]
 }
 
 export type TextExportScope = 'all' | 'masters' | 'children' | 'standalone' | 'by_parent'

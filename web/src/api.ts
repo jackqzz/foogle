@@ -10,6 +10,24 @@ export class ApiError extends Error {
   }
 }
 
+let loginRedirectHold: { requested: boolean } | undefined;
+
+function redirectToLogin() {
+  const next = location.pathname + location.search + location.hash;
+  location.assign('/login?next=' + encodeURIComponent(next));
+}
+
+// A self-reset revokes the session before its one-time password result is dismissed.
+export function deferLoginRedirect() {
+  const hold = { requested: false };
+  loginRedirectHold = hold;
+  return (signIn = false) => {
+    if (loginRedirectHold !== hold) return;
+    loginRedirectHold = undefined;
+    if (signIn || hold.requested) redirectToLogin();
+  };
+}
+
 export async function api<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const response = await fetch(path, {
     method: options.method,
@@ -19,8 +37,8 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   });
   const data = await response.json().catch(() => null);
   if (response.status === 401 && data?.needLogin) {
-    const next = location.pathname + location.search + location.hash;
-    location.assign('/login?next=' + encodeURIComponent(next));
+    if (loginRedirectHold) loginRedirectHold.requested = true;
+    else redirectToLogin();
   }
   if (!response.ok || !data || data.ok === false) {
     const message = typeof data?.error === 'string' ? data.error : (typeof data?.detail === 'string' ? data.detail : `请求失败（HTTP ${response.status}）`);

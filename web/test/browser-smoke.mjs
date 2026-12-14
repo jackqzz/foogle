@@ -3,10 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { chromeExe } from '../../src/sidecar.js';
 import { loadPlaywright } from '../../src/pw.js';
 import { channelCredentials, fixtureCredentials, startFixtureServer } from './fixture-server.mjs';
+import { checkSelfPasswordReset } from './system-browser.mjs';
 
 const { chromium } = await loadPlaywright();
-const fixture = await startFixtureServer({ distDir: fileURLToPath(new URL('../dist/', import.meta.url)) });
+const distDir = fileURLToPath(new URL('../dist/', import.meta.url));
+const fixture = await startFixtureServer({ distDir, autoImport: true });
 let browser;
+let demo;
 try {
   browser = await chromium.launch({
     executablePath: process.env.FOOGLE_TEST_CHROME || chromeExe() || undefined,
@@ -40,8 +43,8 @@ try {
     return styles.supported;
   }
 
-  async function loginPage(page, route, credentials) {
-    const target = fixture.baseUrl + route;
+  async function loginPage(page, route, credentials, baseUrl = fixture.baseUrl) {
+    const target = baseUrl + route;
     await page.goto(target);
     await page.getByLabel('邮箱', { exact: true }).fill(credentials.email);
     await page.getByLabel('密码', { exact: true }).fill(credentials.password);
@@ -138,11 +141,38 @@ try {
   await page.getByRole('row', { name: /child\.alex@example\.test/ }).waitFor();
   assert.equal(await page.locator('tbody input[type=checkbox]:checked').count(), 0);
 
+  async function filterColors(button) {
+    await page.mouse.move(0, 0);
+    return button.evaluate(async element => {
+      const style = getComputedStyle(element);
+      await Promise.allSettled(element.getAnimations().map(animation => animation.finished));
+      return { background: style.backgroundColor, border: style.borderTopColor, color: style.color };
+    });
+  }
+
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') await page.getByRole('button', { name: '切换深色主题' }).click();
+    await page.locator(`html[data-console-theme="${theme}"]`).waitFor({ state: 'attached' });
+    for (const name of [/隐藏无订阅/, /隐藏死号/]) {
+      const enabled = page.getByRole('button', { name, pressed: true });
+      const disabled = page.getByRole('button', { name, pressed: false });
+      const pressedStyle = await filterColors(enabled);
+      await enabled.click();
+      const unpressedStyle = await filterColors(disabled);
+      assert.notEqual(pressedStyle.background, unpressedStyle.background, `${name} needs a selected fill in ${theme}`);
+      assert.notEqual(pressedStyle.border, unpressedStyle.border, `${name} needs a selected border in ${theme}`);
+      await disabled.click();
+      assert.deepEqual(await filterColors(enabled), pressedStyle);
+    }
+  }
+  await page.getByRole('button', { name: '切换浅色主题' }).click();
+
   const email = 'browser-import@example.test';
   const readAccounts = async () => (await (await fixture.request('/api/accounts')).json()).accounts;
   await page.getByRole('button', { name: '导入子号', exact: true }).click();
   const importer = page.getByRole('dialog', { name: '导入子号' });
   const importAction = importer.getByRole('combobox', { name: '导入后自动动作' });
+  await importer.getByText('新增账号进入自动流水线。').waitFor();
   if (await assertPicker(importAction)) {
     await importAction.click();
     await importer.locator('select:open').waitFor();
@@ -150,10 +180,15 @@ try {
     await importer.locator('select:open').waitFor({ state: 'hidden' });
     assert.equal(await importer.isVisible(), true);
   }
+  await importAction.selectOption('warmup');
   await importer.getByLabel('账号文本').fill(`${email}----fixture-password`);
   await importer.getByText('新增 1', { exact: true }).waitFor();
   assert.equal((await readAccounts()).some(account => account.email === email), false);
+  const confirmedImport = page.waitForResponse(res => new URL(res.url()).pathname === '/api/accounts/import' && !res.request().postDataJSON().dryRun);
   await importer.getByRole('button', { name: '确认导入' }).click();
+  const importResponse = await confirmedImport;
+  assert.equal(importResponse.request().postDataJSON().afterAction, 'warmup');
+  assert.deepEqual((await importResponse.json()).importJobs, { action: 'warmup', queued: 1, skipped: 0 });
   const imported = page.getByRole('row', { name: new RegExp(email.replace('.', '\\.')) });
   await imported.waitFor();
   await imported.getByRole('checkbox').check();
@@ -169,6 +204,82 @@ try {
   const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/batch' && req.method() === 'POST');
   await page.locator('[aria-label="批量操作"]').getByRole('button', { name: '关闭', exact: true }).click();
   assert.deepEqual((await request).postDataJSON(), { action: 'close', ids: [importedAccount.id] });
+
+  await page.getByRole('button', { name: '推送账号', exact: true }).click();
+  const pushDialog = page.getByRole('dialog', { name: '推送账号' });
+  await pushDialog.getByText(/暂无可用的推送目标/).waitFor();
+  await pushDialog.getByText('缺授权 1', { exact: true }).waitFor();
+  assert.equal(await pushDialog.getByRole('button', { name: '确认推送' }).isDisabled(), true);
+  await pushDialog.getByRole('button', { name: '取消' }).click();
+
+  const acceptConfirmation = dialog => dialog.accept();
+  page.once('dialog', acceptConfirmation);
+  const removal = page.waitForRequest(req => new URL(req.url()).pathname === '/api/accounts/delete');
+  await page.getByRole('button', { name: '移除子号', exact: true }).click();
+  assert.deepEqual((await removal).postDataJSON(), { ids: [importedAccount.id], soft: true });
+  await imported.waitFor({ state: 'hidden' });
+  await nav.getByRole('link', { name: '已删除账号', exact: true }).click();
+  await heading('已删除账号').waitFor();
+  await imported.getByRole('button', { name: '恢复账号' }).click();
+  await imported.waitFor({ state: 'hidden' });
+  await nav.getByRole('link', { name: '子号', exact: true }).click();
+  await imported.getByRole('link', { name: 'master.beta@example.test' }).waitFor();
+
+  await imported.getByRole('checkbox').check();
+  await page.getByRole('button', { name: '导出', exact: true }).click();
+  const exportDialog = page.getByRole('dialog', { name: '导出账号（文本）' });
+  const exportAndMark = exportDialog.getByRole('button', { name: '导出并标记外部' });
+  await exportDialog.locator('textarea').waitFor();
+  let externalRequests = 0;
+  page.on('request', req => { if (new URL(req.url()).pathname === '/api/accounts/external') externalRequests++; });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    document.execCommand = () => false;
+  });
+  page.once('dialog', acceptConfirmation);
+  await exportAndMark.click();
+  await exportDialog.getByText('复制 1 个账号失败').waitFor();
+  assert.equal(externalRequests, 0);
+  assert.ok((await exportDialog.locator('textarea').inputValue()).startsWith(email));
+  await page.evaluate(() => {
+    document.execCommand = command => command === 'copy' && document.activeElement instanceof HTMLTextAreaElement
+      && document.activeElement.selectionEnd === document.activeElement.value.length;
+  });
+  page.once('dialog', acceptConfirmation);
+  const marked = page.waitForRequest(req => new URL(req.url()).pathname === '/api/accounts/external');
+  await exportAndMark.click();
+  assert.deepEqual((await marked).postDataJSON(), { ids: [importedAccount.id], on: true, by: 'export' });
+  await exportDialog.waitFor({ state: 'hidden' });
+  await nav.getByRole('link', { name: '外部账号', exact: true }).click();
+  await heading('外部账号').waitFor();
+  await imported.getByRole('button', { name: '拉回账号列表' }).click();
+  await imported.waitFor({ state: 'hidden' });
+
+  await nav.getByRole('link', { name: '母号', exact: true }).click();
+  await alpha.getByRole('button', { name: '详情' }).click();
+  const masterDrawer = page.getByRole('dialog', { name: 'master.alpha@example.test' });
+  await masterDrawer.getByRole('button', { name: '拉子号', exact: true }).click();
+  const pull = page.getByRole('dialog', { name: '拉子号' });
+  assert.equal(await pull.getByRole('checkbox', { name: '选择 child.river@example.test' }).isDisabled(), true);
+  await pull.getByRole('checkbox', { name: '选择 child.morgan@example.test' }).check();
+  const family = page.waitForResponse(res => /\/api\/accounts\/[^/]+\/family$/.test(new URL(res.url()).pathname));
+  await pull.getByRole('button', { name: '确认邀请' }).click();
+  const familyResult = await family;
+  assert.equal(familyResult.ok(), true);
+  const morgan = (await readAccounts()).find(account => account.email === 'child.morgan@example.test');
+  assert.equal(morgan.parentEmail, 'master.alpha@example.test');
+  assert.deepEqual(familyResult.request().postDataJSON(), { params: { childIds: [morgan.id] } });
+  await pull.waitFor({ state: 'hidden' });
+  await masterDrawer.getByRole('button', { name: '关闭', exact: true }).first().click();
+
+  await nav.getByRole('link', { name: '自动化', exact: true }).click();
+  await heading('自动化').waitFor();
+  await page.getByRole('combobox', { name: '作用范围' }).selectOption('children');
+  const automation = page.waitForResponse(res => new URL(res.url()).pathname === '/api/config' && res.request().method() === 'PATCH');
+  await page.getByRole('button', { name: '保存导入流水线' }).click();
+  const automationSave = await automation;
+  assert.equal(automationSave.ok(), true);
+  assert.deepEqual(automationSave.request().postDataJSON(), { autoImport: { scope: 'children' } });
 
   await nav.getByRole('link', { name: '设置', exact: true }).click();
   await heading('运行设置').waitFor();
@@ -215,7 +326,9 @@ try {
   assert.ok((await activity.boundingBox())?.width < 660);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   assert.deepEqual(errors, []);
-  console.log('浏览器通过。路由、常驻侧栏、实时更新、刷新反馈、下拉键盘操作、导入、批量作用域、设置回读和窄屏布局。');
+  console.log('管理后台浏览器通过。路由、侧栏、加载反馈、导入动作、归档恢复、设置独立保存与窄屏布局。');
+
+  await checkSelfPasswordReset(browser, fixture);
 
   const publicContext = await browser.newContext({ viewport: { width: 390, height: 840 }, colorScheme: 'dark' });
   await publicContext.route('**/*', route => (
@@ -230,6 +343,7 @@ try {
   await claim.waitFor();
   await qrPage.getByText('本渠道视图', { exact: true }).waitFor();
   await qrPage.getByText(channelCredentials.email + ' · 渠道', { exact: true }).waitFor();
+  await qrPage.getByText('归属账号 0 个', { exact: true }).waitFor();
   assert.equal(await qrPage.getByRole('link', { name: '管理后台' }).count(), 0);
   assert.equal(await qrPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
@@ -251,6 +365,7 @@ try {
   const image = qrPage.getByRole('img', { name: 'child.kai@example.test 的验证二维码' });
   await image.waitFor();
   assert.ok(await image.evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+  await qrPage.getByText('归属账号 1 个', { exact: true }).waitFor();
 
   let finishQueue;
   const queueGate = new Promise(resolve => { finishQueue = resolve; });
@@ -290,7 +405,39 @@ try {
   assert.equal((await publicContext.request.get(fixture.baseUrl + '/api/qr-queue')).status(), 401);
   assert.deepEqual(qrErrors, []);
   console.log('扫码台浏览器通过。渠道登录、角色边界、二维码认领、加载提示、失败恢复和手机布局。');
+
+  demo = await startFixtureServer({ distDir, demo: true });
+  const demoContext = await browser.newContext({ viewport: { width: 390, height: 840 } });
+  await demoContext.route('**/*', route => new URL(route.request().url()).origin === demo.baseUrl ? route.continue() : route.abort());
+  const demoPage = await demoContext.newPage();
+  demoPage.on('pageerror', error => errors.push(error.message));
+  const demoNav = demoPage.getByRole('navigation', { name: '主导航' });
+  await loginPage(demoPage, '/app/tasks?status=manual', fixtureCredentials, demo.baseUrl);
+  const payment = demoPage.getByRole('row', { name: /关闭付款资料/ });
+  await payment.getByText(/将在 90 秒内观察结果/).waitFor();
+  assert.equal(await payment.getByRole('button').count(), 0);
+  await demoPage.getByRole('combobox', { name: '任务状态' }).selectOption('qr-waiting');
+  await demoPage.getByRole('link', { name: /批次 imp-demo-dec14/ }).click();
+  await demoPage.waitForURL(url => url.searchParams.get('batch') === 'imp-demo-dec14');
+  const steps = demoPage.getByRole('combobox', { name: '批次阶段' });
+  await steps.selectOption('0');
+  await demoPage.getByText('本批登录已经核对').waitFor();
+  assert.equal(await demoPage.locator('tbody tr').count(), 1);
+  await steps.selectOption('2');
+  await demoPage.getByText('样例扫码结果等待系统复核', { exact: true }).waitFor();
+  assert.equal(await demoPage.locator('tbody tr').count(), 2);
+
+  await demoNav.getByRole('link', { name: '系统账号' }).click();
+  await demoPage.getByRole('row', { name: /operator@example\.test/ }).waitFor();
+  await demoNav.getByRole('link', { name: '渠道', exact: true }).click();
+  await demoPage.getByLabel('搜索渠道').fill('east');
+  await demoPage.getByRole('row', { name: /channel\.east@example\.test/ }).waitFor();
+  assert.equal(await demoPage.locator('tbody tr').count(), 1);
+  assert.equal(await demoPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  assert.deepEqual(errors, []);
+  console.log('演示浏览器通过。付款观察、批次筛选、系统账号和渠道页面。');
 } finally {
   await browser?.close();
+  await demo?.stop();
   await fixture.stop();
 }

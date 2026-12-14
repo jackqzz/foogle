@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { manualAnswerPath, taskPhase, watchEvents } from '../src/runtime.ts';
+import * as runtime from '../src/runtime.ts';
 
 test('manual response is scoped to the waiting job and parent', () => {
   const job = { id: 'ba31', state: 'running', manual: { parentId: 'beef', message: '确认' } };
@@ -8,6 +9,15 @@ test('manual response is scoped to the waiting job and parent', () => {
   assert.equal(manualAnswerPath(job), '/api/accounts/beef/container-jobs/ba31/answer');
   assert.equal(manualAnswerPath({ ...job, state: 'done' }), null);
   assert.equal(taskPhase({ ...job, state: 'review' }), 'review');
+});
+
+test('payment observation has a manual message and QR waiting has its own phase', () => {
+  const payment = { id: 'ab12', state: 'running', manual: { kind: 'payments', message: '请在付款窗口复核' } };
+  assert.deepEqual(runtime.manualTaskView?.(payment), { message: payment.manual.message, answerPath: null });
+  assert.equal(runtime.manualTaskView?.({ ...payment, state: 'review' }), null);
+  assert.equal(taskPhase({ state: 'running', qrPhase: 'qr-waiting' }), 'qr-waiting');
+  assert.equal(taskPhase({ state: 'running', qrPhase: 'qr-review' }), 'qr-review');
+  assert.equal(taskPhase({ state: 'failed', qrPhase: 'qr-waiting' }), 'failed');
 });
 
 test('an event stream reports connection changes and stops dispatching after disposal', () => {

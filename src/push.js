@@ -89,6 +89,7 @@ export async function pushProbe({ type, baseUrl, token }) {
     const r = await pushFetch(`${base}/admin/oauth-accounts`, { token, timeoutMs: 15000 });
     if (r.status === 401 || r.status === 403) return { ok: false, ms: r.ms, error: `HTTP ${r.status} — token 无效或权限不足` };
     if (!r.isJson) return { ok: false, ms: r.ms, error: `HTTP ${r.status} 非 JSON 响应${r.status === 503 ? '（网关无可用服务）' : ''}` };
+    if (r.status < 200 || r.status >= 300) return { ok: false, ms: r.ms, error: `读取账号列表失败：HTTP ${r.status}` };
     const rows = mrAccountRows(r.data);
     return { ok: true, ms: r.ms, count: rows.length, detail: `现有 ${rows.length} 个订阅账号` };
   } catch (e) {

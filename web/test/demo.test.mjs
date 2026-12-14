@@ -71,11 +71,36 @@ test('demo seeds account views for every status with populated family, subscript
   assert.equal(account.inspect.family.full, true);
   assert.equal(account.inspect.family.memberRefs.length, 5);
   assert.ok(account.inspect.family.memberRefs.some(member => member.email === 'guest.lin@example.test'));
+  assert.equal(account.inspect.family.domVerified, true);
+  assert.ok(account.inspect.family.invitations.some(invite => invite.email === 'child.gray@example.test'));
   assert.equal(account.inspect.payments.state, 'open');
   assert.equal(account.containerChildren.length, 7);
   assert.ok(account.familyKicks.length > 0);
   assert.ok(account.history.some(entry => entry.ok) && account.history.some(entry => !entry.ok));
   assert.ok(account.fingerprint.screen);
+  assert.equal(account.agy.quota.groups[0].buckets[0].remainingPct, 75);
+  assert.equal(account.push.matrixrouter.ok, true);
+  assert.equal(account.push.bykey.ok, false);
+});
+
+test('demo separates archive samples and shows account ownership and configured push targets', async () => {
+  const { accounts: external } = await json('/api/accounts?external=1');
+  const { accounts: deleted } = await json('/api/accounts?deleted=1');
+  assert.equal(external.length, 2);
+  assert.equal(deleted.length, 2);
+  assert.ok(external.every(account => account.external && account.externalAt > 0));
+  assert.ok(deleted.every(account => account.deletedAt > 0 && account.password === undefined));
+  const { accounts } = await json('/api/accounts');
+  const { users } = await json('/api/users');
+  assert.deepEqual([...new Set(users.map(user => user.role))].sort(), ['admin', 'channel', 'super']);
+  const { channels } = await json('/api/channels');
+  assert.deepEqual(channels.map(channel => channel.accounts).sort(), [0, 2, 3]);
+  assert.equal(accounts.find(account => account.email === 'child.alex@example.test').channelUserId,
+    channels.find(channel => channel.email === 'channel@example.test').id);
+  const { targets } = await json('/api/push/targets');
+  assert.ok(targets.some(target => target.id === 'matrixrouter' && target.enabled && target.tokenSet));
+  assert.ok(targets.some(target => target.id === 'bykey' && !target.enabled));
+  assert.doesNotMatch(JSON.stringify(targets), /demo-admin-placeholder/);
 });
 
 test('demo includes full and unproxied pools and distinct loopback proxy states', async () => {
@@ -97,7 +122,7 @@ test('demo QR queue is seeded and protected while external operations stay disab
   assert.equal((await fetch(fixture.baseUrl + '/api/qr-queue')).status, 401);
   const { items, candidates, sessions, stats } = await json('/api/qr-queue');
   assert.equal(items.filter(item => item.hasQr).length, 2);
-  assert.ok(items.some(item => item.state === 'manual_checking'));
+  assert.ok(items.some(item => item.state === 'manual_confirmed'));
   assert.ok(candidates.some(account => account.busy));
   assert.ok(candidates.some(account => !account.busy && account.authorized));
   assert.equal(sessions.filter(session => session.status === 'confirmed').length, 2);
@@ -116,15 +141,21 @@ test('demo surfaces every tasks phase, log level, and overview alert', async () 
     phaseCounts[phase] = (phaseCounts[phase] || 0) + 1;
     assert.ok(job.accountEmail?.endsWith('@example.test'));
   }
-  assert.deepEqual(phaseCounts, { queued: 6, running: 3, manual: 3, done: 16, review: 4, failed: 5, cancelled: 3 });
+  assert.deepEqual(phaseCounts, { queued: 6, running: 5, manual: 3, done: 18, review: 4, failed: 5, cancelled: 3 });
+  const payments = jobs.find(job => job.manual?.kind === 'payments');
+  assert.match(payments.manual.message, /90 秒内观察结果/);
+  assert.equal(payments.manual.parentId, undefined);
+  const batch = await json('/api/jobs?accounts=1&batch=imp-demo-dec14&step=2');
+  assert.deepEqual(batch.jobs.map(job => job.qrPhase).sort(), ['qr-review', 'qr-waiting']);
   const { logs } = await json('/api/logs');
   assert.ok(logs.length >= 80);
   assert.deepEqual([...new Set(logs.map(log => log.level))].sort(), ['dim', 'error', 'info', 'ok', 'step', 'warn']);
   const { alerts, browser, runtime } = await json('/api/overview');
-  assert.deepEqual(runtime, { queued: 6, active: 3, activeParallel: 3, manual: 3, done: 16, review: 4, failed: 5 });
+  assert.deepEqual(runtime, { queued: 6, active: 4, activeParallel: 2, manual: 3, done: 18, review: 4, failed: 5, waitingQr: 2, reviewingQr: 1 });
   assert.ok(browser.total > browser.alive && browser.alive > 1);
   assert.deepEqual(alerts.map(alert => alert.code).sort(), [
-    'dead-accounts', 'failed-jobs', 'failed-proxies', 'full-pools', 'manual-jobs', 'review-jobs', 'stale-sessions', 'unproxied-pools'
+    'dead-accounts', 'failed-jobs', 'failed-proxies', 'full-pools', 'manual-jobs', 'review-jobs', 'reviewing-qr',
+    'stale-sessions', 'unproxied-pools', 'waiting-qr'
   ]);
 });
 
@@ -139,13 +170,15 @@ test('demo prevents external jobs and settings changes while allowing simulated 
   assert.ok(items.length);
 
   const { jobs } = await json('/api/jobs');
-  const waiting = jobs.find(job => job.manual);
+  const waiting = jobs.find(job => job.manual?.parentId);
   const queued = jobs.filter(job => job.state === 'queued').map(job => job.id);
   const requests = [
     ['/api/batch', requestBody({ action: 'login', ids: [waiting.accountId] })],
     [`/api/accounts/${waiting.accountId}/launch`, requestBody({})],
     ['/api/proxies/check', requestBody({})],
     ['/api/config', requestBody({ browserMode: 'chrome' }, 'PATCH')],
+    ['/api/accounts/restore', requestBody({ ids: [waiting.accountId] })],
+    ['/api/push', requestBody({ ids: [waiting.accountId] })],
     ['/api/roxy/windows'],
     ['/api/sms/countries?refresh=1'],
     ['/api/sms/number', requestBody({ apiKey: 'test' })]

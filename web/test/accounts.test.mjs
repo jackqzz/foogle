@@ -4,9 +4,9 @@ import {
   accountImportBody,
   batchRequest,
   buildAccountIndex,
-  confirmedImportIds,
   closeRemovedAccount,
   masterAssignment,
+  pullCandidates,
   readAccountFilters,
   selectedRows,
   textExportPath,
@@ -126,26 +126,30 @@ test('preview and commit use the same imported text and master defaults', () => 
   });
 });
 
-test('child imports use child defaults and pass the locked parent when opened from a master', () => {
+test('child imports use child defaults without a master assignment', () => {
   assert.deepEqual(accountImportBody({ kind: 'children', text: 'a@example.test----pw' }, true).defaults, {
     role: 'child'
   });
-  assert.deepEqual(accountImportBody({ kind: 'children', text: 'a@example.test----pw', parentEmail: master.email }, true).defaults, {
-    role: 'child', parentEmail: 'master@example.test'
-  });
 });
 
-test('import follow-ups resolve affected item emails to IDs in the confirmed role, excluding other outcomes', () => {
-  const items = [
-    { line: 2, action: 'added', email: activeChild.email, role: 'child' },
-    { line: 3, action: 'updated', email: unassignedChild.email, role: 'child' },
-    { line: 4, action: 'added', email: master.email, role: 'master' },
-    { line: 5, action: 'conflict', email: emptyParentChild.email, role: 'child' },
-    { line: 6, action: 'skipped', email: deadChild.email, role: 'child' },
-    { line: 7, action: 'added', email: 'missing@example.test', role: 'child' },
-    { line: 8, action: 'added', email: activeChild.email, role: 'child' }
-  ];
-  assert.deepEqual(confirmedImportIds('children', items, index), ['c1', 'c3']);
+test('pulling children uses verified unlock state and rejects dead, joined or in-flight foreign accounts', () => {
+  const unlocked = { unlockedForFamily: true };
+  const candidates = buildAccountIndex({ accounts: [master, withoutSubscription,
+    { ...activeChild, agy: unlocked },
+    { ...deadChild, agy: unlocked },
+    { ...unassignedChild, agy: { unlockedForFamily: false } },
+    { ...standalone, agy: unlocked },
+    { ...emptyParentChild, inviteState: 'sent', agy: unlocked },
+    { ...activeChild, id: 'joined', email: 'joined@example.test', inviteState: 'joined', agy: unlocked }
+  ] });
+  assert.deepEqual(pullCandidates(candidates, master.id).filter(row => !row.unavailable)
+    .map(row => row.account.id).sort(), [activeChild.id, standalone.id].sort());
+});
+
+test('an explicit import follow-up is sent only on confirmation', () => {
+  const draft = { kind: 'children', text: 'a@example.test----pw', afterAction: 'warmup' };
+  assert.equal(accountImportBody(draft, true).afterAction, undefined);
+  assert.equal(accountImportBody(draft, false).afterAction, 'warmup');
 });
 
 test('unlinking an account sends only an empty parent email so the server keeps its role', () => {

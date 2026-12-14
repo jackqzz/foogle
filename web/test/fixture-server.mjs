@@ -28,7 +28,7 @@ async function loginFixture(baseUrl, credentials) {
   return { user, request };
 }
 
-export async function startFixtureServer({ distDir, extraCompletedJobs = 0, demo = false, port = 0 } = {}) {
+export async function startFixtureServer({ distDir, extraCompletedJobs = 0, demo = false, port = 0, autoImport = false } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Fixture port must be an integer from 0 to 65535');
   const rootDir = await mkdtemp(path.join(tmpdir(), 'foogle-web-'));
   let child;
@@ -80,7 +80,7 @@ export async function startFixtureServer({ distDir, extraCompletedJobs = 0, demo
       autoProbe: { enabled: false },
       autoPush: { enabled: false },
       autoAssign: { enabled: false },
-      autoImport: { enabled: false },
+      autoImport: { enabled: autoImport },
       browserMode: 'roxy',
       proxy: { maxAccountsPerProxy: 1 },
       proxyCheckTimeoutMs: 500,
@@ -98,6 +98,11 @@ export async function startFixtureServer({ distDir, extraCompletedJobs = 0, demo
         login: { signInUrl: 'http://127.0.0.1:1/login' },
         family: { inviteUrl: 'http://127.0.0.1:1/family/invite', detailsUrl: 'http://127.0.0.1:1/family/details' },
         payments: { settingsUrl: 'http://127.0.0.1:1/payments' },
+        autoImport: { enabled: true, scope: 'children' },
+        push: { targets: {
+          matrixrouter: { baseUrl: 'http://127.0.0.1:1/matrixrouter', token: 'demo-admin-placeholder' },
+          bykey: { name: 'ByKey', type: 'agyopen', baseUrl: 'http://127.0.0.1:1/bykey', enabled: false }
+        } },
         warmup: { enabled: false, visits: [] }
       });
     }
@@ -105,7 +110,10 @@ export async function startFixtureServer({ distDir, extraCompletedJobs = 0, demo
 
     child = spawn(process.execPath, [path.join(targetFixtures, demo ? 'serve-demo.mjs' : 'serve.mjs')], {
       cwd: rootDir,
-      env: { HOST: host, PORT: String(port), SC_SCREEN: '1440x900', FOOGLE_FIXTURE_DONE_JOBS: String(extraCompletedJobs) },
+      env: {
+        HOST: host, PORT: String(port), SC_SCREEN: '1440x900', FOOGLE_FIXTURE_DONE_JOBS: String(extraCompletedJobs),
+        FOOGLE_FIXTURE_PAUSE_JOBS: autoImport ? '1' : '0'
+      },
       stdio: ['ignore', 'pipe', 'pipe']
     });
     exited = new Promise((resolve) => child.once('close', resolve));

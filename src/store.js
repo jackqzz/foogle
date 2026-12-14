@@ -2885,7 +2885,7 @@ export async function removeAccountsEx(ids, opts = {}) {
     }
     for (const id of queue) {
       const acc = d.accounts[id];
-      if (!acc) continue;
+      if (!acc || (opts.skipArchived && (acc.deleted || acc.external))) continue;
       const wasMaster = acc.role === 'master' || Object.values(d.accounts).some((a) => a.parentId === id);
       if (wasMaster) {
         for (const child of Object.values(d.accounts)) {

@@ -433,6 +433,60 @@ export class Runner {
     this.emit('jobs', this.jobList());
   }
 
+  cancelArchivedJobs(ids) {
+    if (!ids.length || !this.queue.length) return;
+    const archived = new Set(listAccounts({ ids, includeDeleted: true, includeExternal: true })
+      .filter(account => account.deleted || account.external).map(account => account.id));
+    const pending = this.queue.filter(job => archived.has(job.accountId));
+    if (!pending.length) return;
+    this.queue = this.queue.filter(job => !archived.has(job.accountId));
+    for (const job of pending) this.finishArchivedJob(job);
+    this.emit('jobs', this.jobList());
+  }
+
+  finishArchivedJob(job) {
+    job.state = 'cancelled';
+    job.endedAt = Date.now();
+    job.error = '账号已归档';
+    this.advanceBatch(job);
+    this.emit('job', job);
+    return job;
+  }
+
+  // Advance when the last job of the current stage settles. Only successful, active accounts continue.
+  advanceBatch(job) {
+    const chain = job.params?.chain;
+    if (!chain?.batch || !Array.isArray(chain.steps) || !Number.isInteger(chain.step)) return;
+    const nextStep = chain.step + 1;
+    const next = chain.steps[nextStep];
+    if (!ACTIONS.includes(next)) return;
+    const batchJobs = [...this.jobs.values()].filter(other => other.params?.chain?.batch === chain.batch);
+    if (batchJobs.some(other => other.params.chain.step === nextStep)) return;
+    const mates = batchJobs.filter(other => other.params.chain.step === chain.step);
+    if (!mates.length || !mates.every(other => ['done', 'failed', 'review', 'cancelled'].includes(other.state))) return;
+
+    let queued = 0;
+    let stayed = 0;
+    for (const mate of mates) {
+      const fresh = mate.state === 'done' ? getAccount(mate.accountId) : null;
+      if (!fresh || fresh.deleted || fresh.external) {
+        stayed++;
+        continue;
+      }
+      try {
+        this.submit({
+          accountId: mate.accountId, action: next,
+          params: { chain: { batch: chain.batch, steps: chain.steps, step: nextStep }, chainedFrom: mate.action }
+        });
+        queued++;
+      } catch (error) {
+        if (error?.code === 'DUPLICATE_JOB') logger.dim(`[${mate.accountId}] 批量链路 ${next} 已在队列（外力提交），本号自然续跑`);
+        else logger.warn(`批量链路 ${chain.batch} 入队 ${next} 失败: ${String(error?.message || error).slice(0, 120)}`);
+      }
+    }
+    logger.info(`批量链路 ${chain.batch}：阶段 ${nextStep + 1}/${chain.steps.length}「${next}」齐推 ${queued} 个${stayed ? `，${stayed} 个未过本阶段留在原地` : ''}`);
+  }
+
   /* 待扫码 QR 队列：每产一张 QR 推一条（同号去重后置于队尾=最新生产顺序）。 */
   qrPush(accountId) {
     this.qrQueue = this.qrQueue.filter((e) => e.accountId !== accountId);
@@ -568,11 +622,12 @@ export class Runner {
   }
 
   async execute(job) {
+    const account = getAccount(job.accountId);
+    if (account?.deleted || account?.external) return this.finishArchivedJob(job);
     job.state = 'running';
     job.startedAt = Date.now();
     this.emit('job', job);
 
-    const account = getAccount(job.accountId);
     if (!account) {
       job.state = 'failed';
       job.error = '账号不存在';
@@ -634,7 +689,7 @@ export class Runner {
           for (const id of ids) {
             const fresh = getAccount(id);
             const reason = deadReasonOf(fresh);
-            if (!fresh || fresh.role === 'master' || !reason) continue;
+            if (!fresh || fresh.deleted || fresh.external || fresh.role === 'master' || !reason) continue;
             /* 死子号仍在母号家庭组内：非 familyremove 任务触发的先排踢出
                （防删系统账号留 Google 家庭幽灵成员）；familyremove 任务本身
                的成员已被踢出——直接删终结。 */
@@ -652,8 +707,8 @@ export class Runner {
             if (fresh.role !== 'child') {
               await destroyAccountEnvs(fresh).catch((e) => logger.dim(`清窗失败（不阻断删号）: ${String(e?.message || e).slice(0, 100)}`));
             }
-            await removeAccountsEx([fresh.id], {});
-            logger.info(`自动清理死号: ${fresh.email}（${reason}）· 触发任务 ${job.action}`);
+            const removed = await removeAccountsEx([fresh.id], { skipArchived: true });
+            if (removed.removed) logger.info(`自动清理死号: ${fresh.email}（${reason}）· 触发任务 ${job.action}`);
           }
         } catch (e) {
           logger.warn(`自动清理判定异常: ${String(e.message || e).slice(0, 120)}`);
@@ -684,41 +739,7 @@ export class Runner {
           }
         }
       }
-      /* 批次分阶段链（2026-12-14 用户裁决）：chain={batch,steps,step}——
-         同一批同一阶段的任务**全部落定**才齐推下一阶段（整批登录完→整批授权→
-         整批解锁），杜绝单号连跑三棒造成的阶段错位/资源互踩；
-         本阶段 done 的账号才进下一阶段，failed/review 的留在原地（链对它到此为止）。
-         终局判定=最后一个落定的任务触发——jobs map 不清理，扫批内成员零成本。 */
-      const chain = job.params?.chain;
-      if (chain?.batch && Array.isArray(chain.steps) && Number.isInteger(chain.step)) {
-        const mates = [...this.jobs.values()].filter(
-          (j) => j.params?.chain?.batch === chain.batch && j.params.chain.step === chain.step
-        );
-        const settled = mates.length > 0 && mates.every((j) => ['done', 'failed', 'review'].includes(j.state));
-        if (settled && chain.step + 1 < chain.steps.length) {
-          const next = chain.steps[chain.step + 1];
-          if (ACTIONS.includes(next)) {
-            let queued = 0;
-            let stayed = 0;
-            for (const m of mates) {
-              if (m.state !== 'done') { stayed++; continue; }
-              const fresh = getAccount(m.accountId);
-              if (!fresh || fresh.deleted || fresh.external) { stayed++; continue; }
-              try {
-                this.submit({
-                  accountId: m.accountId, action: next,
-                  params: { chain: { batch: chain.batch, steps: chain.steps, step: chain.step + 1 }, chainedFrom: m.action }
-                });
-                queued++;
-              } catch (e) {
-                if (e?.code === 'DUPLICATE_JOB') logger.dim(`[${m.accountId}] 批量链路 ${next} 已在队列（外力提交），本号自然续跑`);
-                else logger.warn(`批量链路 ${chain.batch} 入队 ${next} 失败: ${String(e?.message || e).slice(0, 120)}`);
-              }
-            }
-            logger.info(`批量链路 ${chain.batch}：阶段 ${chain.step + 2}/${chain.steps.length}「${next}」齐推 ${queued} 个${stayed ? `，${stayed} 个未过本阶段留在原地` : ''}`);
-          }
-        }
-      }
+      this.advanceBatch(job);
       /* QR 流程收口（2026-12-14，双闸）：
          ① 任务判负/异常但 shell 仍挂 manual_qr/manual_checking——早期 return、
             页面崩死、重启残留都走不到 finishFailed → 扫码台会一直挂「待扫描」幽灵卡。
@@ -3524,6 +3545,9 @@ export class Runner {
 
   async doFamilyAccept(account, job) {
     const masterId = String(job?.params?.masterId || account.parentId || '');
+    if (job?.params?.masterId && account.parentId !== masterId) {
+      return { ok: false, detail: '子号归属已变化，请从当前归属母号处理邀请' };
+    }
     const { session, opened } = await this.ensureSession(account, 'familyaccept');
     let keepAlive = false;
     let tempTab = null;

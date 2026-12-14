@@ -92,7 +92,8 @@
   .button-primary { color: white; background: #245cdb; border-color: #245cdb; }
   .button-primary:hover:enabled { background: #1949b7; border-color: #1949b7; }
   .button-secondary { color: var(--ui-ink); background: var(--ui-surface); border-color: var(--ui-line); }
-  .button-secondary:hover:enabled, .button-quiet:hover:enabled { background: var(--ui-soft); }
+  .button-secondary:hover:enabled:not([aria-pressed='true']), .button-quiet:hover:enabled { background: var(--ui-soft); }
+  .button[aria-pressed='true'] { color: var(--ui-accent-ink); background: var(--ui-accent-soft); border-color: var(--ui-accent); }
   .button-quiet { color: var(--ui-muted); }
   .button-danger { color: var(--ui-danger); background: var(--ui-danger-soft); }
   .button-danger:hover:enabled { border-color: currentColor; }
