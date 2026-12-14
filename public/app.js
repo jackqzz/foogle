@@ -3486,13 +3486,7 @@ function bind() {
     return out;
   }
 
-  /* 账号表里的密码单元：渠道账号（且当前登录者有权看）明文 + 复制，其余显「—」 */
-  function userPwCell(u) {
-    if (u.role !== 'channel' || !u.passwordPlain) return '<span class="dim">—</span>';
-    return `<span class="user-pw"><code class="pw-text">${esc(u.passwordPlain)}</code>` +
-      `<button class="btn mini channel-copy-icon" data-pw-copy="${esc(u.passwordPlain)}" title="复制密码" aria-label="复制密码">⧉</button></span>`;
-  }
-
+  /* 密码不入列表（2026-12-14 用户裁决：取消管理员查看密码，库里只留哈希） */
   function renderUsers() {
     const me = state.userCache?.me || state.me || {};
     const caps = state.caps || {};
@@ -3517,7 +3511,7 @@ function bind() {
     const tb = $('#user-rows');
     if (!tb) return;
     if (!users.length) {
-      tb.innerHTML = '<tr><td colspan="8" class="dim" style="text-align:center;padding:24px">没有符合条件的账号</td></tr>';
+      tb.innerHTML = '<tr><td colspan="7" class="dim" style="text-align:center;padding:24px">没有符合条件的账号</td></tr>';
       return;
     }
     tb.innerHTML = users.map((u) => {
@@ -3530,10 +3524,9 @@ function bind() {
         canDel ? `<button class="btn mini danger" data-user-del="${esc(u.id)}">删除</button>` : ''
       ].filter(Boolean).join('');
       return `<tr data-uid="${esc(u.id)}">
-        <td><span class="user-email">${esc(u.email)}</span>${self ? '<span class="user-self">（当前登录）</span>' : ''}</td>
+        <td><div class="user-mail-cell"><span class="user-email">${esc(u.email)}</span>${self ? '<span class="user-self">（当前登录）</span>' : ''}</div></td>
         <td><span class="user-role ${esc(u.role)}">${esc(u.roleLabel || u.role)}</span></td>
         <td><span class="user-id"><code>${esc(u.id)}</code><button class="btn mini channel-copy-icon" data-user-copy="${esc(u.id)}" title="复制账号 ID" aria-label="复制账号 ID">⧉</button></span></td>
-        <td>${userPwCell(u)}</td>
         <td>${u.role === 'channel' ? Number(u.accounts || 0) : '<span class="dim">—</span>'}</td>
         <td>${u.role === 'channel' ? Number(u.total || 0) : '<span class="dim">—</span>'}</td>
         <td><span class="user-time">${esc(fmtWhen(u.createdAt))}</span></td>
@@ -3552,11 +3545,10 @@ function bind() {
     }
   }
 
-  /* 改密码的结果反馈：渠道账号的密码在表格里直接可见（刷新列表即可看到），
-     其它角色没有展示位，就把新密码放进 toast 里给操作者一次。 */
+  /* 改密码的结果反馈：新密码只在这次响应里出现，放 toast 里给操作者一次（可截图/复制） */
   function notifyNewPassword(user, password) {
-    if (user?.role !== 'channel') toast(`密码已更新：${password}`, 'ok', 12000);
-    else toast('密码已更新', 'ok');
+    if (!password) return toast('密码已更新', 'ok');
+    toast(`密码已更新：${password}`, 'ok', 12000);
   }
 
   $('#btn-user-refresh')?.addEventListener('click', loadUsers);
@@ -3611,19 +3603,13 @@ function bind() {
 
   document.addEventListener('click', async (ev) => {
     const copyBtn = ev.target.closest('[data-user-copy]');
-    const pwCopyBtn = ev.target.closest('[data-pw-copy]');
     const pwBtn = ev.target.closest('[data-user-pw]');
     const roleBtn = ev.target.closest('[data-user-role]');
     const delBtn = ev.target.closest('[data-user-del]');
-    if (!copyBtn && !pwCopyBtn && !pwBtn && !roleBtn && !delBtn) return;
+    if (!copyBtn && !pwBtn && !roleBtn && !delBtn) return;
     if (copyBtn) {
       const ok = await copyText(copyBtn.dataset.userCopy);
       toast(ok ? '账号 ID 已复制' : '复制失败', ok ? 'ok' : 'error');
-      return;
-    }
-    if (pwCopyBtn) {
-      const ok = await copyText(pwCopyBtn.dataset.pwCopy);
-      toast(ok ? '密码已复制' : '复制失败，请手动选中', ok ? 'ok' : 'error');
       return;
     }
     if (pwBtn) {

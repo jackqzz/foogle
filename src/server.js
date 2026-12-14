@@ -447,13 +447,9 @@ function isPublicPath(method, p) {
   return method === 'GET' && STATIC_PUBLIC.test(p);
 }
 
-/** 从 Cookie 解析当前登录用户；无会话返回 null。
- *  剥掉 passwordPlain——本人不需要从会话里看自己密码（账号列表另有按角色下发的路径）。 */
+/** 从 Cookie 解析当前登录用户；无会话返回 null。 */
 function currentUser(req) {
-  const u = userForToken(readCookie(req, SESSION_COOKIE));
-  if (!u) return null;
-  const { passwordPlain, ...rest } = u;
-  return rest;
+  return userForToken(readCookie(req, SESSION_COOKIE));
 }
 
 /** 渠道角色可达的路径：扫码台与导入。其余一律挡。 */
@@ -533,9 +529,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return sendJson(res, 401, { ok: false, error: '邮箱或密码不正确' });
       const token = await createSession(user.id, { ua: String(req.headers['user-agent'] || '') });
       res.setHeader('set-cookie', sessionCookie(token, { secure: false }));
-      /* 登录响应不回明文密码（本人无需看自己密码；查看渠道密码走 /api/users 的角色闸门） */
-      const { passwordPlain, ...me } = user;
-      return sendJson(res, 200, { ok: true, user: me, redirect: user.role === 'channel' ? '/qrs' : '/' });
+      return sendJson(res, 200, { ok: true, user, redirect: user.role === 'channel' ? '/qrs' : '/' });
     }
     if (method === 'POST' && p === '/api/auth/logout') {
       await destroySession(readCookie(req, SESSION_COOKIE));
@@ -557,8 +551,7 @@ const server = http.createServer(async (req, res) => {
           usersRoleChange: can(req.user, 'users.role.change'),
           usersDelete: can(req.user, 'users.delete'),
           usersPasswordChange: can(req.user, 'users.password.change'),
-          accountsImport: can(req.user, 'accounts.import'),
-          usersSeeChannelPassword: can(req.user, 'users.channel.password.read')
+          accountsImport: can(req.user, 'accounts.import')
         }
       });
     }
@@ -3164,24 +3157,11 @@ setInterval(renewMine,30000); poll();
      *   super  全部
      *   admin  不能增删账号、不能改角色；可创建「渠道」账号、可改任意账号密码
      *   channel 只扫码 + 导入（server 顶部 channelAllowed 已挡页面）
-     * 列表不含哈希。明文密码（passwordPlain）只对「渠道」账号、且仅在调用者拥有
-     * users.channel.password.read（超管/管理员）时下发——用户裁决：管理员可在账号
-     * 管理里查看渠道账号密码。其它条目一律剥掉，账号列表不会变成密码字典。 */
-    const seeChannelPw = can(req.user, 'users.channel.password.read');
-    /* 单个用户视图：与列表同规——非渠道或调用者无权时剥掉明文密码 */
-    const userView = (u) => {
-      if (!u) return u;
-      const out = { ...u };
-      if (!(seeChannelPw && u.role === 'channel')) delete out.passwordPlain;
-      return out;
-    };
+     * 列表不含哈希、也不含任何明文密码（2026-12-14 用户裁决取消「查看密码」；
+     * 新密码只在创建/重置的响应里一次性回传）。 */
     const usersList = () => {
       const stat = channelUserStats();
-      return listUsers().map((u) => {
-        const out = u.role === 'channel' ? { ...u, ...(stat[u.id] || {}) } : { ...u };
-        if (!(seeChannelPw && u.role === 'channel')) delete out.passwordPlain;
-        return out;
-      });
+      return listUsers().map((u) => (u.role === 'channel' ? { ...u, ...(stat[u.id] || {}) } : u));
     };
     if (method === 'GET' && p === '/api/users') {
       if (!can(req.user, 'users.read')) return sendJson(res, 403, { ok: false, error: '无权查看账号列表' });
@@ -3198,9 +3178,8 @@ setInterval(renewMine,30000); poll();
       const r = await createUser({ email: body.email, role, createdBy: req.user.id, password: body.password });
       if (r.error) return sendJson(res, 400, { ok: false, error: r.error });
       logger.info(`新建系统账号 ${r.user.email}（${ROLE_LABEL[role]}）by ${req.user.email}`);
-      /* 回传密码只用于「创建后立即展示」；前端新流程是在创建表单里自带密码，
-         这个字段仅作兼容（旧调用方）。 */
-      return sendJson(res, 200, { ok: true, user: userView(r.user), password: r.password });
+      /* 密码仅在此响应里回传一次（前端创建表单已自带密码，此字段供其它调用方/兼容用） */
+      return sendJson(res, 200, { ok: true, user: r.user, password: r.password });
     }
     const mUser = p.match(/^\/api\/users\/([A-Za-z0-9]{16})$/);
     if (mUser && method === 'PATCH') {
@@ -3218,9 +3197,9 @@ setInterval(renewMine,30000); poll();
         if (!self && !can(req.user, 'users.password.change')) return sendJson(res, 403, { ok: false, error: '无权修改该账号密码' });
         const r = await setUserPassword(target.id, String(body.password || ''));
         if (r.error) return sendJson(res, 400, { ok: false, error: r.error });
-        return sendJson(res, 200, { ok: true, user: userView(getUser(target.id)), password: r.password });
+        return sendJson(res, 200, { ok: true, user: getUser(target.id), password: r.password });
       }
-      return sendJson(res, 200, { ok: true, user: userView(getUser(target.id)) });
+      return sendJson(res, 200, { ok: true, user: getUser(target.id) });
     }
     if (mUser && method === 'POST' && p.endsWith('/password')) {
       /* 兼容形态：POST /api/users/:id/password（上面 PATCH 也支持） */
@@ -3231,7 +3210,7 @@ setInterval(renewMine,30000); poll();
       if (!self && !can(req.user, 'users.password.change')) return sendJson(res, 403, { ok: false, error: '无权修改该账号密码' });
       const r = await setUserPassword(target.id, String(body.password || ''));
       if (r.error) return sendJson(res, 400, { ok: false, error: r.error });
-      return sendJson(res, 200, { ok: true, user: userView(r.user), password: r.password });
+      return sendJson(res, 200, { ok: true, user: r.user, password: r.password });
     }
     if (mUser && method === 'DELETE') {
       if (!can(req.user, 'users.delete')) return sendJson(res, 403, { ok: false, error: '无权删除账号' });

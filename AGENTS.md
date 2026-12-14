@@ -747,11 +747,11 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
 - **账号**：id = 16 位大小写字母数字（`makeUserId`），登录名 = 邮箱（小写归一），无注册入口，
   账号只由后台创建。首个超管启动自举（`ensureBootstrapAdmin`，空库时建
   `FOOGLE_ADMIN_EMAIL||admin@foogle.local`，密码 `FOOGLE_ADMIN_PASSWORD` 或随机，只打日志一次）
-- **密码列（2026-12-14 用户裁决）**：渠道账号的明文密码可在「账号」页查看——store 里除
-  `passwordHash` 还留 `passwordPlain`，`GET /api/users` 只对 `role=channel` 且调用者有
-  `users.channel.password.read`（超管/管理员）时下发；登录响应/`/api/auth/me`/`/api/channels`
-  一律剥掉。**创建账号在表单里生成密码**（前端 `genPassword`，可手改），密码框旁有随机/复制按钮，
-  创建后**不再弹窗展示密码**
+- **密码只在创建/重置时出现一次（2026-12-14 用户裁决）**：**不支持查看密码**——库里只留
+  `passwordHash`（scrypt），`userOut` 不下发任何明文，`GET /api/users` 也没有密码列。
+  新密码只在 `POST /api/users` / 改密响应里回传一次。**创建账号在表单里生成密码**
+  （前端 `genPassword`，可手改），密码框旁有随机/复制按钮，创建后**不再弹窗展示密码**；
+  忘了只能重置
 - **扫码台导入入口已关（2026-12-14 用户裁决）**：`server.js` 常量 `QR_IMPORT_ENABLED=false`，
   `/qrs` 的「＋ 导入账号」按钮/粘贴框/脚本整段不渲染；接口 `/api/accounts/import` 保留，改回 true 重启即恢复
 - **数据**：`db.users` / `db.sessions` 懒初始化（不进 migrateDb，保 dryRun 不写库契约）；

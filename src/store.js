@@ -1891,16 +1891,9 @@ export function listChannelUsers() {
   const stat = channelStatsOf(d);
   const out = Object.values(usersMap(d))
     .filter((u) => u.role === 'channel')
-    /* 渠道页只是统计视图，不下发密码（密码只在「账号」页按角色下发） */
-    .map((u) => ({ ...channelUserPublic(u), ...(stat[u.id] || { total: 0, today: 0, lastAt: 0, accounts: 0 }) }));
+    .map((u) => ({ ...userOut(u), ...(stat[u.id] || { total: 0, today: 0, lastAt: 0, accounts: 0 }) }));
   out.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   return out;
-}
-
-/** 去掉明文密码的用户视图（渠道统计、当前登录信息等非「账号管理」场景用） */
-function channelUserPublic(u) {
-  const { passwordPlain, ...rest } = userOut(u);
-  return rest;
 }
 
 /** 单渠道（含统计）；不存在返回 null */
@@ -2104,15 +2097,15 @@ export function channelOverview() {
 /* ================================================================== *
  * 系统账号（登录体系，2026-12-14 用户裁决）
  * ------------------------------------------------------------------
- * db.users   = { <userId>: {id,email,role,passwordHash,passwordPlain,createdAt,updatedAt,createdBy,disabled} }
+ * db.users   = { <userId>: {id,email,role,passwordHash,createdAt,updatedAt,createdBy,disabled} }
  * db.sessions= { <token>: {userId,createdAt,expiresAt,ua} }
  *
  * 与 channels/qrStats 一样**不进迁移**（懒初始化），否则老库/测试夹具一读就
  * 触发迁移落盘，踩「dryRun 不写库」契约。
  *
  * 账号 id = 16 位字母数字（src/auth.js#makeUserId），登录名 = 邮箱。
- * 密码留 scrypt 哈希（passwordHash，登录校验用）+ 明文（passwordPlain）：
- * 明文仅用于「管理员查看渠道账号密码」（2026-12-14 用户裁决），只经 /api/users 下发。
+ * 密码**只留 scrypt 哈希**（2026-12-14 用户裁决：取消「管理员查看密码」，
+ * 明文不再落库；新密码只在创建/重置那一刻回传给调用者）。
  * ================================================================== */
 
 function usersMap(d) {
@@ -2127,8 +2120,7 @@ function sessionsMap(d) {
 
 /**
  * 用户视图。不含哈希——哈希只在 authenticate 内部用。
- * passwordPlain 也在这里：调用方（server）按角色决定是否下发给当前登录者，
- * store 层不做权限判断（与其它读接口一致）。
+ * 明文密码也不在任何读接口下发（取消查看密码功能），创建/重置时才一次性回传。
  */
 function userOut(u) {
   return {
@@ -2137,7 +2129,6 @@ function userOut(u) {
     role: u.role,
     roleLabel: ROLE_LABEL[u.role] || u.role,
     disabled: Boolean(u.disabled),
-    passwordPlain: String(u.passwordPlain || ''),
     createdAt: Number(u.createdAt || 0),
     updatedAt: Number(u.updatedAt || 0),
     createdBy: u.createdBy || '',
@@ -2214,9 +2205,6 @@ export async function createUser({ email = '', role = 'channel', createdBy = '',
       email: em,
       role,
       passwordHash: hashPassword(plain),
-      /* 明文留库只为「管理员查看渠道密码」（2026-12-14 用户裁决）；
-         登录校验永远走 passwordHash，明文不参与认证。 */
-      passwordPlain: plain,
       disabled: false,
       createdAt: now,
       updatedAt: now,
@@ -2260,7 +2248,8 @@ export async function setUserPassword(id, password = '') {
     plain = String(password || '').trim() || makePassword();
     if (plain.length < 8) { error = '密码至少 8 位'; return; }
     u.passwordHash = hashPassword(plain);
-    u.passwordPlain = plain;
+    /* 历史库里可能残留 passwordPlain（旧「查看渠道密码」功能），改密时顺手清掉 */
+    if ('passwordPlain' in u) delete u.passwordPlain;
     u.updatedAt = Date.now();
     /* 改密即踢下线：旧会话全部失效（本人被管理员重置时避免旧标签页继续可用） */
     const ss = sessionsMap(d);
