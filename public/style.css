@@ -576,7 +576,8 @@ input[type="checkbox"] {
 .imp-warn summary { color: var(--warn); }
 
 .imp-toast {
-  position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 16px);
+  /* 顶部提示，落在 48px 顶栏之下，不遮挡导航与主题/刷新按钮 */
+  position: fixed; left: 50%; top: 60px; transform: translate(-50%, -12px);
   background: var(--bg-elev); border: 1px solid var(--line-strong); color: var(--txt);
   padding: 9px 16px; border-radius: 10px; font-size: 12px; font-weight: 500;
   box-shadow: var(--shadow);
@@ -814,3 +815,78 @@ tr.px-checked td { background: var(--acc-bg); }
 .auto-card .hint { display: block; font-size: 11px; color: var(--dim); line-height: 1.6; margin-bottom: 10px; }
 .auto-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .auto-foot .hint { margin-bottom: 0; }
+
+/* ---- 渠道管理 ---- */
+/* 列宽恢复原样（固定百分比）。ID 单元格里链接不伸展（flex 0 1 auto），
+   两个复制按钮紧跟 ID 后面，剩余宽度空在单元格右侧。 */
+.channel-grid { table-layout: fixed; }
+.channel-grid th:nth-child(1) { width: 26%; }
+.channel-grid th:nth-child(2) { width: 34%; }
+.channel-grid th:nth-child(3) { width: 12%; }
+.channel-grid th:nth-child(4) { width: 12%; }
+.channel-grid th:nth-child(5) { width: 16%; }
+/* 渠道 ID 单元格：一行内 「ID 链接 + 复制⧉ + 复制渠道链接」。
+   ID 按内容宽，空间不够时才收缩折字符；按钮不压缩。 */
+.channel-id { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.channel-key {
+  flex: 0 1 auto; min-width: 0;
+  font-family: var(--mono); font-size: 11.5px; color: var(--acc);
+  text-decoration: none; word-break: break-all; line-height: 1.4;
+}
+.channel-key:hover { text-decoration: underline; }
+.channel-note { font-size: 12.5px; color: var(--txt); word-break: break-word; }
+.channel-accts { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--txt); }
+.channel-copy-btn { white-space: nowrap; flex: 0 0 auto; }
+/* 复制渠道 ID：纯符号按钮，方形不占宽度 */
+.channel-copy-icon { width: 22px; height: 22px; padding: 0; line-height: 1; font-size: 13px; }
+
+/* ---- 顶栏当前登录账号 ---- */
+.whoami {
+  display: inline-flex; align-items: center; gap: 7px;
+  margin-right: 4px; padding: 4px 6px 4px 10px;
+  border: 1px solid var(--line); border-radius: 999px;
+  font-size: 12px; color: var(--txt); white-space: nowrap;
+}
+.whoami .who-role { color: var(--dim); font-size: 11px; }
+.whoami .who-out {
+  border: 0; background: transparent; color: var(--dim); cursor: pointer;
+  font-size: 12px; padding: 2px 6px; border-radius: 999px;
+}
+.whoami .who-out:hover { background: var(--bg-hover, rgba(255,255,255,.06)); color: var(--txt); }
+
+/* ---- 系统账号表 ----
+   7 列，table-layout:fixed + 固定像素列宽。每个固定列都按「该列最长内容 + 左右各 10px
+   内边距」实测取值，内容一律 nowrap，不再靠省略号兜底（省略号会把「超级管理员」截成
+   「超级管理…」、「2026-12-14 12:23」截成「2026-12-14 12:2」，2026-12-14 实证）。
+   邮箱列吃剩余宽度并省略号截断。min-width 兜底窄视口：不够宽时 .user-wrap 横向滚动。 */
+.user-wrap { overflow-x: auto; }
+.user-grid { table-layout: fixed; min-width: 920px; }
+.user-grid th, .user-grid td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 10px; padding-right: 10px; }
+.user-grid th:nth-child(1) { width: auto; }
+.user-grid th:nth-child(2) { width: 112px; }  /* 「超级管理员」徽章实测 75px + 内边距 */
+.user-grid th:nth-child(3) { width: 172px; }  /* 16 位 ID + 复制按钮 */
+.user-grid th:nth-child(4) { width: 70px; }   /* 表头「名下账号」 */
+.user-grid th:nth-child(5) { width: 62px; }   /* 表头「扫码数」 */
+.user-grid th:nth-child(6) { width: 122px; }  /* 「2026-12-14 12:23」实测 121px */
+.user-grid th:nth-child(7) { width: 180px; }  /* 三个 mini 按钮实测 146px + 内边距 */
+.user-grid td:last-child .actions { flex-wrap: nowrap; }
+.user-mail-cell { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.user-mail-cell .user-email { flex: 0 1 auto; min-width: 0; }
+.user-email { font-weight: 600; color: var(--txt); display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.user-id { font-family: var(--mono); font-size: 11.5px; color: var(--acc); display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.user-role { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line-strong); white-space: nowrap; }
+.user-role.super { color: #d29922; border-color: rgba(210,153,34,.45); background: rgba(210,153,34,.12); }
+.user-role.admin { color: var(--acc); border-color: rgba(88,166,255,.4); background: rgba(88,166,255,.12); }
+.user-role.channel { color: var(--ok); border-color: rgba(63,185,80,.4); background: rgba(63,185,80,.12); }
+.user-self { font-size: 11px; color: var(--dim); margin-left: 6px; }
+.user-time { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* 创建账号：密码行（输入框 + 随机 + 复制） */
+.pw-row { display: flex; gap: 6px; align-items: center; }
+.pw-row .input { flex: 1; min-width: 0; font-family: var(--mono); }
+.pw-row .btn.mini { white-space: nowrap; }
+
+/* 表单字段（创建账号弹窗） */
+.field { display: block; margin: 0 0 14px; }
+.field > span { display: block; font-size: 12px; color: var(--dim); margin-bottom: 6px; }
+.field .input { width: 100%; }

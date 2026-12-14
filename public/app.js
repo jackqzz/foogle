@@ -23,6 +23,9 @@ const state = {
   hideNoSub: true,
   config: null,
   meta: null,
+  /* 登录账号与能力（服务端 /api/auth/me 下发；前端只用它做显隐，权限判定在服务端） */
+  me: null,
+  caps: {},
   logLines: 0,
 
   /* 钻取层级：null=母号列表外层；masterId=钻进该母号的子号操作台。
@@ -668,9 +671,18 @@ function accountCell(acc, kind, group) {
   const unlockBadge = unlock.hasRt
     ? `<span class="badge ${unlock.cls === 'dim' ? '' : `badge-${unlock.cls}`}" title="${esc(unlock.detail || '反重力/GCP 解锁状态')}">${unlock.label}</span>`
     : '';
+  /* 渠道归属（2026-12-14 账号体系）：只对超管/管理员显示——渠道角色看到的本来就是自己的号，
+     标出来反而噪音。渠道账号名从用户列表缓存里查，查不到就退化成 id。 */
+  const chOwner = (state.me?.role === 'channel' || !acc.channelUserId)
+    ? ''
+    : (() => {
+        const u = (state.userCache?.users || []).find((x) => x.id === acc.channelUserId);
+        return `<span class="badge" title="归属渠道账号 ${esc(acc.channelUserId)}">⇢ ${esc(u?.email || acc.channelUserId)}</span>`;
+      })();
   const tags = [
     subscriptionBadge(acc, kind, group),
     assocBadges,
+    chOwner,
     kind === 'child' ? inviteBadge(acc) : '',
     inspectBadges(acc),
     qrButton(acc),
@@ -2904,6 +2916,8 @@ function bind() {
       $$('.nav-btn').forEach((x) => x.classList.toggle('active', x === b));
       $$('.page').forEach((pg) => (pg.hidden = pg.id !== `page-${target}`));
       if (target === 'proxies') loadPool();
+      if (target === 'channels') loadChannels();
+      if (target === 'users') loadUsers();
       if (target === 'settings' || target === 'automation') loadConfig();
       if (target === 'accounts') {
         /* 两页拆分：母号/子号共用表格机械，按 data-kind 切角色过滤。
@@ -3386,6 +3400,272 @@ function bind() {
       toast(`代理池加载失败：${e.message}`, 'error');
     }
   }
+
+  /* ---------------- 渠道管理（2026-12-14 改制） ----------------
+   * 渠道 = role=channel 的系统账号（不再是独立 key）。渠道用本人账号登录 /qrs 扫码。
+   * 本页只读展示：email / 账号 ID / 名下账号数 / 扫码数 / 创建时间。
+   * 创建渠道账号在「账号」页完成（与系统账号同一份数据）。 */
+  let channelCache = { overview: {}, channels: [] };
+  const channelQ = $('#channel-q');
+
+  function channelLink(id) {
+    return `${location.origin}/qrs`;
+  }
+
+  function renderChannels() {
+    const st = $('#channel-stats');
+    const o = channelCache.overview || {};
+    if (st) {
+      st.innerHTML = [
+        `<span class="ps"><b>${o.channels || 0}</b>渠道总数</span>`,
+        `<span class="ps"><b style="color:var(--ok)">${o.today || 0}</b>今日扫码</span>`,
+        `<span class="ps"><b>${o.total || 0}</b>累计扫码</span>`,
+        `<span class="ps"><b>${o.activeToday || 0}</b>今日活跃渠道</span>`,
+        `<span class="ps"><b>${o.accounts || 0}</b>已归属账号</span>`,
+        `<span class="ps"><b>${o.unbound || 0}</b>公共池账号</span>`
+      ].join('');
+    }
+    const q = (channelQ?.value || '').trim().toLowerCase();
+    const list = (channelCache.channels || []).filter(
+      (c) => !q || String(c.email || '').toLowerCase().includes(q) || String(c.id || '').toLowerCase().includes(q)
+    );
+    const tb = $('#channel-rows');
+    if (!tb) return;
+    tb.innerHTML = list.length
+      ? list.map(channelRowHtml).join('')
+      : '<tr><td colspan="5" class="dim" style="text-align:center;padding:24px">还没有渠道账号——去「账号」页创建角色=渠道的账号</td></tr>';
+  }
+
+  function channelRowHtml(c) {
+    const link = channelLink(c.id);
+    return `<tr data-cuid="${esc(c.id)}">
+      <td><span class="channel-note">${esc(c.email || '')}</span></td>
+      <td><div class="channel-id">
+        <a class="channel-key" href="${esc(link)}" target="_blank" title="点击打开扫码台（需以该渠道账号登录）">${esc(c.id)}</a>
+        <button class="btn mini channel-copy-btn channel-copy-icon" data-ckey-copy="${esc(c.id)}" title="复制渠道账号 ID" aria-label="复制渠道账号 ID">⧉</button>
+      </div></td>
+      <td><span class="channel-accts" title="归属到本渠道的 Google 账号数">${Number(c.accounts || 0)}</span></td>
+      <td><span class="channel-accts" title="复核通过的扫码数">${Number(c.total || 0)}</span></td>
+      <td><span class="dim" style="font-size:12px">${esc(fmtWhen(c.createdAt))}</span></td>
+    </tr>`;
+  }
+
+  async function loadChannels() {
+    try {
+      const r = await api('/api/channels');
+      channelCache = r;
+      renderChannels();
+    } catch (e) {
+      toast(`渠道加载失败：${e.message}`, 'error');
+    }
+  }
+
+  $('#btn-channel-refresh')?.addEventListener('click', loadChannels);
+  channelQ?.addEventListener('input', () => renderChannels());
+
+  document.addEventListener('click', async (ev) => {
+    const idCopyBtn = ev.target.closest('[data-ckey-copy]');
+    if (!idCopyBtn) return;
+    const ok = await copyText(idCopyBtn.dataset.ckeyCopy);
+    toast(ok ? '渠道账号 ID 已复制' : '复制失败，请手动选中', ok ? 'ok' : 'error');
+  });
+
+  /* ---------------- 系统账号管理（2026-12-14） ----------------
+   * 账号统一由后台添加，不开放注册。角色：super 超管 / admin 管理员 / channel 渠道。
+   * 本页可见性由服务端下发的 caps 决定（管理员看不到创建超管的选项、看不到改角色/删除按钮）；
+   * 真正的权限判定在服务端，这里只管显隐。 */
+  /* 用户列表缓存挂到 state（accountCell 在 bind 外也要读归属邮箱） */
+  const userCache = (state.userCache ||= { users: [], roles: [], me: null });
+  const userQ = $('#user-q');
+  const userRoleFilter = $('#user-role-filter');
+
+  function fmtWhen(ts) {
+    if (!ts) return '—';
+    const d = new Date(ts);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  const PW_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  /* 前端随机密码：与后端 makePassword 同字符集同长度（去掉 0/O/1/l/I 等易混字符）。
+     只是「默认值」——管理员可随意改成自己的密码，服务端仍会校验 ≥8 位。 */
+  function genPassword(len = 24) {
+    const buf = new Uint8Array(len);
+    (globalThis.crypto || {}).getRandomValues?.(buf);
+    let out = '';
+    for (let i = 0; i < len; i++) out += PW_CHARS[(buf[i] || Math.floor(Math.random() * 256)) % PW_CHARS.length];
+    return out;
+  }
+
+  /* 密码不入列表（2026-12-14 用户裁决：取消管理员查看密码，库里只留哈希） */
+  function renderUsers() {
+    const me = state.userCache?.me || state.me || {};
+    const caps = state.caps || {};
+    const q = (userQ?.value || '').trim().toLowerCase();
+    const roleF = userRoleFilter?.value || '';
+    const users = (state.userCache?.users || []).filter((u) => {
+      if (roleF && u.role !== roleF) return false;
+      if (!q) return true;
+      return String(u.email || '').toLowerCase().includes(q) || String(u.id || '').toLowerCase().includes(q);
+    });
+    const st = $('#user-stats');
+    if (st) {
+      const all = userCache.users || [];
+      const n = (r) => all.filter((u) => u.role === r).length;
+      st.innerHTML = [
+        `<span class="ps"><b>${all.length}</b>账号总数</span>`,
+        `<span class="ps"><b>${n('super')}</b>超级管理员</span>`,
+        `<span class="ps"><b>${n('admin')}</b>管理员</span>`,
+        `<span class="ps"><b>${n('channel')}</b>渠道</span>`
+      ].join('');
+    }
+    const tb = $('#user-rows');
+    if (!tb) return;
+    if (!users.length) {
+      tb.innerHTML = '<tr><td colspan="7" class="dim" style="text-align:center;padding:24px">没有符合条件的账号</td></tr>';
+      return;
+    }
+    tb.innerHTML = users.map((u) => {
+      const self = u.id === me.id;
+      const canRole = caps.usersRoleChange && !self;
+      const canDel = caps.usersDelete && !self;
+      const acts = [
+        `<button class="btn mini" data-user-pw="${esc(u.id)}">改密码</button>`,
+        canRole ? `<button class="btn mini" data-user-role="${esc(u.id)}">改角色</button>` : '',
+        canDel ? `<button class="btn mini danger" data-user-del="${esc(u.id)}">删除</button>` : ''
+      ].filter(Boolean).join('');
+      return `<tr data-uid="${esc(u.id)}">
+        <td><div class="user-mail-cell"><span class="user-email">${esc(u.email)}</span>${self ? '<span class="user-self">（当前登录）</span>' : ''}</div></td>
+        <td><span class="user-role ${esc(u.role)}">${esc(u.roleLabel || u.role)}</span></td>
+        <td><span class="user-id"><code>${esc(u.id)}</code><button class="btn mini channel-copy-icon" data-user-copy="${esc(u.id)}" title="复制账号 ID" aria-label="复制账号 ID">⧉</button></span></td>
+        <td>${u.role === 'channel' ? Number(u.accounts || 0) : '<span class="dim">—</span>'}</td>
+        <td>${u.role === 'channel' ? Number(u.total || 0) : '<span class="dim">—</span>'}</td>
+        <td><span class="user-time">${esc(fmtWhen(u.createdAt))}</span></td>
+        <td><div class="actions">${acts}</div></td>
+      </tr>`;
+    }).join('');
+  }
+
+  async function loadUsers() {
+    try {
+      const r = await api('/api/users');
+      state.userCache = { users: r.users || [], roles: r.roles || [], me: state.me };
+      renderUsers();
+    } catch (e) {
+      toast(`账号加载失败：${e.message}`, 'error');
+    }
+  }
+
+  /* 改密码的结果反馈：新密码只在这次响应里出现，放 toast 里给操作者一次（可截图/复制） */
+  function notifyNewPassword(user, password) {
+    if (!password) return toast('密码已更新', 'ok');
+    toast(`密码已更新：${password}`, 'ok', 12000);
+  }
+
+  $('#btn-user-refresh')?.addEventListener('click', loadUsers);
+  userQ?.addEventListener('input', renderUsers);
+  userRoleFilter?.addEventListener('change', renderUsers);
+
+  $('#btn-user-create')?.addEventListener('click', () => {
+    const caps = state.caps || {};
+    /* 角色下拉只留当前账号有权创建的角色 */
+    const sel = $('#nu-role');
+    if (sel) {
+      $$('#nu-role option').forEach((o) => {
+        const need = o.dataset.need;
+        o.hidden = need ? !caps[need] : false;
+      });
+      if (sel.selectedOptions[0]?.hidden) sel.value = 'channel';
+    }
+    $('#nu-email').value = '';
+    /* 每次打开都预填一枚新的随机密码——用户裁决：在创建页面生成，可直接改或复制 */
+    const pwInput = $('#nu-password');
+    if (pwInput) pwInput.value = genPassword();
+    const m = $('#modal-user-create');
+    if (m) m.hidden = false;
+  });
+
+  $('#nu-pw-regen')?.addEventListener('click', () => {
+    const pwInput = $('#nu-password');
+    if (pwInput) pwInput.value = genPassword();
+  });
+  $('#nu-pw-copy')?.addEventListener('click', async () => {
+    const pw = ($('#nu-password')?.value || '').trim();
+    if (!pw) return toast('密码为空', 'warn');
+    const ok = await copyText(pw);
+    toast(ok ? '密码已复制' : '复制失败，请手动选中', ok ? 'ok' : 'error');
+  });
+
+  $('#nu-submit')?.addEventListener('click', async () => {
+    const email = ($('#nu-email').value || '').trim();
+    const role = $('#nu-role').value;
+    const password = ($('#nu-password')?.value || '').trim();
+    if (!email) return toast('请填写邮箱', 'warn');
+    if (password.length < 8) return toast('密码至少 8 位', 'warn');
+    try {
+      const r = await api('/api/users', { method: 'POST', body: { email, role, password } });
+      $('#modal-user-create').hidden = true;
+      toast(`已创建账号 ${r.user.email}`, 'ok');
+      await loadUsers();
+    } catch (e) {
+      toast(`创建失败：${e.message}`, 'error');
+    }
+  });
+
+  document.addEventListener('click', async (ev) => {
+    const copyBtn = ev.target.closest('[data-user-copy]');
+    const pwBtn = ev.target.closest('[data-user-pw]');
+    const roleBtn = ev.target.closest('[data-user-role]');
+    const delBtn = ev.target.closest('[data-user-del]');
+    if (!copyBtn && !pwBtn && !roleBtn && !delBtn) return;
+    if (copyBtn) {
+      const ok = await copyText(copyBtn.dataset.userCopy);
+      toast(ok ? '账号 ID 已复制' : '复制失败', ok ? 'ok' : 'error');
+      return;
+    }
+    if (pwBtn) {
+      const id = pwBtn.dataset.userPw;
+      const u = (state.userCache?.users || []).find((x) => x.id === id) || {};
+      const pw = prompt(`为 ${u.email || id} 设置新密码（留空则随机生成）：`, '');
+      if (pw === null) return;
+      try {
+        const r = await api(`/api/users/${id}`, { method: 'PATCH', body: { password: pw } });
+        notifyNewPassword(r.user, r.password);
+        await loadUsers();
+      } catch (e) {
+        toast(`修改失败：${e.message}`, 'error');
+      }
+      return;
+    }
+    if (roleBtn) {
+      const id = roleBtn.dataset.userRole;
+      const u = (state.userCache?.users || []).find((x) => x.id === id) || {};
+      const next = prompt(`修改 ${u.email} 的角色：\n输入 super / admin / channel`, u.role || '');
+      if (next === null) return;
+      const role = next.trim().toLowerCase();
+      if (!['super', 'admin', 'channel'].includes(role)) return toast('角色只能是 super / admin / channel', 'warn');
+      try {
+        await api(`/api/users/${id}`, { method: 'PATCH', body: { role } });
+        toast('角色已更新', 'ok');
+        await loadUsers();
+      } catch (e) {
+        toast(`修改失败：${e.message}`, 'error');
+      }
+      return;
+    }
+    if (delBtn) {
+      const id = delBtn.dataset.userDel;
+      const u = (state.userCache?.users || []).find((x) => x.id === id) || {};
+      if (!confirm(`删除账号 ${u.email}？名下 Google 账号会解绑回公共池。`)) return;
+      try {
+        await api(`/api/users/${id}`, { method: 'DELETE' });
+        toast('已删除', 'ok');
+        await loadUsers();
+      } catch (e) {
+        toast(`删除失败：${e.message}`, 'error');
+      }
+    }
+  });
 
   function toastAssignResult(r) {
     const n = r.assigned?.length || 0;
@@ -4294,9 +4574,56 @@ function connectStream() {
   };
 }
 
+/* 顶栏当前登录账号 + 退出登录 */
+function renderWhoami() {
+  const el = $('#whoami');
+  if (!el || !state.me) return;
+  el.hidden = false;
+  el.innerHTML = `<span>${esc(state.me.email)}</span><span class="who-role">${esc(state.me.roleLabel || state.me.role)}</span><button class="who-out" id="btn-logout" type="button">退出</button>`;
+  const out = $('#btn-logout');
+  if (out) out.onclick = async () => {
+    try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
+    location.href = '/login';
+  };
+}
+
+/* 按角色显隐导航与按钮（服务端仍是权威判定；这里只避免点了才报 403） */
+function applyCaps() {
+  const caps = state.caps || {};
+  const setHidden = (sel, hidden) => { const e = $(sel); if (e) e.hidden = hidden; };
+  /* 渠道角色不会进到控制台（服务端 302 到 /qrs），这里只兜意外情况 */
+  if (state.me?.role === 'channel') { location.href = '/qrs'; return; }
+  setHidden('#nav-users', !caps.usersRead);
+  $$('[data-need]').forEach((el) => {
+    const need = el.dataset.need;
+    if (need && !caps[need]) el.hidden = true;
+  });
+  /* 账号页里创建按钮：没有任何创建能力就隐藏 */
+  const canCreate = caps.usersCreateChannel || caps.usersCreateAdmin || caps.usersCreateSuper;
+  setHidden('#btn-user-create', !canCreate);
+}
+
 async function boot() {
+  /* 登录态：先取 me/caps，再决定导航可见性。401 时整页跳登录（服务端已对页面 302，
+     这里兜 API 侧 401，例如会话在打开后过期）。 */
+  try {
+    const me = await api('/api/auth/me');
+    state.me = me.user || null;
+    state.caps = me.caps || {};
+  } catch (e) {
+    if (e.status === 401) { location.href = '/login'; return; }
+  }
+  renderWhoami();
+  applyCaps();
   bind();
   resetImportSteps({ keepText: false });
+  /* 预载用户列表：账号行的「渠道归属」徽章要用它把 channelUserId 翻成邮箱 */
+  if (state.caps?.usersRead) {
+    try {
+      const ur = await api('/api/users');
+      state.userCache = { users: ur.users || [], roles: ur.roles || [], me: state.me };
+    } catch { /* 读不到就显示 id */ }
+  }
   renderAll();
   try {
     const cfg = await api('/api/config');

@@ -730,12 +730,12 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
 
 - **链路**：公网 → mhcloud nginx `0.0.0.0:8979` → `127.0.0.1:18787`（sshd -R 监听）
   → SSH 反隧道 → youngj `127.0.0.1:8787`（foogle）
-- **入口**：`http://104.233.205.1:8979/qrs`（扫码台免鉴权）
+- **入口**：`http://104.233.205.1:8979/qrs`（扫码台；2026-12-14 起也要登录，渠道角色账号）
 - **隧道**：youngj 上 `~/foogle/scripts/tunnel.sh` 保活循环（ssh -N -R 127.0.0.1:18787:127.0.0.1:8787 mhcloud），
   `@reboot` cron 拉起，日志 `/tmp/foogle-tunnel.log`。youngj 无 sudo 是选 SSH 隧道而非 WireGuard 的原因
-- **鉴权**：`server.js` AUTH_PUBLIC 白名单（/qrs + qr-queue + qr.png + qr-claim/release/refresh/resolve
-  + 单号 gcpunlock + health）之外一律 HTTP Basic；口令 `config.auth.password`（settings.json），
-  未配置=不启用。⚠️ 不可按来源 IP 豁免——反代/隧道流量的对端恰是回环地址
+- **鉴权**：`server.js` AUTH_PUBLIC 白名单（/login + /api/auth/login|logout|me + /api/health）
+  之外一律要求会话 Cookie（2026-12-14 已由 HTTP Basic 改为系统账号体系，见「系统账号体系」节）；
+  旧 `config.auth.password` Basic 口令已废弃，`config.auth` 现只放首启超管凭据。
 - **mhcloud 坑**：`pojun` 进程独占回环 8787/8788，通配 bind 会 EADDRINUSE——公网入口只能用别的端口（8979）；
   该机 ufw active，开端口要 `ufw allow`（root 可做）
 - **youngj ufw**：8787 对 LAN 仍需用户 `sudo ufw allow 8787/tcp`（隧道走回环不受影响）
@@ -748,3 +748,39 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
   钻取态文案叫导入子号却开母号导入的 bug）；`data-import-child`/`openImportForChild` 已删
 - 不可拉项置灰并标因：死号 / 已归属其它母号 / 已加入本家庭；默认预勾选"已归属未入家"的子号
 - txt 导入子号仍在子号页（importCtx='child'），系统外的新号先进池再从母号侧勾选拉
+
+## 系统账号体系（2026-12-14 用户裁决，取代扫码身份/渠道 key）
+
+**全站登录**：除登录页/静态资源/`/api/auth/login|logout|me`/`/api/health` 外都要会话 Cookie
+（`foogle_sid`，httpOnly、7 天、SameSite=Lax）。HTML 未登录 302 `/login`，API 返 401
+`{needLogin:true}`。口令 `scrypt$<salt>$<hash>`（`src/auth.js`），会话存 `db.sessions`。
+
+- **角色**：`super` 超管（全部）/ `admin` 管理员（不能增删账号、不能改角色；**可**创建渠道账号、
+  可改任意密码）/ `channel` 渠道（只扫码 + 导入，页面只放行 `/qrs`、`/qr/:id` 与其 API）。
+  能力矩阵 `src/auth.js#can()`——新增动作只加这里一张表
+- **账号**：id = 16 位大小写字母数字（`makeUserId`），登录名 = 邮箱（小写归一），无注册入口，
+  账号只由后台创建。首个超管启动自举（`ensureBootstrapAdmin`，空库时建一次）：
+  凭据优先级 **`FOOGLE_ADMIN_EMAIL`/`FOOGLE_ADMIN_PASSWORD` 环境变量 >
+  `config.auth.adminEmail`/`adminPassword`（config/settings.json，已 gitignore，明文口令不进仓库）
+  > 默认 `admin@foogle.local` / 随机 24 位**。逐字段独立回退（只配邮箱也能配随机密码）；
+  随机密码只打日志一次，配置给的密码不打日志；显式凭据不合法（邮箱/密码<8 位）启动即抛错。
+  `GET/PATCH /api/config` 里 `auth.adminPassword` 一律脱敏成 `********`（未配置=空串）；
+  PATCH `auth` 仅超管可改。**首启一次后改配置不重置任何账号密码**（改密走面板/接口）
+- **配置密钥统一脱敏（2026-12-14 用户裁决）**：`GET /api/config` 曾浅拷贝整个 config，
+  roxy/adspower 的 `apiKey`、`sms.apiKey`、`push.targets.*.token`、`auth.adminPassword`
+  全部明文下发到浏览器。现统一收口 `src/config-secrets.js`：
+  `maskConfig`（出站全改 `********`，未配=空串）· `stripMaskedSecrets`（PATCH 里掩码=没改，
+  剥掉后 deepMerge 保留库存值；清空输入框=空串=真删）· `unmaskField`（探测接口表单留空/掩码
+  = 用已存值）。**新增密钥字段必须同时登记在 `maskConfig` 的路径清单里**，
+  `scripts/test-config-secrets.js` 按 `token|apiKey|adminPassword` 正则自动核对全覆盖，漏了即红。
+- **密码只在创建/重置时出现一次（2026-12-14 用户裁决）**：**不支持查看密码**——库里只留
+  `passwordHash`（scrypt），`userOut` 不下发任何明文，`GET /api/users` 也没有密码列。
+  新密码只在 `POST /api/users` / 改密响应里回传一次。**创建账号在表单里生成密码**
+  （前端 `genPassword`，可手改），密码框旁有随机/复制按钮，创建后**不再弹窗展示密码**；
+  忘了只能重置
+- **扫码台导入入口已关（2026-12-14 用户裁决）**：`server.js` 常量 `QR_IMPORT_ENABLED=false`，
+  `/qrs` 的「＋ 导入账号」按钮/粘贴框/脚本整段不渲染；接口 `/api/accounts/import` 保留，改回 true 重启即恢复
+- **数据**：`db.users` / `db.sessions` 懒初始化（不进 migrateDb，保 dryRun 不写库契约）；
+  账号归属 `acc.channelUserId`（旧 `acc.channelId` 读兼容）。删渠道账号 → 名下 Google 号解绑回公共池
+- **测试夹具**：起 server 的脚本必须带 `users` + `sessions` 与 Cookie 头，
+  否则一律 401（见 test-job-dedup / test-container-panel）

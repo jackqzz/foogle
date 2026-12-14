@@ -1,6 +1,10 @@
 {
   "host": "127.0.0.1",
   "port": 8787,
+  "auth": {
+    "adminEmail": "admin@foogle.local",
+    "adminPassword": ""
+  },
   "browserMode": "sidecar",
   "adspower": {
     "baseUrl": "",
@@ -100,6 +104,19 @@
     "autoCancelOnFail": true,
     "cancelMinAgeMs": 120000,
     "fillNumberAttempts": 2
+  },
+  "push": {
+    "targets": {
+      "matrixrouter": {
+        "name": "MatrixRouter",
+        "type": "matrixrouter",
+        "baseUrl": "https://matrixrouter.ai/sd2",
+        "token": "",
+        "group": "shared",
+        "format": "antigravity",
+        "enabled": true
+      }
+    }
   },
   "fingerprint": {
     "uaOverrideMajor": null,

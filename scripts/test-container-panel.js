@@ -15,7 +15,17 @@ fs.cpSync(new URL('../src/',import.meta.url),path.join(tmp,'src'),{recursive:tru
 fs.writeFileSync(path.join(tmp,'package.json'),'{"type":"module"}');
 fs.mkdirSync(path.join(tmp,'data')); process.env.GUGUGAGA_DB = path.join(tmp,'data','db.json');
 const fixtures = [['f',''],['e',''],['a','f'],['b','f'],['c','e']].map(([id,parentId])=>({id,parentId,role:parentId?'child':'master',email:`${id}@example.test`,password:'secret-fixture',totp:'secret-fixture',proxy:'',createdAt:id==='b'?1:2}));
-fs.writeFileSync(process.env.GUGUGAGA_DB,JSON.stringify({version:2,seq:1,accounts:Object.fromEntries(fixtures.map(a=>[a.id,a])),proxies:{}}));
+/* 2026-12-14 登录体系：全站要求会话 Cookie。夹具里放一个超管 + 一个永久会话，
+   request() 默认带上它，路由层才能进到业务分支。 */
+const TEST_SESSION = 'f'.repeat(64);
+const TEST_USER = { id: 'TestUser00000001', email: 'test@example.test', role: 'super', passwordHash: 'x', createdAt: 1, updatedAt: 1 };
+fs.writeFileSync(process.env.GUGUGAGA_DB,JSON.stringify({
+  version:2,seq:1,
+  accounts:Object.fromEntries(fixtures.map(a=>[a.id,a])),
+  proxies:{},
+  users:{ [TEST_USER.id]: TEST_USER },
+  sessions:{ [TEST_SESSION]: { userId: TEST_USER.id, createdAt: Date.now(), expiresAt: Date.now() + 3600_000, ua: 'test' } }
+}));
 const {runner} = await import(pathToFileURL(path.join(tmp,'src/runner.js')));
 runner.pump = () => {}; // No jobs touch a browser in this test.
 let handler;
@@ -25,7 +35,10 @@ try {
   await import(pathToFileURL(path.join(tmp,'src/server.js')));
 } finally { http.createServer = original; }
 async function request(method,url,body) {
-  const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), {method, url, headers:{host:'local.test'}});
+  const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), {
+    method, url,
+    headers:{ host:'local.test', cookie:`foogle_sid=${TEST_SESSION}`, accept:'application/json' }
+  });
   let status, value;
   await handler(req,{writeHead(code){status=code;},end(buf){value=JSON.parse(String(buf));}});
   return {status,...value};

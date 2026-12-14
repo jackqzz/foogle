@@ -99,7 +99,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function httpJson(port, method, p, body) {
   const res = await fetch(`http://127.0.0.1:${port}${p}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      /* 登录体系：夹具里预置的超管会话 */
+      cookie: `foogle_sid=${'d'.repeat(64)}`
+    },
     body: body ? JSON.stringify(body) : undefined
   });
   let data = null;
@@ -123,6 +127,13 @@ fs.writeFileSync(
     {
       version: 2,
       seq: 2,
+      /* 2026-12-14 登录体系：全站要求会话 Cookie，夹具里放一个超管 + 长期会话 */
+      users: {
+        DedupUser0000001: { id: 'DedupUser0000001', email: 'dedup@example.invalid', role: 'super', passwordHash: 'x', createdAt: 1, updatedAt: 1 }
+      },
+      sessions: {
+        ['d'.repeat(64)]: { userId: 'DedupUser0000001', createdAt: 1, expiresAt: 4102444800000, ua: 'test' }
+      },
       accounts: {
         [ACC_ID]: {
           id: ACC_ID,

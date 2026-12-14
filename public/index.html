@@ -17,6 +17,7 @@
             <h1>Foogle</h1>
           </div>
           <div class="top-actions">
+            <span id="whoami" class="whoami" hidden></span>
             <button class="btn icon-btn" id="btn-theme" title="切换浅色 / 深色主题" aria-label="切换主题">
               <svg class="ico-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
               <svg class="ico-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
@@ -176,6 +177,84 @@
             </div>
           </section>
 
+          <!-- ==================== 渠道页 ==================== -->
+          <section class="page" id="page-channels" hidden>
+            <div class="page-head">
+              <h2>渠道</h2>
+              <div class="page-actions">
+                <button class="btn ghost" id="btn-channel-refresh">刷新</button>
+              </div>
+            </div>
+
+            <div class="page-body">
+              <!-- 总览 -->
+              <div class="pool-stats" id="channel-stats"></div>
+
+              <!-- 搜索 -->
+              <div class="pool-toolbar">
+                <input id="channel-q" class="input search" placeholder="搜索邮箱 / 账号 ID" style="max-width:320px" />
+                <span class="hint">渠道 = 账号页里角色为「渠道」的系统账号；新建请去账号页</span>
+              </div>
+
+              <div class="table-wrap card-table">
+                <table class="grid channel-grid">
+                  <thead>
+                    <tr>
+                      <th>邮箱</th>
+                      <th>账号 ID</th>
+                      <th>名下账号</th>
+                      <th>扫码数</th>
+                      <th>创建时间</th>
+                    </tr>
+                  </thead>
+                  <tbody id="channel-rows"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== 系统账号页 ==================== -->
+          <section class="page" id="page-users" hidden>
+            <div class="page-head">
+              <h2>账号</h2>
+              <div class="page-actions">
+                <button class="btn ghost" id="btn-user-refresh">刷新</button>
+                <button class="btn primary" id="btn-user-create" data-need="usersCreateChannel">创建账号</button>
+              </div>
+            </div>
+
+            <div class="page-body">
+              <div class="pool-stats" id="user-stats"></div>
+
+              <div class="pool-toolbar">
+                <input id="user-q" class="input search" placeholder="搜索邮箱 / 账号 ID" style="max-width:320px" />
+                <select id="user-role-filter" class="input" style="max-width:160px">
+                  <option value="">全部角色</option>
+                  <option value="super">超级管理员</option>
+                  <option value="admin">管理员</option>
+                  <option value="channel">渠道</option>
+                </select>
+              </div>
+
+              <div class="table-wrap card-table user-wrap">
+                <table class="grid user-grid">
+                  <thead>
+                    <tr>
+                      <th>邮箱</th>
+                      <th>角色</th>
+                      <th>账号 ID</th>
+                      <th>名下账号</th>
+                      <th>扫码数</th>
+                      <th>创建时间</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="user-rows"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
           <!-- ==================== 自动化页 ==================== -->
           <section class="page" id="page-automation" hidden>
             <div class="page-head">
@@ -323,7 +402,7 @@
                       <input id="cfg-roxy-base" class="input" placeholder="192.168.1.120:50000" />
                     </label>
                     <label>Roxy API Key
-                      <input id="cfg-roxy-key" class="input" type="password" placeholder="只存本机 config，不进日志" autocomplete="off" />
+                      <input id="cfg-roxy-key" class="input" type="password" placeholder="留空/******** = 用已存的 key" autocomplete="off" />
                     </label>
                     <div class="span2" style="display:flex;align-items:center;gap:10px">
                       <button class="btn ghost sm" id="btn-roxy-probe" type="button">测试连通性</button>
@@ -333,7 +412,7 @@
                       <input id="cfg-ads-base" class="input" placeholder="192.168.1.120:50325" />
                     </label>
                     <label>AdsPower API Key
-                      <input id="cfg-ads-key" class="input" type="password" placeholder="只存本机 config，不进日志" autocomplete="off" />
+                      <input id="cfg-ads-key" class="input" type="password" placeholder="留空/******** = 用已存的 key" autocomplete="off" />
                     </label>
                     <label>CDP 端点（attach 模式）
                       <input id="cfg-attach" class="input" placeholder="http://127.0.0.1:9222" />
@@ -377,7 +456,7 @@
                       <input type="checkbox" id="cfg-sms-enabled" /> 启用自动接码（SMSBower）
                     </label>
                     <label>API Key
-                      <input id="cfg-sms-key" class="input" type="password" placeholder="平台后台的 api_key" autocomplete="off" />
+                      <input id="cfg-sms-key" class="input" type="password" placeholder="平台后台的 api_key（******** = 已存，不改就留着）" autocomplete="off" />
                     </label>
                     <label>服务代码
                       <input id="cfg-sms-service" class="input" placeholder="go（Google）" />
@@ -425,7 +504,7 @@
                       <input id="cfg-push-base" class="input" placeholder="https://matrixrouter.ai/sd2" />
                     </label>
                     <label>Admin Token
-                      <input id="cfg-push-token" class="input" type="password" placeholder="x-admin-token，只存本机 config" autocomplete="off" />
+                      <input id="cfg-push-token" class="input" type="password" placeholder="x-admin-token（******** = 已存，不改就留着）" autocomplete="off" />
                     </label>
                     <label>渠道分组
                       <select id="cfg-push-group" class="input">
@@ -471,6 +550,18 @@
           </span>
           <span class="nav-txt">自动化</span>
         </button>
+        <button class="nav-btn" data-page="channels">
+          <span class="nav-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          </span>
+          <span class="nav-txt">渠道</span>
+        </button>
+        <button class="nav-btn" data-page="users" id="nav-users">
+          <span class="nav-ico" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></svg>
+          </span>
+          <span class="nav-txt">账号</span>
+        </button>
         <button class="nav-btn" data-page="settings">
           <span class="nav-ico" aria-hidden="true">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -481,8 +572,44 @@
     </div>
 
     <!-- 导入：三段式（粘贴 → 预览 → 确认） -->
-    <div class="modal" id="modal-import" hidden>
-      <div class="modal-box wide">
+    <!-- 创建系统账号 -->
+    <div class="modal" id="modal-user-create" hidden>
+      <div class="modal-box">
+        <div class="modal-head">
+          <h2>创建账号</h2>
+          <button class="x" data-close>×</button>
+        </div>
+        <div class="modal-body">
+          <label class="field">
+            <span>邮箱（登录名）</span>
+            <input id="nu-email" class="input" type="email" placeholder="someone@example.com" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>角色</span>
+            <select id="nu-role" class="input">
+              <option value="channel">渠道（只扫码 + 导入账号）</option>
+              <option value="admin" data-need="usersCreateAdmin">管理员（不能建账号 / 改角色）</option>
+              <option value="super" data-need="usersCreateSuper">超级管理员（全部权限）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>密码（已随机生成，可手动修改）</span>
+            <span class="pw-row">
+              <input id="nu-password" class="input" type="text" autocomplete="off" spellcheck="false" />
+              <button class="btn ghost mini" id="nu-pw-regen" type="button" title="重新随机生成">↻ 随机</button>
+              <button class="btn ghost mini channel-copy-icon" id="nu-pw-copy" type="button" title="复制密码" aria-label="复制密码">⧉</button>
+            </span>
+          </label>
+          <p class="hint">密码至少 8 位。创建后不再展示，请在此复制保存；忘了只能重置。</p>
+        </div>
+        <div class="modal-foot">
+          <button class="btn ghost" data-close>取消</button>
+          <button class="btn primary" id="nu-submit">创建</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="modal-import" hidden>      <div class="modal-box wide">
         <div class="modal-head">
           <h2>导入账号（先预览再导入）</h2>
           <button class="x" data-close>×</button>
