@@ -39,7 +39,8 @@
 - **母子模型**：母号 = Google 家庭组管理员投影，1 母 : 5 子容量；第三态 standalone（未分组）
 - **四条自动化**：自动登录（含 TOTP）/ 家庭邀请 / 关闭支付资料 / 二维码降级（非主线）
 - **指纹浏览器**：每号独立 Chrome profile + 指纹 + 代理；sidecar 模式用真实 Chrome + CDP 接管
-- `src/server.js` 控制台服务 · `src/store.js` 账号库（data/db.json）· `public/` 零构建面板
+- `src/server.js` 控制台服务 · `src/store.js` 账号库（data/db.json）· `web/` React 后台 · `public/` 登录与扫码页面资源
+- 网页后台从 `/` 进入，部署前运行 `npm --prefix web run build`。`/app/...` 页面链接跳转到新的根路径。
 
 ## 本机 macOS 适配（已做的改动，勿回退）
 

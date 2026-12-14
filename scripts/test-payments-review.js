@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { config } from '../src/config.js';
 import { closePaymentsProfile } from '../src/google/payments.js';
 import { paymentsStatDecision } from '../src/chain-plan.js';
-import { manualPromptHtml } from '../public/container-workbench.js';
+import { manualPromptHtml } from './fixtures/legacy-console/container-workbench.js';
 
 let browser;
 const url = 'https://pay.google.com/gp/w/u/0/home/settings';

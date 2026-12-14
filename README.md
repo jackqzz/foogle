@@ -4,10 +4,10 @@
 本地 Web 面板负责导入、批量启动、状态落库，内置三条主线 Google 自动化：**自动登录 → 自动邀请家庭 → 自动关闭支付资料**
 （另有一条二维码挑战降级，按现状记录，见 §5.4）。
 
-三层关系是「一套服务，两个前端」：
+网页后台和桌面客户端共用一套服务。
 
 - **服务**由 `src/server.js` 提供 HTTP、SSE 和任务队列，默认监听 `127.0.0.1:8787`。
-- **网页面板**由同一个服务托管。`/app/` 提供构建后的 React 后台，`/` 提供 `public/` 中的原版面板。
+- **网页后台**由同一个服务托管，登录后从 `/` 进入构建后的 React 后台。
 - **桌面客户端**：`gugugaga-desktop/`（Electron 壳），把上面那个服务当子进程托管/接管，多一层托盘常驻、开机自启、`Ctrl+Alt+G` 呼出；
   页面**不直连端口**，全部经 IPC 由主进程代发 HTTP。用法见 **[gugugaga-desktop/README.md](gugugaga-desktop/README.md)**，
   打包与产物结构见 **[gugugaga-desktop/docs/PACKAGING.md](gugugaga-desktop/docs/PACKAGING.md)**。
@@ -42,34 +42,35 @@
 
 ### React 网页后台
 
-新版网页后台包含账号和归档管理、代理池、池容器、任务日志、运维概览、自动化、系统账号、渠道与运行设置。新版入口是 `/app/`，根路径可以打开原网页面板。
-指定或解绑已有 Roxy 窗口时，从母号详情中的「在旧版管理 Roxy 窗口」进入原网页面板。
+网页后台包含账号和归档管理、代理池、池容器、任务日志、运维概览、自动化、系统账号、渠道与运行设置。入口是 `/`，各页面直接使用 `/accounts/masters`、`/accounts/children`、`/settings` 等路径。已有的 `/app/...` 页面链接会跳转到对应地址。
+可在母号详情的「关联子号」区绑定、更换或解绑已有 Roxy 窗口。
 右上角的「任务与日志」打开常驻右栏。切换页面时保留展开状态和当前标签，任务和日志列表可独立滚动。
 
 #### 部署方式
 
 生产环境使用一个 Node 进程。网页、登录、`/api/*` 和任务日志的 SSE 都通过同一个域名和端口访问。
 
-| 入口 | 原版部署 | 新版部署 |
-|---|---|---|
-| `/` | Node 直接提供 `public/` 下的 HTML、CSS 和 JS | 继续提供原版面板 |
-| `/app/` | 无此入口 | Vite 将 React、TypeScript 和 Tailwind CSS 构建到 `web/dist/`，由 Node 托管页面和资源 |
-| `/qrs`、`/qrc` | Node 返回含内联样式和脚本的扫码页面 | Node 返回模板，浏览器加载独立的 CSS 和 JS，随源码发布 |
+| 入口 | 用途 |
+|---|---|
+| `/` | React 后台，登录后默认打开母号列表 |
+| `/login` | 管理员和渠道账号共用的登录页 |
+| `/qrs`、`/qrc` | 扫码工作台 |
 
-首次部署在项目根目录执行 `npm ci` 安装后端依赖。同步到含新版的发布提交后，在同一目录执行前端构建。构建机需要 Node.js 22.18 或更高的 22.x 版本，或 Node.js 24 以上。
+部署时在项目根目录安装依赖并构建前端。构建机需要 Node.js 22.18 或更高的 22.x 版本，或 Node.js 24 以上。
 
 ```bash
+npm ci
 npm --prefix web ci --include=dev
 npm --prefix web run build
 ```
 
-构建后，首次启动用 `./start.sh`，升级运行中的实例用 `./restart.sh`。打开 `http://127.0.0.1:8787/app/` 查看新版。
+构建后，首次启动用 `./start.sh`，升级运行中的实例用 `./restart.sh`。打开 `http://127.0.0.1:8787/` 登录后台。
 
-`web/dist/` 被 Git 忽略。部署时可在服务器构建，也可在 CI 构建后，把完整的 `web/dist/` 随同一版本的后端发布到服务目录。采用预构建产物时，服务器只需根目录的运行依赖和构建产物。若登录后 `/app/` 跳回 `/`，检查发布目录下的 `web/dist/index.html` 和 `web/dist/assets/`。
+`web/dist/` 被 Git 忽略。可以在服务器构建，也可以将 CI 构建出的完整 `web/dist/` 随同版本的后端发布。后台提示尚未构建时，检查发布目录的 `web/dist/index.html` 和 `web/dist/assets/`。
 
-反向代理转发整个站点时，新增路由会直接生效。若采用路径白名单，在现有转发规则中确保 `/app`、`/app/*`、`/login`、`/api/*`、`/qrs`、`/qrc`、`/qrc/*`、`/qr/*` 以及 `/qr-queue.css` 和 `/qr-queue.js` 都能到达 Node 服务。`/api/events` 需要保持 SSE 流式响应。
+反向代理可以转发整个站点。若采用路径白名单，需要转发 `/`、后台页面路径、`/assets/*`、`/login`、`/login.css`、`/login.js`、`/api/*`、`/qrs`、`/qrc`、`/qrc/*`、`/qr/*`、`/qr-queue.css` 和 `/qr-queue.js`。为兼容旧书签也转发 `/app` 和 `/app/*`。`/api/events` 需要保持 SSE 流式响应。
 
-Windows Electron 安装包若要提供新版 `/app/`，须先构建前端，再将 `web/dist/**` 加入 `gugugaga-desktop/package.json` 中 `extraResources` 的 `app-runtime` 文件筛选，使安装后的产物位于 `resources/app-runtime/web/dist/`。
+制作 Windows Electron 安装包前先构建网页后台。打包配置会将生成的文件放入 `resources/app-runtime/web/dist/`。
 
 #### 登录和访问
 
@@ -83,23 +84,17 @@ Windows Electron 安装包若要提供新版 `/app/`，须先构建前端，再�
 
 #### 本地开发和验证
 
-前端开发时，在后端启动后执行 `npm --prefix web run dev`，打开 `http://127.0.0.1:5173/app/`。开发服务器会将 API 和二维码页转发到本机 8787。可通过 `FOOGLE_API_ORIGIN` 指向另一台本机测试实例。
+前端开发时，在后端启动后执行 `npm --prefix web run dev`，打开 `http://127.0.0.1:5173/`。开发服务器会将登录、API 和扫码页转发到本机 8787。可通过 `FOOGLE_API_ORIGIN` 指向本机的其他测试实例。
 
 `npm --prefix web test` 使用临时数据目录和合成测试账号验证 API 与前端业务规则。构建后可以用 `npm --prefix web run test:browser` 通过本机 Chrome 做浏览器回归。运维概览中的任务统计以当前服务进程为准。
 
-要预览填充样例数据的新版页面，构建后运行 `node web/test/fixture-server.mjs --demo --port=8788 --build`，然后打开 `http://127.0.0.1:8788/app/overview`，用 `admin@example.test` / `foogle-demo` 登录。可用 `channel@example.test` / `foogle-scan` 登录演示扫码台 `http://127.0.0.1:8788/qrs`。演示实例使用单独的临时数据目录，服务停止后清理。
+要预览填充样例数据的页面，构建后运行 `node web/test/fixture-server.mjs --demo --port=8788 --build`，然后打开 `http://127.0.0.1:8788/overview`，用 `admin@example.test` / `foogle-demo` 登录。可用 `channel@example.test` / `foogle-scan` 登录演示扫码台 `http://127.0.0.1:8788/qrs`。演示实例使用单独的临时数据目录，服务停止后清理。
 
-### 原网页面板
+### 账号操作
 
-```powershell
-cd C:\Users\11818\Documents\ChatGPT\gugugaga
-npm i
-npm start                     # 控制台 http://127.0.0.1:8787
-```
+在母号或子号页面点击「导入」，粘贴账号并预览。导入后可按状态筛选，勾选账号执行批量动作。
 
-打开面板 → 右上「导入账号」→ 粘贴账号 → 勾选行或用状态筛选 → 「批量启动 / 批量登录 / 一键链路」。
-
-**只处理某个母号的子号：** 打开母号「详情 → 子号容器」，勾选子号或点「全选」。点「串行登录」只处理登录，不会自动打开 Cloud Shell。已有会话会跳过重复登录；没有会话时，由持有人在官方页面登录，返回账号页后复核邮箱再转下一个。之后按需重新勾选并点「串行办理 Cloud Shell」：必须是当前已登录的子号，验证和终端可用确认由持有人完成。可在抽屉或任务队列里跳过当前项。两种操作共享同一容器的队列；不同母号仍可并行。这里记录的是 Cloud Shell 可用性，不改变 Antigravity 开通状态。
+要处理一个母号名下的子号，打开母号详情并在「关联子号」中勾选账号。串行登录和串行办理 Cloud Shell 分开提交。需要人工处理时，可在任务与日志中查看或跳过当前项。
 
 命令行等价操作：
 
@@ -390,7 +385,8 @@ src/
     session.js       登录态探活 / storageState 落盘
     common.js        多选择器兜底、截图、DOM 快照
   util/              fsx.js / log.js / prng.js
-public/              面板（原生 JS，无构建）：树形视图、三段式导入预览
+public/              登录页和扫码工作台使用的样式与脚本
+web/                 React 后台源码和生产构建
 scripts/
   cli.js  test-parser.js  test-totp.js  selftest.js  fp-audit.js
   qr-downgrade.js  qr-downgrade-selftest.js  qr-downgrade-browser-selftest.js

@@ -54,14 +54,14 @@ test('console system pages and their APIs enforce session capabilities', async (
     assert.equal(session.user.role, role);
     assertPublicUser(session.user);
     assert.deepEqual(caps.map(capability => session.caps[capability]), expectedCaps, role);
-    for (const route of ['/app/users', '/app/channels']) {
+    for (const route of ['/users', '/channels']) {
       const response = await operator.request(route, navigation);
       assert.equal(response.status, role === 'channel' ? 302 : 200, `${role} ${route}`);
       if (role === 'channel') assert.equal(response.headers.get('location'), '/qrs');
     }
   }
 
-  for (const route of ['/app/users', '/app/channels']) {
+  for (const route of ['/users', '/channels']) {
     const response = await anonymous(route, navigation);
     assert.equal(response.status, 302, route);
     assert.equal(response.headers.get('location'), '/login?next=' + encodeURIComponent(route));

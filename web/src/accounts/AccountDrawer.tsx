@@ -15,6 +15,7 @@ import { accountPath, actionLabel, batchFeedback, post } from './account-request
 import type { AccountOperations, BatchResult } from './account-requests';
 import { SupplementDialog } from './AccountDialogs';
 import { PullChildrenDialog } from './PullChildrenDialog';
+import { RoxyWindows } from './RoxyWindows';
 import { isMarkedDead, isRelatedChild } from './model';
 import type { Account, AccountEvidence, AccountIndex, AccountKind, AccountProxyInfo, AccountRosterMember, AgyQuota, AgyRequestProbe, FamilyMember, RemovalTarget } from './model';
 
@@ -305,10 +306,7 @@ function FamilyRoster({ account, hideDead, operations, onRemove, onDead }: Drawe
       </div>
       <Link to="/tasks?status=manual" className="text-link w-fit text-xs">查看待人工任务</Link>
     </> : <span className="muted text-sm">{children.length ? '关联子号已按死号偏好隐藏' : '暂无关联子号'}</span>}
-    <div className="actions justify-between border-t border-line pt-2 text-xs">
-      {account.childrenProfileId && <span className="muted">{account.childrenProfileName || '已记录 Roxy 窗口'}</span>}
-      <a href="/" className="text-link" target="_blank" rel="noreferrer">在旧版管理 Roxy 窗口</a>
-    </div>
+    <RoxyWindows account={account} operations={operations} />
   </DrawerSection>;
 }
 

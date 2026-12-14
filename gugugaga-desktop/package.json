@@ -41,6 +41,7 @@
         "filter": [
           "src/**",
           "public/**",
+          "web/dist/**",
           "scripts/**",
           "package.json",
           "config/settings.example.json",

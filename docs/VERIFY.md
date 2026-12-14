@@ -31,7 +31,7 @@
 |---|---|---|---|
 | **A 路由 vs 动作** | 从 `src/server.js` 的 `action === 'xxx'` 分派点与 `/api/accounts/:id/:act` 路由字符类出发，和 `src/runner.js` 的 `export const ACTIONS` 比对 | **FAIL** | 后端分派了某个动作、`runner.js` 却不认识 → 前端点下去必然 400「未知动作」 |
 | **B store 导出 vs server import** | 解析 `src/server.js` 顶部 `import { ... } from './store.js'` 的名字集合，逐个到 `src/store.js` 找 `export function` / `export async function` / `export const` / `export class` / `export {}` | **FAIL** | store 改名/搬函数后 server 还按老名字 import → 进程启动即 `SyntaxError: does not provide an export named`，服务起不来 |
-| **C 前端接口 vs 注册路由** | 从 `public/app.js` 与 `gugugaga-desktop/renderer/app.js` 抓 `` `/api/...` `` 字面量（`${...}` 归一成 `:x`），与服务端路由模式集合做前缀可匹配判定 | **WARN** | 前端已经在调、服务端还没实现；或路径拼错 |
+| **C 前端接口 vs 注册路由** | 从 React 后台、登录页、扫码台和桌面端抓取 `` `/api/...` `` 字面量（`${...}` 归一成 `:x`），与服务端路由模式对照 | **WARN** | 前端调用的路径可能缺少对应服务端路由 |
 | **D accountView 字段完整性** | 定位 `accountView()` 函数体，检查返回键里有没有 `role` / `parentId` / `parentEmail` / `capacity` / `inviteState` / `groupKey` / `slots` | **WARN** | 母子账号模型字段漏在视图外 → 前端读到 `undefined`、分组/容量显示空白 |
 | **E 危险写法扫描** | `src/**/*.js` 与 `public/*.js` 里的 `innerHTML =`（非 `= ''`）、`eval(`、`new Function(`，给文件+行号 | **WARN** | XSS 汇聚点；给后续 review 一张清单，不是说这些都必须改 |
 

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { copyFile, readFile } from 'node:fs/promises';
+import { copyFile, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { channelCredentials, startFixtureServer } from './fixture-server.mjs';
+import { channelCredentials, fixtureCredentials, startFixtureServer } from './fixture-server.mjs';
 
 async function withServer(t) {
   const fixture = await startFixtureServer();
@@ -69,30 +69,35 @@ function post(request, route, body) {
   });
 }
 
-test('serves the original console and the new SPA from separate paths', async (t) => {
+test('serves the React console from the root and redirects previous console links', async (t) => {
   const { request } = await withServer(t);
 
-  const legacy = await request(`/`);
-  assert.equal(legacy.status, 200);
-  assert.match(await legacy.text(), /id="page-accounts"/);
-
-  for (const route of ['/app', '/app/', '/app/accounts/children']) {
-    const response = await request(`${route}`);
+  for (const route of ['/', '/accounts/children', '/tasks?tab=logs', '/users', '/settings']) {
+    const response = await request(route);
     assert.equal(response.status, 200, route);
     assert.match(response.headers.get('content-type'), /^text\/html/);
     assert.match(await response.text(), /data-foogle-fixture/);
   }
+  for (const [previous, current] of [['/app', '/'], ['/app/', '/'], ['/app/accounts/children?pool=fixture', '/accounts/children?pool=fixture']]) {
+    const response = await request(previous, { redirect: 'manual' });
+    assert.equal(response.status, 308);
+    assert.equal(response.headers.get('location'), current);
+  }
 
-  const asset = await request(`/app/assets/fixture.js`);
+  const asset = await request('/assets/fixture.js');
   assert.equal(asset.status, 200);
   assert.match(asset.headers.get('content-type'), /javascript/);
   assert.match(await asset.text(), /fixtureLoaded/);
+
+  for (const route of ['/index.html', '/app.js', '/style.css', '/container-workbench.js', '/app/assets/fixture.js']) {
+    assert.equal((await request(route)).status, 404, route);
+  }
 });
 
 test('missing assets, API endpoints and QR views retain their 404 responses', async (t) => {
   const { request } = await withServer(t);
 
-  const asset = await request(`/app/assets/missing.js`);
+  const asset = await request('/assets/missing.js');
   assert.equal(asset.status, 404);
   assert.doesNotMatch(await asset.text(), /data-foogle-fixture/);
 
@@ -105,24 +110,48 @@ test('missing assets, API endpoints and QR views retain their 404 responses', as
   assert.match(await qr.text(), /账号不存在/);
 });
 
+test('the login and QR pages are available while the React build is missing', async (t) => {
+  const { request, rootDir } = await withServer(t);
+  await rm(path.join(rootDir, 'web/dist'), { recursive: true });
+  const response = await request('/');
+  assert.equal(response.status, 503);
+  assert.match(await response.text(), /npm --prefix web run build/);
+  assert.equal((await request('/qrs')).status, 200);
+  const login = await request('/login');
+  assert.equal(login.status, 200);
+  assert.match(await login.text(), /href="\/login.css"/);
+});
+
+test('login uses the requested same-site page within the signed-in role', async (t) => {
+  const { request } = await withServer(t);
+  const signIn = (credentials, next) => post(request, '/api/auth/login', { ...credentials, next });
+  assert.equal((await signIn(fixtureCredentials)).redirect, '/');
+  assert.equal((await signIn(fixtureCredentials, '/app/tasks?tab=logs')).redirect, '/tasks?tab=logs');
+  assert.equal((await signIn(fixtureCredentials, '/accounts/children?pool=fixture')).redirect, '/accounts/children?pool=fixture');
+  assert.equal((await signIn(fixtureCredentials, '//example.test/path')).redirect, '/');
+  assert.equal((await signIn(fixtureCredentials, '/api/accounts')).redirect, '/');
+  assert.equal((await signIn(channelCredentials, '/settings')).redirect, '/qrs');
+  assert.equal((await signIn(channelCredentials, '/qrc/laos')).redirect, '/qrc/laos');
+});
+
 test('session login protects the console and QR queue and keeps channels scoped to scanning', async (t) => {
   const { baseUrl, request, login, rootDir } = await withServer(t);
-  for (const route of ['/', '/app/accounts/children', '/app/accounts/deleted', '/app/users', '/app/automation', '/app/channels', '/qrs', '/qrc']) {
+  for (const route of ['/', '/accounts/children', '/accounts/deleted', '/users', '/automation', '/channels', '/qrs', '/qrc']) {
     const response = await fetch(baseUrl + route, { headers: { accept: 'text/html' }, redirect: 'manual' });
     assert.equal(response.status, 302, route);
     assert.equal(response.headers.get('location'), '/login?next=' + encodeURIComponent(route));
   }
-  for (const route of ['/app/assets/fixture.js', '/api/qr-queue', '/api/accounts', '/api/config',
+  for (const route of ['/assets/fixture.js', '/api/qr-queue', '/api/accounts', '/api/config',
     '/api/overview', '/api/events', '/api/export-text', '/qr/a']) {
     const response = await fetch(baseUrl + route);
     assert.equal(response.status, 401, route);
     assert.equal((await response.json()).needLogin, true);
   }
-  for (const route of ['/qr-queue.css', '/qr-queue.js']) {
+  for (const route of ['/login.css', '/login.js', '/qr-queue.css', '/qr-queue.js']) {
     assert.equal((await fetch(baseUrl + route)).status, 200, route);
   }
   const oldBasic = 'Basic ' + Buffer.from('admin:fixture-retired-basic-password').toString('base64');
-  assert.equal((await fetch(baseUrl + '/app/', { headers: { authorization: oldBasic } })).status, 401);
+  assert.equal((await fetch(baseUrl + '/', { headers: { authorization: oldBasic } })).status, 401);
   const batch = await fetch(baseUrl + '/api/batch', { method: 'POST' });
   assert.equal(batch.status, 401);
 
@@ -133,8 +162,8 @@ test('session login protects the console and QR queue and keeps channels scoped 
     assert.match(await response.text(), /<link[^>]+href="\/qr-queue\.css"/);
     assert.match(response.headers.get('content-security-policy'), /nonce-/);
   }
-  assert.equal((await channel.request('/app/')).status, 403);
-  for (const route of ['/app/users', '/app/channels', '/app/automation', '/api/accounts?deleted=1', '/api/push/targets']) {
+  assert.equal((await channel.request('/')).status, 403);
+  for (const route of ['/users', '/channels', '/automation', '/api/accounts?deleted=1', '/api/push/targets']) {
     assert.equal((await channel.request(route)).status, 403, route);
   }
   assert.equal((await channel.request('/api/overview')).status, 403);
@@ -149,7 +178,7 @@ test('session login protects the console and QR queue and keeps channels scoped 
   }
   assert.deepEqual(await json(channel.request, '/api/health'), { ok: true });
 
-  const asset = await request('/app/assets/fixture.js');
+  const asset = await request('/assets/fixture.js');
   assert.match(asset.headers.get('cache-control'), /private|no-store/);
   for (const options of [undefined, { method: 'PATCH' }]) {
     const { config } = await json(request, '/api/config', options);

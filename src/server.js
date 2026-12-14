@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 const qrReportHtml = fs.readFileSync(new URL('./qr-report.html', import.meta.url), 'utf8');
 const qrQueueHtml = fs.readFileSync(new URL('./qr-queue.html', import.meta.url), 'utf8');
+const loginHtml = fs.readFileSync(new URL('./login.html', import.meta.url), 'utf8');
 import { config, abs, saveConfig, reloadConfig, ensureRuntimeDirs, bootstrapSettings } from './config.js';
 import { maskConfig, stripMaskedSecrets, unmaskField } from './config-secrets.js';
 import { logger, logs, bus as logBus } from './util/log.js';
@@ -50,7 +51,7 @@ import { fingerprintFor, fingerprintSummary, chromeMajor } from './fingerprint.j
 import { parseProxy, checkProxy, checkProxyGeo, maskProxy } from './proxy.js';
 import { describe as describeTotp, secretFromUri } from './totp.js';
 import { sameGoogleAccount } from './util/gmail.js';
-import { serveWebConsole } from './web-console.js';
+import { isWebConsolePage, serveWebConsole, webConsoleRedirect } from './web-console.js';
 import {
   liveSessions,
   getSession,
@@ -91,58 +92,6 @@ function sendJson(res, code, obj) {
   });
   res.end(body);
 }
-
-const loginPageHtml = () => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>登录 · foogle</title>
-<style>
-  *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-    background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
-  .box{width:340px;padding:26px 24px;background:#161b22;border:1px solid #30363d;border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.4)}
-  h1{margin:0 0 4px;font-size:19px;display:flex;align-items:center;gap:9px}
-  .logo{width:26px;height:26px;border-radius:7px;background:#238636;color:#fff;display:flex;
-    align-items:center;justify-content:center;font-size:14px;font-weight:700}
-  p{margin:0 0 18px;color:#8b949e;font-size:12px}
-  label{display:block;font-size:12px;color:#8b949e;margin:12px 0 5px}
-  input{width:100%;padding:9px 11px;border-radius:8px;border:1px solid #30363d;background:#0d1117;
-    color:#e6edf3;font-size:13px;outline:none}
-  input:focus{border-color:#58a6ff}
-  button{width:100%;margin-top:18px;padding:10px;border:0;border-radius:8px;background:#238636;
-    color:#fff;font-size:13px;font-weight:600;cursor:pointer}
-  button:disabled{opacity:.6;cursor:default}
-  .err{margin-top:12px;color:#f85149;font-size:12px;min-height:16px}
-</style>
-<form class="box" id="f">
-  <h1><span class="logo">F</span>Foogle 登录</h1>
-  <p>账号由后台管理员创建，不开放注册</p>
-  <label for="email">邮箱</label>
-  <input id="email" type="email" autocomplete="username" autofocus required>
-  <label for="password">密码</label>
-  <input id="password" type="password" autocomplete="current-password" required>
-  <button id="go" type="submit">登录</button>
-  <div class="err" id="err"></div>
-</form>
-<script>
-const f=document.getElementById('f'),err=document.getElementById('err'),go=document.getElementById('go');
-f.onsubmit=async(e)=>{
-  e.preventDefault();err.textContent='';go.disabled=true;
-  try{
-    const r=await fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},
-      body:JSON.stringify({email:document.getElementById('email').value.trim(),password:document.getElementById('password').value})});
-    const j=await r.json().catch(()=>({}));
-    if(!j.ok){err.textContent=j.error||'登录失败';go.disabled=false;return;}
-    const next=new URLSearchParams(location.search).get('next');
-    let destination=j.redirect||'/';
-    if(next){
-      try {
-        const page=new URL(next,location.origin);
-        if(page.origin===location.origin&&page.pathname!=='/login')destination=page.href;
-      }catch{}
-    }
-    location.assign(destination);
-  }catch(ex){err.textContent='网络错误，请重试';go.disabled=false;}
-};
-</script>`;
 
 const readBody = (req, limit = 8 * 1024 * 1024) => {
   return new Promise((resolve, reject) => {
@@ -543,14 +492,14 @@ const AUTH_PUBLIC = [
   ['GET', /^\/api\/auth\/me$/],
   ['GET', /^\/api\/health$/]
 ];
-/** 静态资源匿名可读：登录页要引 CSS；app.js 无密钥（真正数据都在 /api 后面）。 */
-const STATIC_PUBLIC = /^\/(?:style\.css|app\.js|container-workbench\.js|favicon\.ico|qr-queue\.(?:css|js))$/;
+/** 登录与扫码页的静态资源随服务发布。 */
+const STATIC_PUBLIC = /^\/(?:login|qr-queue)\.(?:css|js)$/;
 const QR_QUEUE_PAGE = /^\/(?:qrs|qrc(?:\/[A-Za-z0-9-]+)?)$/;
 const CHANNEL_QR_ACCOUNT = /^\/(?:qr\/([0-9a-f]+)|api\/accounts\/([0-9a-f]+)\/(?:qr\.png|qr-status|qr-claim|qr-release|qr-refresh|qr-resolve|gcpunlock))$/;
 
 function isPublicPath(method, p) {
   if (AUTH_PUBLIC.some(([m, re]) => m === method && re.test(p))) return true;
-  return method === 'GET' && STATIC_PUBLIC.test(p);
+  return (method === 'GET' || method === 'HEAD') && STATIC_PUBLIC.test(p);
 }
 
 /** 从 Cookie 解析当前登录用户；无会话返回 null。 */
@@ -569,6 +518,26 @@ function channelAllowed(method, p) {
   if (p === '/api/channels/mine' && method === 'GET') return true;
   if (p === '/api/channels/scans' && method === 'GET') return true; // 本渠道扫码按日统计
   return false;
+}
+
+function loginDestination(user, next) {
+  const channel = user.role === 'channel';
+  const fallback = channel ? '/qrs' : '/';
+  if (typeof next !== 'string' || !next.startsWith('/')) return fallback;
+  const origin = 'http://foogle.local';
+  let target;
+  try {
+    target = new URL(next, origin);
+  } catch {
+    return fallback;
+  }
+  if (target.origin !== origin) return fallback;
+  const { pathname, search, hash } = target;
+  if (QR_QUEUE_PAGE.test(pathname) || /^\/qr\/[0-9a-f]+$/.test(pathname)) return pathname + search + hash;
+  if (channel) return fallback;
+  const previous = webConsoleRedirect(target);
+  if (previous) return previous + hash;
+  return isWebConsolePage(pathname) ? pathname + search + hash : fallback;
 }
 
 /** 「以某渠道身份查看」解析（2026-12-14 用户裁决）。
@@ -682,7 +651,7 @@ const server = http.createServer(async (req, res) => {
     /* ---------------- 登录页 ---------------- */
     if (method === 'GET' && p === '/login') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      return res.end(loginPageHtml());
+      return res.end(loginHtml);
     }
 
     /* ---------------- 认证端点 ---------------- */
@@ -694,7 +663,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return sendJson(res, 401, { ok: false, error: '邮箱或密码不正确' });
       const token = await createSession(user.id, { ua: String(req.headers['user-agent'] || '') });
       res.setHeader('set-cookie', sessionCookie(token, { secure: false }));
-      return sendJson(res, 200, { ok: true, user, redirect: user.role === 'channel' ? '/qrs' : '/' });
+      return sendJson(res, 200, { ok: true, user, redirect: loginDestination(user, body.next) });
     }
     if (method === 'POST' && p === '/api/auth/logout') {
       await destroySession(readCookie(req, SESSION_COOKIE));
@@ -721,14 +690,14 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (serveWebConsole(req, res, p, WEB_DIST)) return;
     if ((method === 'GET' || method === 'HEAD') && QR_QUEUE_PAGE.test(p)) return serveQrQueue(res, method);
 
-    /* ---------------- 静态资源（public 目录下任意文件） ---------------- */
-    if ((method === 'GET' || method === 'HEAD') && !p.startsWith('/api/')) {
-      const rel = p === '/' ? 'index.html' : decodeURIComponent(p.slice(1));
-      const file = path.resolve(PUBLIC, rel);
-      if (file.startsWith(PUBLIC + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+    if (serveWebConsole(req, res, url, WEB_DIST)) return;
+
+    /* ---------------- 登录与扫码页面静态资源 ---------------- */
+    if ((method === 'GET' || method === 'HEAD') && STATIC_PUBLIC.test(p)) {
+      const file = path.join(PUBLIC, p.slice(1));
+      if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
         res.writeHead(200, {
           'content-type': MIME[path.extname(file)] || 'application/octet-stream',
           'cache-control': 'no-store'

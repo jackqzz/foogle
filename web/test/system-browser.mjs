@@ -13,7 +13,7 @@ export async function checkSelfPasswordReset(browser, fixture) {
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.clock.install();
-    const route = fixture.baseUrl + '/app/users';
+    const route = fixture.baseUrl + '/users';
     await page.goto(route);
 
     async function signIn(password) {
@@ -51,14 +51,14 @@ export async function checkSelfPasswordReset(browser, fixture) {
     assert.equal(await result.getByLabel('新密码').inputValue({ timeout: 3000 }), password);
     assert.equal(page.url(), route);
     await result.getByRole('button', { name: '重新登录' }).click();
-    await page.waitForURL(url => url.pathname === '/login' && url.searchParams.get('next') === '/app/users');
+    await page.waitForURL(url => url.pathname === '/login' && url.searchParams.get('next') === '/users');
     await signIn(password);
     await self.getByText('当前登录', { exact: true }).waitFor();
     assert.equal(await page.getByLabel('新密码').count(), 0);
 
     assert.equal((await page.request.post(fixture.baseUrl + '/api/auth/logout')).status(), 200);
     await Promise.all([
-      page.waitForURL(url => url.pathname === '/login' && url.searchParams.get('next') === '/app/users'),
+      page.waitForURL(url => url.pathname === '/login' && url.searchParams.get('next') === '/users'),
       page.clock.fastForward(16_000),
     ]);
   } finally {

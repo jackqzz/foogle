@@ -1,0 +1,91 @@
+:root {
+  color-scheme: light;
+  --canvas: #f4f6fa;
+  --surface: #fff;
+  --border: #e0e6ee;
+  --ink: #18253a;
+  --muted: #56667c;
+  --accent: #245cdb;
+  --focus: #245cdb;
+  --error: #b4233a;
+  --error-surface: #fdedf0;
+  --shadow: 0 12px 36px #18253a12;
+}
+
+:root[data-console-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #101622;
+  --surface: #182130;
+  --border: #2d3a4e;
+  --ink: #e8eef7;
+  --muted: #a8b6ca;
+  --focus: #5080f1;
+  --error: #ffb7c1;
+  --error-surface: #422633;
+  --shadow: 0 12px 36px #080d1855;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--canvas);
+  color: var(--ink);
+  font: 14px/1.5 Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+.login-card {
+  width: min(100%, 400px);
+  padding: clamp(20px, 7vw, 32px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -.04em;
+}
+.brand-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: white;
+  font-size: 17px;
+  letter-spacing: 0;
+}
+h1 { margin: 24px 0 4px; font-size: 26px; line-height: 1.25; }
+.login-help { margin: 0 0 22px; color: var(--muted); }
+form { display: grid; gap: 7px; }
+label { font-weight: 620; }
+label + input { margin-bottom: 8px; }
+input, button { width: 100%; min-height: 44px; border-radius: 7px; font: inherit; }
+input {
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 16px;
+}
+button {
+  margin-top: 5px;
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: white;
+  font-weight: 650;
+  cursor: pointer;
+}
+button:hover:enabled { background: #1949b7; }
+button:disabled { opacity: .75; cursor: progress; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.login-error { margin: 0; padding: 8px 10px; border-radius: 7px; color: var(--error); background: var(--error-surface); }

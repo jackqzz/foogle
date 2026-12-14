@@ -79,7 +79,7 @@ test('HTTP operator acknowledgement is explicit, single-use and cannot be sent f
 });
 
 test('drawer selection survives refresh, follows roster order, excludes dead/foreign accounts and resets on another master', async () => {
-  const { ContainerSelection, containerMarkup, manualPromptHtml } = await import('../public/container-workbench.js');
+  const { ContainerSelection, containerMarkup, manualPromptHtml } = await import('./fixtures/legacy-console/container-workbench.js');
   const pick=new ContainerSelection(); const kids=[{id:'a',parentId:'f',email:'a@example.test'},{id:'b',parentId:'f',email:'b@example.test'},{id:'0',parentId:'f',email:'dead@example.test',dead:true}, {id:'c',parentId:'e',email:'foreign@example.test'}];
   pick.sync('f',kids); pick.toggle('b',true); pick.toggle('a',true); assert.deepEqual(pick.ids(),['a','b']);
   pick.all(false); pick.toggle('b',true); pick.sync('f',kids); assert.deepEqual(pick.ids(),['b']);
@@ -93,7 +93,7 @@ test('drawer selection survives refresh, follows roster order, excludes dead/for
 });
 
 test('a later queued Shell job does not hide the current login confirmation for the same child', async () => {
-  const {ContainerSelection,containerMarkup} = await import('../public/container-workbench.js');
+  const {ContainerSelection,containerMarkup} = await import('./fixtures/legacy-console/container-workbench.js');
   const acc={id:'f',containerChildren:[{id:'a',parentId:'f',email:'a@example.test'}]};
   const jobs=[{id:'2',accountId:'a',action:'shellunlock',state:'queued',params:{containerParent:'f'}},
     {id:'1',accountId:'a',action:'login',state:'running',manual:{parentId:'f',message:'fixture'}}];
@@ -101,9 +101,9 @@ test('a later queued Shell job does not hide the current login confirmation for 
 });
 
 test('actual drawer event handlers post explicit scoped selections independently, even when the dashboard data is empty', async () => {
-  const vm = await import('node:vm'); const helpers = await import('../public/container-workbench.js');
-  const html = fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
-  const src = fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+  const vm = await import('node:vm'); const helpers = await import('./fixtures/legacy-console/container-workbench.js');
+  const html = fs.readFileSync(new URL('./fixtures/legacy-console/index.html',import.meta.url),'utf8');
+  const src = fs.readFileSync(new URL('./fixtures/legacy-console/app.js',import.meta.url),'utf8');
   const element = () => ({ listeners: {}, innerHTML:'', dataset:{}, classList:{add(){},remove(){},toggle(){}},
     addEventListener(name,fn) { (this.listeners[name] ||= []).push(fn); },
     emit(name,target) { for(const fn of this.listeners[name]||[]) fn({target}); },
@@ -171,7 +171,7 @@ test('family invite endpoints and drawer invite button invite ONLY explicitly se
   runner.queue.length = 0; runner.jobs.clear();
 
   // 5) 顶栏已合并为单一「邀请并加入」按钮，移除分离的批量「接受邀请」按钮
-  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('./fixtures/legacy-console/index.html', import.meta.url), 'utf8');
   assert.match(html, /data-batch="family"[^>]*>邀请并加入<\/button>/);
   assert.doesNotMatch(html, /data-batch="familyaccept"/);
 
@@ -183,9 +183,9 @@ test('family invite endpoints and drawer invite button invite ONLY explicitly se
 
 test('hideDead filter toggle is enabled by default, hides dead and captcha children, updates counts and prunes selection', async () => {
   const vm = await import('node:vm');
-  const helpers = await import('../public/container-workbench.js');
-  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-  const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const helpers = await import('./fixtures/legacy-console/container-workbench.js');
+  const html = fs.readFileSync(new URL('./fixtures/legacy-console/index.html', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('./fixtures/legacy-console/app.js', import.meta.url), 'utf8');
   const element = () => ({
     listeners: {}, innerHTML: '', textContent: '', value: '', checked: false, hidden: false, disabled: false, dataset: {},
     classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, toggle(c, v) { v === undefined ? (this._s.has(c) ? this._s.delete(c) : this._s.add(c)) : (v ? this._s.add(c) : this._s.delete(c)); } },
@@ -292,7 +292,7 @@ test('POST /api/accounts/:id/bind-container binds and unbinds existing Roxy cont
   assert.equal(mf.childrenProfileCustom, true);
 
   // 容器面板渲染绑定窗口名与未入库会话提示
-  const { containerMarkup, ContainerSelection } = await import('../public/container-workbench.js');
+  const { containerMarkup, ContainerSelection } = await import('./fixtures/legacy-console/container-workbench.js');
   const html = containerMarkup(
     { ...mf, containerJar: ['a@example.test', 'extra.logged.in@gmail.com'] },
     new ContainerSelection(),
@@ -315,9 +315,9 @@ test('POST /api/accounts/:id/bind-container binds and unbinds existing Roxy cont
 
 test('subscription badges render clearly for all accounts and hideNoSub hides confirmed unsubscribed masters by default', async () => {
   const vm = await import('node:vm');
-  const helpers = await import('../public/container-workbench.js');
-  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-  const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const helpers = await import('./fixtures/legacy-console/container-workbench.js');
+  const html = fs.readFileSync(new URL('./fixtures/legacy-console/index.html', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('./fixtures/legacy-console/app.js', import.meta.url), 'utf8');
   const element = () => ({
     listeners: {}, innerHTML: '', textContent: '', value: '', checked: false, hidden: false, disabled: false, dataset: {},
     classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, toggle(c, v) { v === undefined ? (this._s.has(c) ? this._s.delete(c) : this._s.add(c)) : (v ? this._s.add(c) : this._s.delete(c)); } },
@@ -420,13 +420,13 @@ test('batch familyremove groups selected children by master, rejects empty selec
   runner.queue.length = 0; runner.jobs.clear();
 
   // 4) UI 校验：顶栏子号上下文含「邀请并加入」与「踢出家庭」；母号信息卡与母号抽屉不再重复出现「邀请并加入」
-  const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('./fixtures/legacy-console/index.html', import.meta.url), 'utf8');
   assert.match(html, /data-batch="family"[^>]*data-ctx="child"[^>]*>邀请并加入<\/button>/);
   assert.match(html, /data-batch="familyremove"[^>]*data-ctx="child"[^>]*>踢出家庭<\/button>/);
 
   const vm = await import('node:vm');
-  const helpers = await import('../public/container-workbench.js');
-  const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const helpers = await import('./fixtures/legacy-console/container-workbench.js');
+  const src = fs.readFileSync(new URL('./fixtures/legacy-console/app.js', import.meta.url), 'utf8');
   const element = () => ({
     listeners: {}, innerHTML: '', textContent: '', value: '', checked: false, hidden: false, disabled: false, dataset: {},
     classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, toggle(c, v) { v === undefined ? (this._s.has(c) ? this._s.delete(c) : this._s.add(c)) : (v ? this._s.add(c) : this._s.delete(c)); } },
@@ -490,7 +490,7 @@ test('POST /api/accounts/remove-children removes selected children, blocks maste
   assert.deepEqual(me.containerChildren, []);
 
   // 3) 容器面板即使 containerJar 里残留已移除子号的会话，也不再提示“未入库会话”
-  const { containerMarkup, ContainerSelection } = await import('../public/container-workbench.js');
+  const { containerMarkup, ContainerSelection } = await import('./fixtures/legacy-console/container-workbench.js');
   const html = containerMarkup(
     { ...me, containerJar: ['c@example.test'] },
     new ContainerSelection(),
@@ -500,7 +500,7 @@ test('POST /api/accounts/remove-children removes selected children, blocks maste
   assert.doesNotMatch(html, /未入库会话/);
 
   // 4) 顶栏已包含「移除子号」按钮
-  const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const indexHtml = fs.readFileSync(new URL('./fixtures/legacy-console/index.html', import.meta.url), 'utf8');
   assert.match(indexHtml, /data-batch="removechild"[^>]*data-ctx="child"[^>]*>移除子号<\/button>/);
 });
 
@@ -612,7 +612,7 @@ test('parseListAccountsPayload, pumpSkipButtons, and reconcileContainerSessions 
 test('containerscan action reconciles active/expired/unmanaged accounts and exposes UI trigger button', async () => {
   const { liveSessions } = await import(pathToFileURL(path.join(tmp, 'src/browser.js')));
   const { patchAccount, getAccount } = await import(pathToFileURL(path.join(tmp, 'src/store.js')));
-  const { containerMarkup, ContainerSelection } = await import('../public/container-workbench.js');
+  const { containerMarkup, ContainerSelection } = await import('./fixtures/legacy-console/container-workbench.js');
 
   // 1) 前端抽屉「子号容器」区应渲染主动扫描入口按钮 data-act="containerscan"
   const html = containerMarkup(

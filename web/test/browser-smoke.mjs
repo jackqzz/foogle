@@ -52,7 +52,34 @@ try {
     await page.waitForURL(target);
   }
 
-  await loginPage(page, '/app/overview', fixtureCredentials);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(fixture.baseUrl + '/login');
+  const loginForm = page.locator('#login-form');
+  await page.getByRole('heading', { name: '登录', exact: true }).waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await loginForm.getByLabel('邮箱').fill(fixtureCredentials.email);
+  await loginForm.getByLabel('密码').fill('incorrect-fixture');
+  let finishLogin;
+  const loginGate = new Promise(resolve => { finishLogin = resolve; });
+  await page.route('**/api/auth/login', async route => {
+    await loginGate;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await loginForm.getByRole('button', { name: '登录', exact: true }).click();
+    const signingIn = loginForm.getByRole('button', { name: '正在登录…', exact: true });
+    await signingIn.waitFor();
+    assert.equal(await signingIn.isDisabled(), true);
+  } finally {
+    finishLogin();
+  }
+  await loginForm.getByRole('alert').getByText('邮箱或密码不正确').waitFor();
+  await loginForm.getByLabel('密码').fill(fixtureCredentials.password);
+  await loginForm.getByRole('button', { name: '登录', exact: true }).click();
+  await page.waitForURL(fixture.baseUrl + '/accounts/masters');
+  await heading('母号管理').waitFor();
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await nav.getByRole('link', { name: '运维概览', exact: true }).click();
   await heading('运维概览').waitFor();
   const metric = page.getByRole('link', { name: /纳管账号/ });
   await metric.waitFor();
@@ -271,6 +298,28 @@ try {
   await nav.getByRole('link', { name: '母号', exact: true }).click();
   await alpha.getByRole('button', { name: '详情' }).click();
   const masterDrawer = page.getByRole('dialog', { name: 'master.alpha@example.test' });
+  const fixtureWindow = { dirId: 'fixture-roxy-window', windowName: '样例 Roxy 子号窗口', remark: 'fixture', sortNum: 8 };
+  await page.route('**/api/roxy/windows', route => route.fulfill({
+    json: { windows: [{ ...fixtureWindow, openStatus: 1, hasProxy: false, boundTo: null }] }
+  }), { times: 1 });
+  await masterDrawer.getByRole('button', { name: '绑定 Roxy 窗口', exact: true }).click();
+  const roxyBind = page.getByRole('dialog', { name: '绑定 Roxy 窗口' });
+  await roxyBind.getByLabel('查找窗口').fill(fixtureWindow.remark);
+  await roxyBind.getByRole('radio', { name: new RegExp(fixtureWindow.windowName) }).check();
+  const [bound] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/bind-container')),
+    roxyBind.getByRole('button', { name: '绑定窗口', exact: true }).click(),
+  ]);
+  assert.deepEqual(bound.request().postDataJSON(), { dirId: fixtureWindow.dirId, windowName: fixtureWindow.windowName, syncNow: false });
+  assert.equal((await bound.json()).dirId, fixtureWindow.dirId);
+  await roxyBind.waitFor({ state: 'hidden' });
+  await masterDrawer.getByText(fixtureWindow.windowName, { exact: true }).waitFor();
+  await masterDrawer.getByRole('button', { name: '解绑 Roxy 窗口', exact: true }).click();
+  const roxyUnbind = page.getByRole('dialog', { name: '解绑 Roxy 窗口' });
+  await roxyUnbind.getByRole('button', { name: '确认解绑', exact: true }).click();
+  await roxyUnbind.waitFor({ state: 'hidden' });
+  await masterDrawer.getByText('未绑定 Roxy 窗口', { exact: true }).waitFor();
+
   await masterDrawer.getByRole('button', { name: '拉子号', exact: true }).click();
   const pull = page.getByRole('dialog', { name: '拉子号' });
   assert.equal(await pull.getByRole('checkbox', { name: '选择 child.river@example.test' }).isDisabled(), true);
@@ -411,7 +460,7 @@ try {
   await qrPage.getByRole('button', { name: '释放', exact: true }).click();
   await claim.waitFor();
 
-  const blocked = await publicContext.request.get(fixture.baseUrl + '/app/accounts/children', { maxRedirects: 0 });
+  const blocked = await publicContext.request.get(fixture.baseUrl + '/accounts/children', { maxRedirects: 0 });
   assert.equal(blocked.status(), 403);
   await qrPage.getByRole('button', { name: '退出登录', exact: true }).click();
   await qrPage.waitForURL(fixture.baseUrl + '/login');
@@ -425,7 +474,7 @@ try {
   const demoPage = await demoContext.newPage();
   demoPage.on('pageerror', error => errors.push(error.message));
   const demoNav = demoPage.getByRole('navigation', { name: '主导航' });
-  await loginPage(demoPage, '/app/tasks?status=manual', fixtureCredentials, demo.baseUrl);
+  await loginPage(demoPage, '/tasks?status=manual', fixtureCredentials, demo.baseUrl);
   const payment = demoPage.getByRole('row', { name: /关闭付款资料/ });
   await payment.getByText(/将在 90 秒内观察结果/).waitFor();
   assert.equal(await payment.getByRole('button').count(), 0);

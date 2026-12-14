@@ -38,7 +38,7 @@ test('demo serves a marked copy of the app on a requested loopback port', async 
   t.after(custom.stop);
 
   assert.equal(custom.baseUrl, `http://127.0.0.1:${port}`);
-  const response = await custom.request('/app/accounts/children');
+  const response = await custom.request('/accounts/children');
   assert.equal(response.status, 200);
   assert.match(await response.text(), /<html\b[^>]*\bdata-foogle-demo="true"/);
   assert.equal(await readFile(path.join(distDir, 'index.html'), 'utf8'), index);

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Activity, AppWindow, Archive, Boxes, ExternalLink, Globe, ListTodo, LogOut, Moon, Network, PanelRight, ScanLine, Settings, Shield, Square, Sun, Trash2, UserRound, Users, Workflow } from 'lucide-react';
+import { Activity, AppWindow, Archive, Boxes, Globe, ListTodo, LogOut, Moon, Network, PanelRight, ScanLine, Settings, Shield, Square, Sun, Trash2, UserRound, Users, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -111,7 +111,6 @@ function Layout() {
       </nav>
       <div className="sidebar-footer">
         <a href="/qrs" target="_blank" rel="noreferrer" className="nav-link"><ScanLine size={16} aria-hidden="true" />扫码工作台</a>
-        <a href="/" target="_blank" rel="noreferrer" className="nav-link"><ExternalLink size={16} aria-hidden="true" />旧版面板</a>
         <Button className="w-full justify-start" variant="quiet" loading={logout.isPending} loadingLabel="正在退出…" onClick={() => logout.mutate()}>
           <LogOut size={16} aria-hidden="true" />退出登录
         </Button>
@@ -156,7 +155,7 @@ const client = new QueryClient({ defaultOptions: {
 } });
 
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={client}>
-  <FeedbackProvider><LiveProvider><BrowserRouter basename="/app">
+  <FeedbackProvider><LiveProvider><BrowserRouter>
     <Routes><Route element={<Layout />}>
       <Route index element={<Navigate replace to="/accounts/masters" />} />
       <Route path="accounts/masters" element={<AccountsPage key="masters" kind="masters" />} />

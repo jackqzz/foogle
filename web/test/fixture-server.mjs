@@ -68,7 +68,7 @@ export async function startFixtureServer({ distDir, extraCompletedJobs = 0, demo
     } else {
       await mkdir(path.join(distTarget, 'assets'), { recursive: true });
       await Promise.all([
-        writeFile(path.join(distTarget, 'index.html'), '<!doctype html><html><body><div data-foogle-fixture></div><script type="module" src="/app/assets/fixture.js"></script></body></html>\n'),
+        writeFile(path.join(distTarget, 'index.html'), '<!doctype html><html><body><div data-foogle-fixture></div><script type="module" src="/assets/fixture.js"></script></body></html>\n'),
         writeFile(path.join(distTarget, 'assets/fixture.js'), 'document.documentElement.dataset.fixtureLoaded = "true";\n')
       ]);
     }

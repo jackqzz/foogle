@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · Foogle</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/login.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <main class="login-card" aria-labelledby="login-title">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">F</span> Foogle</div>
+    <h1 id="login-title">登录</h1>
+    <p class="login-help">使用管理员分配的账号登录。</p>
+    <form id="login-form" method="post">
+      <label for="email">邮箱</label>
+      <input id="email" name="email" type="email" autocomplete="username" required>
+      <label for="password">密码</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <p id="login-error" class="login-error" role="alert" hidden></p>
+      <button type="submit">登录</button>
+    </form>
+  </main>
+</body>
+</html>

@@ -632,7 +632,12 @@ function checkFrontendRoutes() {
   }
 
   const serverPatterns = collectServerPatterns(serverSrc);
-  const targets = ['public/app.js', 'gugugaga-desktop/renderer/app.js'];
+  const webSource = path.join(ROOT, 'web/src');
+  const webFiles = fs.existsSync(webSource) ? fs.readdirSync(webSource, { recursive: true })
+    .filter(file => /\.tsx?$/.test(file) && !file.endsWith('.d.ts'))
+    .map(file => `web/src/${file.split(path.sep).join('/')}`)
+    .sort() : [];
+  const targets = [...webFiles, 'public/login.js', 'public/qr-queue.js', 'gugugaga-desktop/renderer/app.js'];
   const items = [];
   const calls = [];
   const missingFiles = [];
