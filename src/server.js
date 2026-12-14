@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 const qrReportHtml = fs.readFileSync(new URL('./qr-report.html', import.meta.url), 'utf8');
 import { config, abs, saveConfig, reloadConfig, ensureRuntimeDirs, bootstrapSettings } from './config.js';
+import { maskConfig, stripMaskedSecrets, unmaskField } from './config-secrets.js';
 import { logger, logs, bus as logBus } from './util/log.js';
 import { SmsBower, resetSmsBower, smsBower } from './google/smsbower.js';
 // 接码手工流程的进程内状态（重启即空）：id → { phone, country, service, at, lastState, lastCode, lastText }
@@ -427,8 +428,8 @@ function qrClaimLive(accountId) {
  * - 角色：super 超级管理员 / admin 管理员 / channel 渠道。
  * - channel 角色只能进扫码台（/qrs、/qrc、/qr/:id）与「导入账号」；
  *   访问其它控制台路径一律 302 到 /qrc（页面）或 403（API）。
- * - 旧 config.auth.password 的 Basic 鉴权已废弃；保留兼容：若 settings.json 仍写着
- *   口令且库中还没有任何账号，则用 ensureBootstrapAdmin 建超管时把该口令当作初始密码。
+ * - 旧 config.auth.password 的 Basic 鉴权已废弃；config.auth 现在只承载「首个超管自举」
+ *   凭据（adminEmail / adminPassword，config/settings.json）——空库首启时建 super 用一次。
  * ------------------------------------------------------------------ */
 
 /** 不需要登录即可访问的路径（登录页、静态资源、认证端点、健康检查）。 */
@@ -474,6 +475,12 @@ const ADMIN_DENIED = [
  *  2026-12-14 用户裁决：渠道页面先关闭导入功能——置 false 即整块隐藏（按钮 + 粘贴框），
  *  需要恢复时改回 true 重启即可，不用回滚代码。只影响前端入口，接口本身保留。 */
 const QR_IMPORT_ENABLED = false;
+
+/** 配置文件对外视图：所有密钥（auth 口令 / roxy / adspower / sms / push token）
+ *  一律以掩码下发，见 src/config-secrets.js#maskConfig。 */
+function safeConfig() {
+  return maskConfig(config);
+}
 
 function isHtmlNav(req) {
   return String(req.headers.accept || '').includes('text/html') && req.method === 'GET';
@@ -3099,7 +3106,9 @@ setInterval(renewMine,30000); poll();
 
     /* ---------------- 配置 ---------------- */
     if (method === 'GET' && p === '/api/config') {
-      const safe = { ...config };
+      /* 明文口令不下发：auth.adminPassword 只回 masked（是否已设），
+         它是首启自举凭据，任何登录用户都不该从浏览器里读到别人的口令。 */
+      const safe = safeConfig();
       return sendJson(res, 200, {
         ok: true,
         config: safe,
@@ -3136,18 +3145,27 @@ setInterval(renewMine,30000); poll();
       for (const k of ['login', 'family', 'payments', 'sms', 'proxy', 'warmup', 'fingerprint', 'webrtc', 'stealth', 'adspower', 'roxy', 'autoProbe', 'push', 'autoImport', 'autoAssign']) {
         if (body[k] && typeof body[k] === 'object' && !Array.isArray(body[k])) patch[k] = body[k];
       }
+      /* auth = 首个超管自举凭据：只有超管能改（管理员改配置不涉及账号体系） */
+      if (body.auth && typeof body.auth === 'object' && !Array.isArray(body.auth)) {
+        if (req.user.role !== 'super') return sendJson(res, 403, { ok: false, error: '只有超级管理员能修改自举账号配置' });
+        patch.auth = body.auth;
+      }
+      /* 掩码 = 用户没改这个密钥（GET 给的就是掩码）：删掉，deepMerge 保留库存值。
+         清空输入框 → 空串 → 真的清掉。 */
+      stripMaskedSecrets(patch);
       saveConfig(patch);
       reloadConfig();
       resetSmsBower();
       logger.info(`配置已更新: ${Object.keys(patch).join(', ')}`);
-      return sendJson(res, 200, { ok: true, config });
+      return sendJson(res, 200, { ok: true, config: safeConfig() });
     }
 
-    // Roxy 连通性探测（设置页「测试连通性」）：表单值优先——没保存也能测
+    // Roxy 连通性探测（设置页「测试连通性」）：表单值优先——没保存也能测。
+    // 表单里没填 / 还是掩码（GET 下发的那个）= 用已存的 key（unmaskField → undefined）
     if (method === 'POST' && p === '/api/roxy/probe') {
       const body = await readBody(req).catch(() => ({}));
       const { roxyProbe } = await import('./roxy.js');
-      const r = await roxyProbe({ baseUrl: body.baseUrl, apiKey: body.apiKey });
+      const r = await roxyProbe({ baseUrl: body.baseUrl, apiKey: unmaskField(body.apiKey) });
       return sendJson(res, 200, { ok: r.ok !== false, ...r });
     }
 
@@ -3238,11 +3256,14 @@ setInterval(renewMine,30000); poll();
       return sendJson(res, 200, { ok: true, targets: pushTargets() });
     }
 
-    // 推送目标连通性探测：表单值优先——没保存也能测
+    // 推送目标连通性探测：表单值优先——没保存也能测。
+    // 表单 token 留空/是掩码 = 用该目标已存的 token
     if (method === 'POST' && p === '/api/push/probe') {
       const body = await readBody(req).catch(() => ({}));
       const { pushProbe } = await import('./push.js');
-      const r = await pushProbe({ type: body.type || 'matrixrouter', baseUrl: body.baseUrl, token: body.token });
+      const type = body.type || 'matrixrouter';
+      const token = unmaskField(body.token) ?? String(config.push?.targets?.[type]?.token || '');
+      const r = await pushProbe({ type, baseUrl: body.baseUrl, token });
       return sendJson(res, 200, { ok: r.ok !== false, ...r });
     }
 
@@ -3264,7 +3285,7 @@ setInterval(renewMine,30000); poll();
     if (method === 'POST' && p === '/api/sms/balance') {
       const body = await readBody(req).catch(() => ({}));
       const cli = new SmsBower({
-        apiKey: body.apiKey || undefined,
+        apiKey: unmaskField(body.apiKey),
         baseUrl: body.baseUrl || undefined,
         service: body.service || undefined,
         country: body.country ?? undefined
@@ -3282,7 +3303,7 @@ setInterval(renewMine,30000); poll();
     if (method === 'POST' && p === '/api/sms/countries') {
       const body = await readBody(req).catch(() => ({}));
       const cli = new SmsBower({
-        apiKey: body.apiKey || undefined,
+        apiKey: unmaskField(body.apiKey),
         baseUrl: body.baseUrl || undefined,
         service: body.service || undefined,
         country: body.country ?? undefined
@@ -3306,7 +3327,7 @@ setInterval(renewMine,30000); poll();
     if (method === 'POST' && p === '/api/sms/number') {
       const body = await readBody(req).catch(() => ({}));
       const cli = new SmsBower({
-        apiKey: body.apiKey || undefined,
+        apiKey: unmaskField(body.apiKey),
         baseUrl: body.baseUrl || undefined,
         service: body.service || undefined,
         country: body.country ?? config.sms?.country ?? undefined
@@ -3611,14 +3632,21 @@ server.listen(PORT, HOST, async () => {
   logger.dim(`配置: ${abs('config/settings.json')}`);
   logger.dim(`账号: ${listAccounts().length} 个 | Chrome 主版本: ${chromeMajor()}`);
   /* 首个超级管理员自举（2026-12-14 用户裁决：启动自动建 + 日志打印密码一次）。
-     库里已有任何系统账号就跳过；可用 FOOGLE_ADMIN_EMAIL / FOOGLE_ADMIN_PASSWORD 指定。 */
+     凭据优先级：FOOGLE_ADMIN_EMAIL/PASSWORD 环境变量 > config.auth.adminEmail/adminPassword
+     （config/settings.json，已 gitignore）> 默认邮箱 / 随机密码。库里有任何系统账号就跳过。 */
   try {
     const boot = await ensureBootstrapAdmin();
     if (boot) {
+      const pwFrom = boot.source.password;
       logger.warn('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
       logger.warn(`已创建首个超级管理员：${boot.user.email}`);
-      logger.warn(`初始密码：${boot.password}`);
-      logger.warn('（只显示这一次，请立即登录后修改）');
+      if (pwFrom === 'random') {
+        logger.warn(`初始密码：${boot.password}`);
+        logger.warn('（随机生成，只显示这一次，请立即登录后修改；'
+          + '也可在 config/settings.json 填 auth.adminEmail / auth.adminPassword 复现）');
+      } else {
+        logger.warn(`初始密码：取自${pwFrom === 'env' ? '环境变量 FOOGLE_ADMIN_PASSWORD' : '配置文件 auth.adminPassword'}`);
+      }
       logger.warn('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
     }
   } catch (e) {

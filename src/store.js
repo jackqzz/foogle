@@ -2340,17 +2340,39 @@ export function authenticate(email, password) {
 }
 
 /**
- * 首个超管自举（启动时调用）：库里有任何账号就什么都不做。
- * 密码随机生成，只写日志一次（用户裁决：启动自动建 + 日志打印密码）。
- * @returns {Promise<{user:object,password:string}|null>}
+ * 首个超管自举（启动时调用）：库里有任何系统账号就什么都不做。
+ *
+ * 凭据来源优先级（逐字段独立回退，2026-12-14）：
+ *   1. 环境变量 FOOGLE_ADMIN_EMAIL / FOOGLE_ADMIN_PASSWORD（部署级临时覆盖）
+ *   2. 配置 auth.adminEmail / auth.adminPassword（config/settings.json，
+ *      settings.json 在 .gitignore 里，明文放这里不进仓库）
+ *   3. 内置默认邮箱 admin@foogle.local / 随机 24 位密码
+ *
+ * 密码若是随机生成的，只写日志一次（用户裁决：启动自动建 + 日志打印密码）。
+ * 只在「空库首启」生效一次——之后改配置不会重置任何账号密码。
+ * @returns {Promise<{user:object,password:string,source:{email:string,password:string}}|null>}
  */
 export async function ensureBootstrapAdmin() {
   if (countUsers() > 0) return null;
-  const email = normEmail(process.env.FOOGLE_ADMIN_EMAIL || 'admin@foogle.local');
-  const password = String(process.env.FOOGLE_ADMIN_PASSWORD || '').trim() || makePassword();
-  const r = await createUser({ email, role: 'super', createdBy: 'bootstrap', password });
-  if (!r.user) return null;
-  return { user: r.user, password: r.password };
+  const cfgAuth = config.auth || {};
+  const cfgEmail = String(cfgAuth.adminEmail || '').trim();
+  const cfgPassword = String(cfgAuth.adminPassword || '').trim();
+  const envEmail = String(process.env.FOOGLE_ADMIN_EMAIL || '').trim();
+  const envPassword = String(process.env.FOOGLE_ADMIN_PASSWORD || '').trim();
+
+  const email = normEmail(envEmail || cfgEmail || 'admin@foogle.local');
+  const givenPassword = envPassword || cfgPassword;
+  const source = {
+    email: envEmail ? 'env' : cfgEmail ? 'config' : 'default',
+    password: envPassword ? 'env' : cfgPassword ? 'config' : 'random'
+  };
+  const r = await createUser({ email, role: 'super', createdBy: 'bootstrap', password: givenPassword || makePassword() });
+  if (!r.user) {
+    /* 空库首启建不出号要大声失败——静默 null 会让操作者以为建好了却登不进去
+       （邮箱不合法 / 密码不足 8 位是仅有的两种可能）。 */
+    throw new Error(`首个超管创建失败（${email}）：${r.error || '未知原因'}。检查 config.auth 或 FOOGLE_ADMIN_* 环境变量`);
+  }
+  return { user: r.user, password: r.password, source };
 }
 
 /* ---------------- 系统账号 ↔ Google 账号的归属（渠道维度） ---------------- */

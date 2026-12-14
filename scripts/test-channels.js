@@ -196,6 +196,67 @@ await checkAsync('自举超管：空库建一次，已有账号不再建', async
   assert.strictEqual(await ensureBootstrapAdmin(), null);
 });
 
+/* ---------- 自举凭据来自配置文件（2026-12-14） ---------- */
+const cfgHome = await import('../src/config.js');
+const origAuth = { ...cfgHome.config.auth };
+const origEnv = { email: process.env.FOOGLE_ADMIN_EMAIL, password: process.env.FOOGLE_ADMIN_PASSWORD };
+function setAuth(patch) {
+  cfgHome.config.auth = { ...origAuth, ...patch };
+}
+function restoreEnv() {
+  for (const [k, v] of [['FOOGLE_ADMIN_EMAIL', origEnv.email], ['FOOGLE_ADMIN_PASSWORD', origEnv.password]]) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+}
+
+await checkAsync('配置文件 auth.adminEmail/adminPassword 决定首个超管（用户裁决 2026-12-14）', async () => {
+  useDb();
+  delete process.env.FOOGLE_ADMIN_EMAIL;
+  delete process.env.FOOGLE_ADMIN_PASSWORD;
+  setAuth({ adminEmail: 'Boss@Corp.com', adminPassword: 'CfgGivenPass1' });
+  const b = await ensureBootstrapAdmin();
+  assert.ok(b, '空库应建号');
+  assert.strictEqual(b.user.email, 'boss@corp.com', '邮箱应取配置并归一化');
+  assert.strictEqual(b.user.role, 'super');
+  assert.deepStrictEqual(b.source, { email: 'config', password: 'config' });
+  assert.ok(authenticate('boss@corp.com', 'CfgGivenPass1'), '应能用配置里的密码登录');
+  restoreEnv();
+});
+
+await checkAsync('环境变量优先于配置文件（部署级覆盖）', async () => {
+  useDb();
+  setAuth({ adminEmail: 'cfg@x.com', adminPassword: 'CfgGivenPass1' });
+  process.env.FOOGLE_ADMIN_EMAIL = 'env@x.com';
+  process.env.FOOGLE_ADMIN_PASSWORD = 'EnvGivenPass1';
+  const b = await ensureBootstrapAdmin();
+  assert.strictEqual(b.user.email, 'env@x.com');
+  assert.deepStrictEqual(b.source, { email: 'env', password: 'env' });
+  assert.ok(authenticate('env@x.com', 'EnvGivenPass1'));
+  restoreEnv();
+  setAuth({});
+});
+
+await checkAsync('配置里没填密码 → 随机生成并在结果里回传（source=random）', async () => {
+  useDb();
+  setAuth({ adminEmail: 'rand@x.com', adminPassword: '' });
+  const b = await ensureBootstrapAdmin();
+  assert.strictEqual(b.source.password, 'random');
+  assert.ok(b.password.length >= 8 && authenticate('rand@x.com', b.password));
+  setAuth({});
+});
+
+await checkAsync('配置里的非法凭据大声失败（不静默吞）', async () => {
+  useDb();
+  setAuth({ adminEmail: 'not-an-email', adminPassword: 'LongEnough1' });
+  await assert.rejects(() => ensureBootstrapAdmin(), /首个超管创建失败/);
+  useDb();
+  setAuth({ adminEmail: 'ok@x.com', adminPassword: 'short' });
+  await assert.rejects(() => ensureBootstrapAdmin(), /首个超管创建失败/);
+  setAuth({});
+  restoreEnv();
+});
+
 /* ---------- 角色能力矩阵 ---------- */
 check('权限矩阵：超管全开；管理员不能建超管/改角色/删账号；渠道只能扫码导入', () => {
   const su = { role: 'super' };

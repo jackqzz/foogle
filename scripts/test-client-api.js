@@ -201,6 +201,8 @@ ok('server.js: 找到 PATCH /api/config 处理块', Boolean(cfgBlock));
 for (const key of ['attachEndpoint', 'proxy', 'warmup', 'fingerprint', 'webrtc', 'stealth']) {
   ok(`PATCH /api/config 白名单含 ${key}`, cfgBlock.includes(`'${key}'`));
 }
+ok('PATCH /api/config 接受 auth（首启超管凭据，超管专属）', cfgBlock.includes('body.auth'));
+ok('PATCH /api/config 落盘前剥离密钥掩码（stripMaskedSecrets）', cfgBlock.includes('stripMaskedSecrets'));
 
 // 8) PATCH /api/accounts/:id 白名单
 const accPatch = /if \(mAcc && method === 'PATCH'\) \{([\s\S]*?)\n    \}/.exec(server);

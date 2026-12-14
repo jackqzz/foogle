@@ -716,12 +716,12 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
 
 - **链路**：公网 → mhcloud nginx `0.0.0.0:8979` → `127.0.0.1:18787`（sshd -R 监听）
   → SSH 反隧道 → youngj `127.0.0.1:8787`（foogle）
-- **入口**：`http://104.233.205.1:8979/qrs`（扫码台免鉴权）
+- **入口**：`http://104.233.205.1:8979/qrs`（扫码台；2026-12-14 起也要登录，渠道角色账号）
 - **隧道**：youngj 上 `~/foogle/scripts/tunnel.sh` 保活循环（ssh -N -R 127.0.0.1:18787:127.0.0.1:8787 mhcloud），
   `@reboot` cron 拉起，日志 `/tmp/foogle-tunnel.log`。youngj 无 sudo 是选 SSH 隧道而非 WireGuard 的原因
-- **鉴权**：`server.js` AUTH_PUBLIC 白名单（/qrs + qr-queue + qr.png + qr-claim/release/refresh/resolve
-  + 单号 gcpunlock + health）之外一律 HTTP Basic；口令 `config.auth.password`（settings.json），
-  未配置=不启用。⚠️ 不可按来源 IP 豁免——反代/隧道流量的对端恰是回环地址
+- **鉴权**：`server.js` AUTH_PUBLIC 白名单（/login + /api/auth/login|logout|me + /api/health）
+  之外一律要求会话 Cookie（2026-12-14 已由 HTTP Basic 改为系统账号体系，见「系统账号体系」节）；
+  旧 `config.auth.password` Basic 口令已废弃，`config.auth` 现只放首启超管凭据。
 - **mhcloud 坑**：`pojun` 进程独占回环 8787/8788，通配 bind 会 EADDRINUSE——公网入口只能用别的端口（8979）；
   该机 ufw active，开端口要 `ufw allow`（root 可做）
 - **youngj ufw**：8787 对 LAN 仍需用户 `sudo ufw allow 8787/tcp`（隧道走回环不受影响）
@@ -745,8 +745,20 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
   可改任意密码）/ `channel` 渠道（只扫码 + 导入，页面只放行 `/qrs`、`/qr/:id` 与其 API）。
   能力矩阵 `src/auth.js#can()`——新增动作只加这里一张表
 - **账号**：id = 16 位大小写字母数字（`makeUserId`），登录名 = 邮箱（小写归一），无注册入口，
-  账号只由后台创建。首个超管启动自举（`ensureBootstrapAdmin`，空库时建
-  `FOOGLE_ADMIN_EMAIL||admin@foogle.local`，密码 `FOOGLE_ADMIN_PASSWORD` 或随机，只打日志一次）
+  账号只由后台创建。首个超管启动自举（`ensureBootstrapAdmin`，空库时建一次）：
+  凭据优先级 **`FOOGLE_ADMIN_EMAIL`/`FOOGLE_ADMIN_PASSWORD` 环境变量 >
+  `config.auth.adminEmail`/`adminPassword`（config/settings.json，已 gitignore，明文口令不进仓库）
+  > 默认 `admin@foogle.local` / 随机 24 位**。逐字段独立回退（只配邮箱也能配随机密码）；
+  随机密码只打日志一次，配置给的密码不打日志；显式凭据不合法（邮箱/密码<8 位）启动即抛错。
+  `GET/PATCH /api/config` 里 `auth.adminPassword` 一律脱敏成 `********`（未配置=空串）；
+  PATCH `auth` 仅超管可改。**首启一次后改配置不重置任何账号密码**（改密走面板/接口）
+- **配置密钥统一脱敏（2026-12-14 用户裁决）**：`GET /api/config` 曾浅拷贝整个 config，
+  roxy/adspower 的 `apiKey`、`sms.apiKey`、`push.targets.*.token`、`auth.adminPassword`
+  全部明文下发到浏览器。现统一收口 `src/config-secrets.js`：
+  `maskConfig`（出站全改 `********`，未配=空串）· `stripMaskedSecrets`（PATCH 里掩码=没改，
+  剥掉后 deepMerge 保留库存值；清空输入框=空串=真删）· `unmaskField`（探测接口表单留空/掩码
+  = 用已存值）。**新增密钥字段必须同时登记在 `maskConfig` 的路径清单里**，
+  `scripts/test-config-secrets.js` 按 `token|apiKey|adminPassword` 正则自动核对全覆盖，漏了即红。
 - **密码只在创建/重置时出现一次（2026-12-14 用户裁决）**：**不支持查看密码**——库里只留
   `passwordHash`（scrypt），`userOut` 不下发任何明文，`GET /api/users` 也没有密码列。
   新密码只在 `POST /api/users` / 改密响应里回传一次。**创建账号在表单里生成密码**

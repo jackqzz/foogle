@@ -8,6 +8,14 @@ export const abs = (p) => (path.isAbsolute(p) ? p : path.join(ROOT, p));
 const DEFAULTS = {
   host: '127.0.0.1',
   port: 8787,
+  // 首个超管自举（2026-12-14）：库中没有任何系统账号时，用这组凭据建第一个 super。
+  // 只在「空库首启」生效一次——已有账号后改这里不会再改密码（改密走面板/接口）。
+  // 密码明文放 config/settings.json（该文件在 .gitignore 里，不进仓库）；
+  // 留空 = 随机生成 24 位密码并只在启动日志打印一次。
+  auth: {
+    adminEmail: 'admin@foogle.local',
+    adminPassword: ''
+  },
   browserMode: 'sidecar', // sidecar | edge | chrome | chromium | attach | roxy | ads
   // AdsPower 指纹浏览器管理工具：mode=ads 时浏览器进程的创建/指纹/代理全交给它，
   // 我们只 start + connectOverCDP。浏览器跑在 baseUrl 那台主机上（可 LAN 远程）。
