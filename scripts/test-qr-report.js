@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
-const source = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
-const start = source.lastIndexOf('<!doctype html>', source.indexOf('<title>扫码队列'));
-const template = source.slice(start, source.indexOf('</script>`);', start) + 9);
-const html = template.replace('${qrReportHtml}', () => readFileSync(new URL('../src/qr-report.html', import.meta.url), 'utf8'));
+const template = readFileSync(new URL('../src/qr-queue.html', import.meta.url), 'utf8');
+const html = template.replace('<!-- QR_REPORT -->', () => readFileSync(new URL('../src/qr-report.html', import.meta.url), 'utf8'));
+const css = readFileSync(new URL('../public/qr-queue.css', import.meta.url), 'utf8');
+const js = readFileSync(new URL('../public/qr-queue.js', import.meta.url), 'utf8');
 const base = Date.now() - 600_000;
 function session(accountId, status, n, owner = '') {
   const time = base + n * 10000;
@@ -14,7 +14,7 @@ function session(accountId, status, n, owner = '') {
     refreshIdx: 0, createdAt: time, claimedAt: owner ? time + 1 : 0,
     resolvedAt: status === 'pending' ? 0 : time + 1000, via: '', detail: '测试记录 ' + n };
 }
-const sessions = [session('alpha', 'failed', 8, 'Bob'), session('beta', 'confirmed', 7),
+let sessions = [session('alpha', 'failed', 8, 'Bob'), session('beta', 'confirmed', 7),
   session('alpha', 'expired', 6), session('alpha', 'confirmed', 5, 'Alice'),
   session('alpha', 'rejected', 4, 'Bob'), session('alpha', 'aborted', 3),
   session('gamma', 'pending', 2), session('delta', 'failed', 1, '<img src=x>')];
@@ -27,13 +27,21 @@ try {
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/qrc') return route.fulfill({ contentType: 'text/html', body: html });
+    if (url.pathname === '/qr-queue.css') return route.fulfill({ contentType: 'text/css', body: css });
+    if (url.pathname === '/qr-queue.js') return route.fulfill({ contentType: 'text/javascript', body: js });
     if (url.pathname === '/api/qr-queue') return route.fulfill({ json: {
       ok: true, items: [], stats: {}, candidates: [], sessions, serverTime: Date.now()
     } });
     return route.abort();
   });
   await page.goto('http://offline.test/qrc');
-  await page.waitForFunction(() => window.sessList?.length === 8);
+  await page.locator('#done summary').first().waitFor();
+  const refresh = page.getByRole('button', { name: '刷新队列', exact: true });
+  const updateSessions = async (next) => {
+    sessions = next;
+    await refresh.click();
+    await refresh.waitFor();
+  };
   const rows = page.locator('#done details');
   assert.equal(await rows.count(), 4, 'one collapsed row per account');
   assert.equal(await page.locator('#done details[open]').count(), 0);
@@ -52,7 +60,7 @@ try {
   assert.match(await alpha.locator('li').first().innerText(), /Bob/);
   await page.getByRole('button', { name: /曾通过/ }).click();
   assert.equal(await page.locator('#done details:visible').count(), 2);
-  await page.evaluate(() => { sessList = [...sessList, { ...sessList[0], id:'new', createdAt:Date.now(), resolvedAt:Date.now(), status:'confirmed', owner:'Chris' }]; renderDone(); });
+  await updateSessions([...sessions, { ...sessions[0], id: 'new', createdAt: Date.now(), resolvedAt: Date.now(), status: 'confirmed', owner: 'Chris' }]);
   assert.equal(await page.locator('#done details:visible').count(), 2);
   assert.equal(await alpha.locator('li:visible').count(), 6);
   assert.match(await summary.innerText(), /Chris/);
@@ -68,10 +76,7 @@ try {
     assert.ok(await summary.evaluate(e => e.children[6].clientHeight <= 21), 'termination count stays on one line');
     if (process.env.QR_REPORT_PREVIEW) await page.locator('#done').screenshot({path: `${process.env.QR_REPORT_PREVIEW}/report-${width}.png`});
   }
-  await page.evaluate(() => {
-    sessList = [{...sessList[0], status:'unverified', via:'scan_closed'}];
-    renderDone();
-  });
+  await updateSessions([{ ...sessions[0], status: 'unverified', via: 'scan_closed' }]);
   assert.equal(await rows.locator('summary .qr-state').textContent(), '未核实');
   assert.equal(await rows.locator('summary .qr-total').textContent(), '0 / 1');
   assert.equal(await rows.locator('summary .qr-owner').textContent(), '—');
@@ -79,10 +84,10 @@ try {
   assert.equal(await page.locator('#done details:visible').count(),0);
   await page.getByRole('button', {name:/未核实/}).click();
   assert.equal(await page.locator('#done details:visible').count(),1);
-  await page.evaluate(()=>{sessList=[{...sessList[0],status:'verifying',progressAt:Date.now()}]; renderDone();});
+  await updateSessions([{ ...sessions[0], status: 'verifying', progressAt: Date.now() }]);
   await page.getByRole('button',{name:/进行中/}).click();
   assert.equal(await rows.locator('summary .qr-state').textContent(),'解锁中');
-  await page.evaluate(() => { sessList = []; renderDone(); });
+  await updateSessions([]);
   assert.equal(await rows.count(), 0);
   assert.deepEqual(errors, []);
   console.log('QR report passed: grouping, attribution, counts, filters, refresh, escaping, mobile, empty history');

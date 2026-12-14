@@ -92,6 +92,8 @@ class ServiceHost extends EventEmitter {
     this._logBuf = '';
     this._logFd = null;
     this._tail = [];
+    this.sessionCookie = '';
+    this.signingIn = null;
   }
 
   get baseUrl() {
@@ -146,8 +148,36 @@ class ServiceHost extends EventEmitter {
     );
   }
 
+  async ensureAdminSession() {
+    if (this.sessionCookie) return;
+    if (!this.signingIn) {
+      const auth = readSettingsFile(this.appRoot).auth || {};
+      const email = process.env.FOOGLE_ADMIN_EMAIL || auth.adminEmail || 'admin@foogle.local';
+      const password = process.env.FOOGLE_ADMIN_PASSWORD || auth.adminPassword;
+      if (!password) return;
+      this.signingIn = this.sendRequest('POST', '/api/auth/login', { email, password })
+        .then((result) => {
+          if (result.status === 200) this.sessionCookie = result.sessionCookie || '';
+        })
+        .finally(() => { this.signingIn = null; });
+    }
+    await this.signingIn;
+  }
+
   /** 一次 HTTP 请求；返回解析后的 JSON，失败抛错。timeoutMs 省略时按路径自动取 */
-  request(method, pathname, body, timeoutMs) {
+  async request(method, pathname, body, timeoutMs) {
+    const protectedRequest = pathname !== '/api/health' && !pathname.startsWith('/api/auth/');
+    if (protectedRequest) await this.ensureAdminSession();
+    let response = await this.sendRequest(method, pathname, body, timeoutMs);
+    if (protectedRequest && response.status === 401 && this.sessionCookie) {
+      this.sessionCookie = '';
+      await this.ensureAdminSession();
+      response = await this.sendRequest(method, pathname, body, timeoutMs);
+    }
+    return { status: response.status, json: response.json };
+  }
+
+  sendRequest(method, pathname, body, timeoutMs) {
     const effective = resolveTimeout(pathname, timeoutMs);
     return new Promise((resolve, reject) => {
       const payload = body === undefined || body === null ? null : Buffer.from(JSON.stringify(body));
@@ -160,6 +190,7 @@ class ServiceHost extends EventEmitter {
           timeout: effective,
           headers: {
             accept: 'application/json',
+            ...(this.sessionCookie ? { cookie: this.sessionCookie } : {}),
             ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}),
             'x-sc-shutdown': '1'
           }
@@ -169,9 +200,10 @@ class ServiceHost extends EventEmitter {
           res.on('data', (c) => chunks.push(c));
           res.on('end', () => {
             const text = Buffer.concat(chunks).toString('utf8');
+            const sessionCookie = res.headers['set-cookie']?.find(value => value.startsWith('foogle_sid='))?.split(';', 1)[0];
             if (!text) return resolve({ status: res.statusCode, json: null });
             try {
-              resolve({ status: res.statusCode, json: JSON.parse(text) });
+              resolve({ status: res.statusCode, json: JSON.parse(text), sessionCookie });
             } catch {
               resolve({ status: res.statusCode, json: { raw: text } });
             }
@@ -284,10 +316,19 @@ class ServiceHost extends EventEmitter {
   }
 
   /** 订阅 /api/events(SSE) 把服务端日志转成事件 */
-  subscribe() {
+  async subscribe() {
     if (this._logStream) return;
+    try {
+      await this.ensureAdminSession();
+    } catch (error) {
+      this._line(`[desktop] 登录失败: ${error.message}`);
+      return;
+    }
+    if (this._logStream || !this.sessionCookie) return;
     const req = http.request(
-      { host: this.host, port: this.port, path: '/api/events', method: 'GET', headers: { accept: 'text/event-stream' } },
+      { host: this.host, port: this.port, path: '/api/events', method: 'GET', headers: {
+        accept: 'text/event-stream', cookie: this.sessionCookie
+      } },
       (res) => {
         if (res.statusCode !== 200) {
           this._logStream = null;

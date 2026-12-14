@@ -36,12 +36,22 @@ export function maskConfig(cfg = {}) {
       out[section] = { ...out[section], [key]: maskStr(out[section][key]) };
     }
   }
+  // 已升级的 settings.json 仍可能保留旧 HTTP Basic 口令。
+  if (out.auth && typeof out.auth === 'object') delete out.auth.password;
   const targets = cfg.push?.targets;
   if (targets && typeof targets === 'object') {
     out.push = {
       ...cfg.push,
       targets: Object.fromEntries(
-        Object.entries(targets).map(([id, t]) => [id, { ...(t || {}), token: maskStr(t?.token) }])
+        Object.entries(targets).map(([id, t]) => [
+          id,
+          {
+            ...(t || {}),
+            token: maskStr(t?.token),
+            /* password 只在字段已存在时参与掩码——不存在的目标不凭空造 password:'' 叶子 */
+            ...(t && Object.hasOwn(t, 'password') ? { password: maskStr(t.password) } : {})
+          }
+        ])
       )
     };
   }

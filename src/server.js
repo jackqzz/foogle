@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 const qrReportHtml = fs.readFileSync(new URL('./qr-report.html', import.meta.url), 'utf8');
+const qrQueueHtml = fs.readFileSync(new URL('./qr-queue.html', import.meta.url), 'utf8');
 import { config, abs, saveConfig, reloadConfig, ensureRuntimeDirs, bootstrapSettings } from './config.js';
 import { maskConfig, stripMaskedSecrets, unmaskField } from './config-secrets.js';
 import { logger, logs, bus as logBus } from './util/log.js';
@@ -49,6 +50,7 @@ import { fingerprintFor, fingerprintSummary, chromeMajor } from './fingerprint.j
 import { parseProxy, checkProxy, checkProxyGeo, maskProxy } from './proxy.js';
 import { describe as describeTotp, secretFromUri } from './totp.js';
 import { sameGoogleAccount } from './util/gmail.js';
+import { serveWebConsole } from './web-console.js';
 import {
   liveSessions,
   getSession,
@@ -65,6 +67,7 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
+const WEB_DIST = path.join(ROOT, 'web', 'dist');
 
 bootstrapSettings();
 ensureRuntimeDirs();
@@ -128,7 +131,15 @@ f.onsubmit=async(e)=>{
       body:JSON.stringify({email:document.getElementById('email').value.trim(),password:document.getElementById('password').value})});
     const j=await r.json().catch(()=>({}));
     if(!j.ok){err.textContent=j.error||'登录失败';go.disabled=false;return;}
-    location.href=j.redirect||'/';
+    const next=new URLSearchParams(location.search).get('next');
+    let destination=j.redirect||'/';
+    if(next){
+      try {
+        const page=new URL(next,location.origin);
+        if(page.origin===location.origin&&page.pathname!=='/login')destination=page.href;
+      }catch{}
+    }
+    location.assign(destination);
   }catch(ex){err.textContent='网络错误，请重试';go.disabled=false;}
 };
 </script>`;
@@ -202,7 +213,10 @@ function roleOf(acc, all = []) {
   const raw = String(acc.role || '').trim();
   if (acc.parentId && raw !== 'master') return 'child';
   if (raw === 'master') return 'master';
-  if (Array.isArray(all) && all.some((a) => a && a.id !== acc.id && a.parentId === acc.id)) return 'master';
+  const referencedAsParent = all instanceof Set
+    ? all.has(acc.id)
+    : Array.isArray(all) && all.some((a) => a && a.id !== acc.id && a.parentId === acc.id);
+  if (referencedAsParent) return 'master';
   if (ROLE_SET.has(raw)) return raw;
   return 'standalone';
 }
@@ -274,6 +288,88 @@ function countAliveSessions() {
   return alive;
 }
 
+function isRunningQrJob(job) {
+  return job.state === 'running' && ['gcpunlock', 'shellunlock'].includes(job.action);
+}
+
+function qrPhase(account, verifying = false) {
+  const state = account?.agy?.shell?.state;
+  if (state === 'manual_qr') return 'qr-waiting';
+  if (state === 'manual_checking' || state === 'unlocking' || (verifying && state === 'manual_confirmed')) return 'qr-review';
+  return '';
+}
+
+async function prepareBatchPools(accounts, source) {
+  // The runner needs the pool key before dispatch to serialize jobs sharing a window.
+  const ids = accounts.filter(account => account.role !== 'master' && !account.poolContainerId).map(account => account.id);
+  if (!ids.length) return;
+  try {
+    const { assignChildrenToPool } = await import('./pool.js');
+    const results = await assignChildrenToPool(ids);
+    const assigned = results.filter(result => result.ok).length;
+    if (assigned) logger.info(`${source}: ${assigned}/${ids.length} 个未入池子号已预分配池容器`);
+  } catch (error) {
+    logger.warn(`${source}: 池预分配异常（任务继续，ensureSession 还有兜底）: ${String(error?.message || error).slice(0, 100)}`);
+  }
+}
+
+async function overviewSnapshot() {
+  const { total, loggedIn, byStatus } = storeStats();
+  const records = listAccounts();
+  const parents = new Set(records.filter(account => account.parentId && account.parentId !== account.id).map(account => account.parentId));
+  const roles = { master: 0, child: 0, standalone: 0 };
+  const jobs = runner.jobList(Infinity);
+  const verifying = new Set(jobs.filter(isRunningQrJob).map(job => job.accountId));
+  let unassigned = 0;
+  let dead = 0;
+  let waitingQr = 0;
+  let reviewingQr = 0;
+  for (const account of records) {
+    const role = roleOf(account, parents);
+    roles[role]++;
+    if (role !== 'master' && !account.parentId) unassigned++;
+    if (account.status === 'dead' || account.screen?.state === 'dead') dead++;
+    if (role !== 'master') {
+      const phase = qrPhase(account, verifying.has(account.id));
+      if (phase === 'qr-waiting') waitingQr++;
+      if (phase === 'qr-review') reviewingQr++;
+    }
+  }
+  const accounts = { total, masters: roles.master, children: roles.child, standalone: roles.standalone, loggedIn, byStatus, unassigned, dead };
+  const runtime = {
+    ...runner.stats(),
+    manual: jobs.filter(job => job.state === 'running' && job.manual).length,
+    waitingQr,
+    reviewingQr
+  };
+  const browser = { total: liveSessions.size, alive: countAliveSessions() };
+  const { items: _items, ...proxies } = listProxies();
+  const { poolView } = await import('./pool.js');
+  const pools = poolView().reduce((summary, pool) => {
+    summary.total++;
+    summary.occupancy += pool.occupancy;
+    summary.assigned += pool.assigned;
+    summary.capacity += pool.capacity;
+    if (pool.occupancy >= pool.capacity) summary.full++;
+    if (!pool.proxyMasked) summary.withoutProxy++;
+    return summary;
+  }, { total: 0, occupancy: 0, assigned: 0, capacity: 0, full: 0, withoutProxy: 0 });
+
+  const alerts = Object.entries({
+    'manual-jobs': runtime.manual,
+    'waiting-qr': runtime.waitingQr,
+    'reviewing-qr': runtime.reviewingQr,
+    'failed-jobs': runtime.failed,
+    'review-jobs': runtime.review,
+    'failed-proxies': proxies.bad,
+    'full-pools': pools.full,
+    'unproxied-pools': pools.withoutProxy,
+    'stale-sessions': browser.total - browser.alive,
+    'dead-accounts': accounts.dead
+  }).filter(([, count]) => count > 0).map(([code, count]) => ({ code, count }));
+  return { ok: true, generatedAt: Date.now(), accounts, statusLabels: STATUS, runtime, browser, proxies, pools, alerts };
+}
+
 function accountView(acc, { secrets = false, snapshot = null, role: roleOverride = '' } = {}) {
   const fp = fingerprintFor(acc);
   // 判活：liveSessions 里挂着一条记录 ≠ 这个实例还能用。
@@ -286,9 +382,9 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
   const live = Boolean(liveSession && isSessionAlive(liveSession));
   const all = Array.isArray(snapshot) ? snapshot : snapshotAccounts();
   const role = ROLE_SET.has(roleOverride) ? roleOverride : roleOf(acc, all);
-  const parentEmail =
-    acc.parentEmail ||
-    (acc.parentId ? all.find((a) => a && a.id === acc.parentId)?.email || '' : '');
+  const parentEmail = acc.parentId
+    ? all.find((a) => a?.id === acc.parentId)?.email || acc.parentEmail || ''
+    : '';
   const view = {
     id: acc.id,
     email: acc.email,
@@ -340,6 +436,7 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     importedBy: acc.importedBy || '',
     importedAt: Number(acc.importedAt || 0),
     /* 外部使用标记（2026-12-14）：导出交付的号从系统视野抽走——专属「外部」视图才看得到 */
+    deleted: Boolean(acc.deleted),
     external: Boolean(acc.external),
     externalAt: acc.externalAt || 0,
     externalBy: acc.externalBy || '',
@@ -358,6 +455,7 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
           // 反重力：refreshToken 属于密钥——仅 secrets 视图（抽屉详情接口）才下发
           refreshToken: secrets ? acc.agy.refreshToken || '' : Boolean(acc.agy.refreshToken),
           authorizedAt: acc.agy.authorizedAt || 0,
+          unlockedForFamily: agyUnlockedOf(acc),
           state: acc.agy.state || 'unknown',
           detail: acc.agy.detail || '',
           checkedAt: acc.agy.checkedAt || 0,
@@ -446,7 +544,9 @@ const AUTH_PUBLIC = [
   ['GET', /^\/api\/health$/]
 ];
 /** 静态资源匿名可读：登录页要引 CSS；app.js 无密钥（真正数据都在 /api 后面）。 */
-const STATIC_PUBLIC = /^\/(?:style\.css|app\.js|container-workbench\.js|favicon\.ico)$/;
+const STATIC_PUBLIC = /^\/(?:style\.css|app\.js|container-workbench\.js|favicon\.ico|qr-queue\.(?:css|js))$/;
+const QR_QUEUE_PAGE = /^\/(?:qrs|qrc(?:\/[A-Za-z0-9-]+)?)$/;
+const CHANNEL_QR_ACCOUNT = /^\/(?:qr\/([0-9a-f]+)|api\/accounts\/([0-9a-f]+)\/(?:qr\.png|qr-status|qr-claim|qr-release|qr-refresh|qr-resolve|gcpunlock))$/;
 
 function isPublicPath(method, p) {
   if (AUTH_PUBLIC.some(([m, re]) => m === method && re.test(p))) return true;
@@ -460,14 +560,14 @@ function currentUser(req) {
 
 /** 渠道角色可达的路径：扫码台与导入。其余一律挡。 */
 function channelAllowed(method, p) {
-  if (method === 'GET' && (/^\/(?:qrs|qrc(?:\/[^/]+)?|qr\/[^/]+)$/.test(p))) return true;
+  if ((method === 'GET' || method === 'HEAD') && QR_QUEUE_PAGE.test(p)) return true;
+  if (method === 'GET' && /^\/qr\/[^/]+$/.test(p)) return true;
   if (p === '/api/qr-queue' && method === 'GET') return true;
   if (/^\/api\/accounts\/[^/]+\/(?:qr\.png|qr-status|qr-claim|qr-release|qr-refresh|qr-resolve|gcpunlock)$/.test(p)) return true;
   if (p === '/api/accounts/import' && method === 'POST') return true;
   if (p === '/api/auth/me' || p === '/api/auth/logout') return true;
   if (p === '/api/channels/mine' && method === 'GET') return true;
   if (p === '/api/channels/scans' && method === 'GET') return true; // 本渠道扫码按日统计
-  if (/^\/api\/accounts\/[0-9a-f]+$/.test(p) && method === 'GET') return true; // 抽屉详情（只读自己的号）
   return false;
 }
 
@@ -475,7 +575,7 @@ function channelAllowed(method, p) {
  *  渠道页点渠道 ID → /qrs?cid=<渠道账号id>：管理员看到的页面必须与该渠道本人登录后**完全一致**
  *  （同一套作用域规则、同一份数据）。cid 只对超管/管理员生效——渠道角色永远只能看自己，
  *  带了别人的 cid 也无效（防越权）。返回 channel 用户对象或 null。
- *  cid 不存在 / 不是渠道角色 → 返回 null（退回全量，并在响应里标 cidInvalid 供页面提示）。 */
+ *  cid 不存在 / 不是渠道角色 → 返回 null（退回全量，扫码台按响应的 scope 提示）。 */
 function viewAsChannel(req, url) {
   if (!req.user) return null;
   if (req.user.role === 'channel') return req.user;
@@ -491,6 +591,13 @@ function actingUser(req, url) {
   return viewAsChannel(req, url) || req.user;
 }
 
+function channelQrAccountDenied(user, pathname) {
+  const match = pathname.match(CHANNEL_QR_ACCOUNT);
+  if (!match) return false;
+  const account = getAccount(match[1] || match[2]);
+  return Boolean(account && (account.role === 'master' || account.deleted || account.external || !channelUserCanSeeAccount(account, user)));
+}
+
 /** 管理员不能做的写操作（与超级管理员的唯一差别之外的部分在 /api/users 里判定）。 */
 const ADMIN_DENIED = [
   ['POST', /^\/api\/stop-all$/],
@@ -501,6 +608,27 @@ const ADMIN_DENIED = [
  *  2026-12-14 用户裁决：渠道页面先关闭导入功能——置 false 即整块隐藏（按钮 + 粘贴框），
  *  需要恢复时改回 true 重启即可，不用回滚代码。只影响前端入口，接口本身保留。 */
 const QR_IMPORT_ENABLED = false;
+
+function serveQrQueue(res, method) {
+  const nonce = crypto.randomBytes(16).toString('base64');
+  const allowed = "'self' 'nonce-" + nonce + "'";
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-security-policy': "default-src 'self'; script-src " + allowed + '; style-src ' + allowed
+      + "; base-uri 'none'; object-src 'none'; frame-ancestors 'none'",
+    'referrer-policy': 'no-referrer'
+  });
+  if (method === 'HEAD') return res.end();
+  const report = qrReportHtml.replace(/<(style|script)>/g, '<$1 nonce="' + nonce + '">');
+  const importForm = QR_IMPORT_ENABLED ? [
+    '<details class="panel qr-import"><summary>导入账号</summary>',
+    '<form id="qr-import"><label for="qr-import-text">账号文本（邮箱----密码----恢复邮箱----TOTP）</label>',
+    '<textarea id="qr-import-text" rows="5" required></textarea>',
+    '<button type="submit" class="button button-primary">导入</button></form></details>'
+  ].join('') : '';
+  return res.end(qrQueueHtml.replace('<!-- QR_IMPORT -->', importForm).replace('<!-- QR_REPORT -->', report));
+}
 
 /** 配置文件对外视图：所有密钥（auth 口令 / roxy / adspower / sms / push token）
  *  一律以掩码下发，见 src/config-secrets.js#maskConfig。 */
@@ -526,7 +654,7 @@ const server = http.createServer(async (req, res) => {
     if (!isPublicPath(method, p)) {
       if (!req.user) {
         if (isHtmlNav(req)) {
-          res.writeHead(302, { location: '/login', 'cache-control': 'no-store' });
+          res.writeHead(302, { location: '/login?next=' + encodeURIComponent(p + url.search), 'cache-control': 'no-store' });
           res.end();
           return;
         }
@@ -540,6 +668,10 @@ const server = http.createServer(async (req, res) => {
           return;
         }
         return sendJson(res, 403, { ok: false, error: '渠道账号只能访问扫码台' });
+      }
+      const qrChannel = CHANNEL_QR_ACCOUNT.test(p) ? viewAsChannel(req, url) : null;
+      if (qrChannel && channelQrAccountDenied(qrChannel, p)) {
+        return sendJson(res, 403, { ok: false, error: '该账号不属于你的扫码范围' });
       }
       /* 管理员不能停服/关站（运维级操作留给超级管理员） */
       if (req.user.role === 'admin' && ADMIN_DENIED.some(([m, re]) => m === method && re.test(p))) {
@@ -589,16 +721,20 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (serveWebConsole(req, res, p, WEB_DIST)) return;
+    if ((method === 'GET' || method === 'HEAD') && QR_QUEUE_PAGE.test(p)) return serveQrQueue(res, method);
+
     /* ---------------- 静态资源（public 目录下任意文件） ---------------- */
-    if (method === 'GET' && !p.startsWith('/api/')) {
-      const rel = p === '/' ? 'index.html' : decodeURIComponent(p.replace(/^\//, ''));
+    if ((method === 'GET' || method === 'HEAD') && !p.startsWith('/api/')) {
+      const rel = p === '/' ? 'index.html' : decodeURIComponent(p.slice(1));
       const file = path.resolve(PUBLIC, rel);
       if (file.startsWith(PUBLIC + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
         res.writeHead(200, {
           'content-type': MIME[path.extname(file)] || 'application/octet-stream',
           'cache-control': 'no-store'
         });
-        fs.createReadStream(file).pipe(res);
+        if (method === 'HEAD') res.end();
+        else fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
         return;
       }
     }
@@ -664,6 +800,24 @@ const server = http.createServer(async (req, res) => {
       };
       /* 外部使用专属视图：external=1 → 只看标外部的号（扁平列表，不走树） */
       const extOnly = ['1', 'true', 'yes'].includes(String(url.searchParams.get('external') || '').toLowerCase());
+      const deletedOnly = url.searchParams.get('deleted') === '1';
+      if (deletedOnly) {
+        const accounts = listAccounts({ ...filter, includeDeleted: true, includeExternal: true })
+          .filter(account => account.deleted)
+          .map(account => ({
+            id: account.id,
+            email: account.email,
+            role: roleOf(account),
+            label: account.label || '',
+            parentEmail: account.parentEmail || '',
+            status: account.status || '',
+            statusLabel: STATUS[account.status] || account.status || '',
+            external: Boolean(account.external),
+            deleted: true,
+            deletedAt: account.deletedAt || 0
+          }));
+        return sendJson(res, 200, { ok: true, accounts });
+      }
       if (extOnly) filter.onlyExternal = true;
       const treeMode = !extOnly && ['1', 'true', 'yes'].includes(
         String(url.searchParams.get('tree') || '').toLowerCase()
@@ -734,6 +888,13 @@ const server = http.createServer(async (req, res) => {
     if (method === 'POST' && p === '/api/accounts/import') {
       const body = await readBody(req);
       const dryRun = body.dryRun === true || body.dryRun === '1' || body.dryRun === 'true';
+      const afterAction = body.afterAction ?? '';
+      if (afterAction !== '' && afterAction !== 'warmup' && afterAction !== 'login') {
+        return sendJson(res, 400, { ok: false, error: '导入后续动作只能选择预热或登录' });
+      }
+      if (afterAction && !can(req.user, 'console')) {
+        return sendJson(res, 403, { ok: false, error: '该账号没有手动派发导入后续任务的权限' });
+      }
       // 解析 / 校验 / 冲突判定全在 store.js：这里只透传（含 dryRun 选项）
       /* importedBy = 执行导入的登录账号（母号/子号两条路径都记——2026-12-14 用户裁决）。
          dryRun 只算不写，不记导入人。 */
@@ -790,31 +951,6 @@ const server = http.createServer(async (req, res) => {
          容量按活体填充，死号豁免规则保证漏斗收缩后不会虚占窗口。
          childStorage 参数保留兼容但已无意义。 */
       const childStorage = 'pool';
-      /* 自动化·导入流水线（config.autoImport，2026-12-14）：本批新增账号自动入队
-         「登录→授权反重力→解锁GCP」**批次分阶段链**——chain.batch 同批，runner 等
-         整批登录落定才齐推授权、整批授权落定才齐推解锁（撞人工扫码进 /qrc 队列）。
-         只对 action=added 生效——updated 是既有号重导凭据，不打扰；
-         前端手动选过动作的先入队了，这里 submit 撞 DUPLICATE_JOB 自动跳过。 */
-      let autoImportJobs = 0;
-      if (!dryRun && result.added > 0 && config.autoImport?.enabled) {
-        const scope = config.autoImport.scope || 'all';
-        const impBatch = `imp${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
-        for (const i of result.items || []) {
-          if (i.action !== 'added') continue;
-          if (scope === 'children' && i.role !== 'child') continue;
-          const acc = getAccount(idForEmail(i.email));
-          if (!acc) continue;
-          try {
-            runner.submit({
-              accountId: acc.id, action: 'login',
-              params: { chain: { batch: impBatch, steps: ['login', 'agauth', 'gcpunlock'], step: 0 }, auto: true }
-            });
-            autoImportJobs++;
-          } catch { /* 同号已有任务在队——链已由前端选择带着，跳过 */ }
-        }
-        if (autoImportJobs) logger.info(`导入流水线：${autoImportJobs} 个新号自动入队 批次分阶段链 登录→授权→解锁GCP`);
-      }
-      // 导入不筛号：用户自证导入的都是活号；运行中撞人机会被 markScreenFromLogin 判死。
       /* 渠道账号导入的号自动归本人（2026-12-14 用户裁决：导入即归属）。
          只作用于本次新增（action=added）；updated 是存量重导，不抢已有归属。 */
       if (!dryRun && req.user.role === 'channel' && result.added > 0) {
@@ -824,7 +960,52 @@ const server = http.createServer(async (req, res) => {
           if (acc) await bindAccountToChannelUser(acc.id, req.user.id).catch(() => null);
         }
       }
-      return sendJson(res, 200, { ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childStorage, autoImportJobs });
+      let importJobs;
+      let autoImportJobs = 0;
+      let autoImportBatch = '';
+      if (!dryRun && afterAction) {
+        const role = body.mastersOnly === true ? 'master' : body.defaults?.role;
+        const imported = new Map((result.items || []).filter(item => ['added', 'updated'].includes(item.action))
+          .map(item => [idForEmail(item.email), item.role]));
+        const ids = [...imported].filter(([, itemRole]) => !ROLE_SET.has(role) || itemRole === role).map(([id]) => id);
+        const targets = listAccounts({ ids, ...(ROLE_SET.has(role) ? { role } : {}) });
+        importJobs = { action: afterAction, queued: 0, skipped: imported.size - targets.length };
+        await prepareBatchPools(targets, `导入后 ${afterAction}`);
+        for (const account of targets) {
+          try {
+            runner.submit({ accountId: account.id, action: afterAction });
+            importJobs.queued++;
+          } catch (error) {
+            importJobs.skipped++;
+            if (error?.code !== 'DUPLICATE_JOB') logger.warn('导入后续任务未入队：' + error.message);
+          }
+        }
+      } else if (!dryRun && result.added > 0 && config.autoImport?.enabled) {
+        const scope = config.autoImport.scope || 'all';
+        const batch = `imp${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
+        for (const item of result.items || []) {
+          if (item.action !== 'added' || (scope === 'children' && item.role !== 'child')) continue;
+          const account = getAccount(idForEmail(item.email));
+          if (!account) continue;
+          try {
+            runner.submit({
+              accountId: account.id, action: 'login',
+              params: { chain: { batch, steps: ['login', 'agauth', 'gcpunlock'], step: 0 }, auto: true }
+            });
+            autoImportJobs++;
+          } catch (error) {
+            if (error?.code !== 'DUPLICATE_JOB') logger.warn('导入流水线任务未入队：' + error.message);
+          }
+        }
+        if (autoImportJobs) {
+          autoImportBatch = batch;
+          logger.info('导入流水线：' + autoImportJobs + ' 个新号自动入队');
+        }
+      }
+      return sendJson(res, 200, {
+        ok: true, ...normalizeImportResult(result, dryRun), proxyAssign, childStorage, autoImportJobs,
+        ...(autoImportBatch ? { autoImportBatch } : {}), ...(importJobs ? { importJobs } : {})
+      });
     }
 
     /* ---------------- 补充子号资料（家庭成员 → 纳管子号） ----------------
@@ -1040,6 +1221,7 @@ const server = http.createServer(async (req, res) => {
          缺省仍走 removeAccounts 真删（记录+代理+会话全清） */
       if (body.soft === true || body.soft === '1' || body.soft === 'true') {
         const r = await softRemoveAccounts(ids);
+        runner.cancelArchivedJobs(ids);
         return sendJson(res, 200, { ok: true, removed: r.removed, soft: true });
       }
       const envs = await purgeEnvsBeforeDelete(ids);
@@ -1063,6 +1245,7 @@ const server = http.createServer(async (req, res) => {
       if (!ids.length) return sendJson(res, 400, { ok: false, error: 'ids 为空' });
       const on = body.on !== false;
       const r = await markAccountsExternal(ids, { on, by: String(body.by || 'manual') });
+      if (on) runner.cancelArchivedJobs(ids);
       runner.emit('accounts', listAccounts());
       logger.info(`${on ? '标记外部使用' : '移出外部标记'}：${r.marked} 个账号`);
       return sendJson(res, 200, { ok: true, ...r });
@@ -1243,11 +1426,13 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: "role 只能是 'master' | 'child' | 'standalone'" });
       }
       let parentId = '';
+      let parentEmail = '';
       if (set.parentEmail) {
         const pe = String(set.parentEmail).trim().toLowerCase();
         const parent = listAccounts().find((x) => String(x.email || '').toLowerCase() === pe);
         if (!parent) return sendJson(res, 400, { ok: false, error: `找不到母号 ${pe}` });
         parentId = parent.id;
+        parentEmail = parent.email;
       }
       const errors = [];
       const preview = [];
@@ -1262,7 +1447,7 @@ const server = http.createServer(async (req, res) => {
         for (const k of ['role', 'groupKey', 'label', 'timezone', 'locale']) {
           if (k in set) patch[k] = set[k];
         }
-        if ('parentEmail' in set) patch.parentId = parentId;
+        if ('parentEmail' in set) Object.assign(patch, { parentId, parentEmail });
         /* 不关联子号合法（2026-12-07 用户裁决）：role=child 无母号不再报错 */
 
         if (roleIn === 'master' || roleIn === 'standalone') {
@@ -1460,6 +1645,8 @@ const server = http.createServer(async (req, res) => {
           channelUserId: accRow?.channelUserId || ''
         });
       };
+      const qrJobs = runner.jobList(500).filter(job => ['gcpunlock', 'shellunlock'].includes(job.action));
+      const verifyingIds = new Set(qrJobs.filter(job => job.state === 'running').map(job => job.accountId));
       for (const e of runner.qrQueueList()) pushItem(e.accountId, e.at, e.email, e.shell);
       for (const a of accounts) {
         const sh = a.agy?.shell || {};
@@ -1468,13 +1655,14 @@ const server = http.createServer(async (req, res) => {
              补一条让 claim/resolve 端点有账可认（幂等，有则不动） */
           await qrSessionEnsure(a).catch(() => {});
           pushItem(a.id, sh.checkedAt || 0, a.email, sh);
+        } else if (sh.state === 'manual_confirmed' && verifyingIds.has(a.id)) {
+          pushItem(a.id, sh.checkedAt || 0, a.email, sh);
         }
       }
       items.sort((a, b) => a.at - b.at);
       /* 待解锁候选：有 RT、未解锁、未死号、不在扫码队列的号——扫码台页面直接拉起。 */
       const busyIds = new Set(
-        runner.jobList(500)
-          .filter((j) => ['queued', 'running'].includes(j.state) && ['gcpunlock', 'shellunlock'].includes(j.action))
+        qrJobs.filter((j) => ['queued', 'running'].includes(j.state))
           .map((j) => j.accountId)
       );
       const candidates = [];
@@ -1533,11 +1721,7 @@ const server = http.createServer(async (req, res) => {
     if (mQrClaim && method === 'POST') {
       const acc = getAccount(mQrClaim[1]);
       if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
-      /* cid 视图下按该渠道的身份与可见性判定（管理员代看/代操作，与渠道本人完全一致） */
       const actor = actingUser(req, url);
-      if (!channelUserCanSeeAccount(acc, actor.role === 'channel' ? actor : null)) {
-        return sendJson(res, 403, { ok: false, error: '该账号不属于你' });
-      }
       if ((acc.agy?.shell?.state || '') !== 'manual_qr') {
         return sendJson(res, 409, { ok: false, error: '当前不在待扫码状态' });
       }
@@ -1573,338 +1757,14 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
-    /* 扫码台：聚合全部待扫码 QR 的队列页。轮询 /api/qr-queue，卡片内可确认/换新/终止。
-       /qrc 为别名。2026-12-14 改制：身份/渠道并入登录账号，页面不再有身份徽章切换，
-       作用域由服务端按登录账号决定（/qrc 与 /qrs 等价）。 */
-    if (method === 'GET' && (p === '/qrs' || p === '/qrc' || /^\/qrc(\/[A-Za-z0-9]+)?$/.test(p))) {
-      const me = req.user;
-      const meJson = JSON.stringify({ id: me.id, email: me.email, role: me.role, roleLabel: ROLE_LABEL[me.role] || me.role }).replace(/</g, '\\u003c');
-      /* cid 视图（2026-12-14 用户裁决）：超管/管理员用 ?cid=<渠道账号id> 打开
-         「该渠道本人登录后看到的页面」。页面按这个身份渲染并透传 cid 给所有 API。 */
-      const cidView = me.role === 'channel' ? '' : String(new URL(req.url, 'http://x').searchParams.get('cid') || '').trim();
-      const cidUser = cidView ? getUser(cidView) : null;
-      const cidOk = Boolean(cidUser && cidUser.role === 'channel');
-      const cidJson = JSON.stringify(cidOk ? cidView : '').replace(/</g, '\\u003c');
-      const cidEmailJson = JSON.stringify(cidOk ? cidUser.email || '' : '').replace(/</g, '\\u003c');
-      const cidBadJson = JSON.stringify(Boolean(cidView) && !cidOk).replace(/</g, '\\u003c');
-      const backLink = can(me, 'console')
-        ? '<a href="/" style="margin-left:auto;color:#58a6ff;font-size:13px;text-decoration:none">← 返回控制台</a>'
-        : '<a href="/api/auth/logout" id="logout" style="margin-left:auto;color:#8b949e;font-size:13px;text-decoration:none">退出登录</a>';
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      return res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>扫码队列 · foogle</title>
-<body style="margin:0;background:#0d1117;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">
-<div style="max-width:1440px;margin:0 auto;padding:20px">
-<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-<h2 style="margin:0;font-size:20px">📱 待扫码队列</h2>
-<span id="scope" style="display:none;padding:2px 10px;border-radius:11px;font-size:12px;background:rgba(88,166,255,.14);color:#58a6ff;border:1px solid rgba(88,166,255,.4)"></span>
-<span id="cnt" style="color:#8b949e;font-size:13px"></span>
-<button onclick="poll()" style="padding:4px 12px;border:1px solid #30363d;background:transparent;color:#8b949e;border-radius:6px;cursor:pointer;font-size:12px">↻ 刷新</button>
-${QR_IMPORT_ENABLED ? '<button id="impBtn" onclick="openImport()" style="padding:4px 12px;border:1px solid rgba(88,166,255,.4);background:rgba(88,166,255,.12);color:#58a6ff;border-radius:6px;cursor:pointer;font-size:12px">＋ 导入账号</button>' : ''}
-<span id="who" style="display:flex;gap:6px;align-items:center"></span>
-${backLink}
-</div>
-${QR_IMPORT_ENABLED ? `<!-- 导入账号（渠道角色唯一的控制台动作：导入即归本渠道） -->
-<div id="impBox" style="display:none;margin-top:14px;background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px">
-  <div style="font-size:13px;color:#8b949e;margin-bottom:8px">每行一个账号，格式：<code style="color:#e6edf3">email----password----recovery----totp</code>（后三段可空）。导入的账号自动归到你名下。</div>
-  <textarea id="impText" spellcheck="false" style="width:100%;min-height:120px;box-sizing:border-box;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:10px;font-family:ui-monospace,monospace;font-size:12.5px" placeholder="user1@gmail.com----pass----null----JBSWY3DPEHPK3PXP"></textarea>
-  <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
-    <button onclick="submitImport(this)" style="padding:7px 16px;border:1px solid rgba(63,185,80,.45);background:rgba(63,185,80,.14);color:#3fb950;border-radius:6px;cursor:pointer;font-size:12.5px;font-weight:600">导入</button>
-    <button onclick="document.getElementById('impBox').style.display='none'" style="padding:7px 14px;border:1px solid #30363d;background:transparent;color:#8b949e;border-radius:6px;cursor:pointer;font-size:12.5px">取消</button>
-    <span id="impMsg" style="font-size:12.5px;color:#8b949e"></span>
-  </div>
-</div>` : ''}
-<div id="empty" style="display:none;color:#8b949e;padding:48px 0;text-align:center">暂无待扫码的 QR —— 点「↻ 刷新」查看最新队列</div>
-<div id="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-top:16px"></div>
-${qrReportHtml}
-<div style="display:flex;align-items:center;gap:12px;margin-top:34px;border-top:1px solid #21262d;padding-top:18px">
-<h3 style="margin:0;font-size:15px;color:#8b949e">待解锁账号 <span id="acnt" style="font-weight:400"></span></h3>
-<button id="unlockAllBtn" onclick="unlockAll(this)" style="margin-left:auto;padding:6px 14px;border:1px solid rgba(88,166,255,.4);background:rgba(88,166,255,.12);color:#58a6ff;border-radius:6px;cursor:pointer;font-size:12px">⚡ 全部解锁</button>
-</div>
-<div id="accs" style="margin-top:10px"></div>
-</div>
-<style>@keyframes qspin{to{transform:rotate(360deg)}}</style>
-<script>
-var focus=new URLSearchParams(location.search).get('focus')||location.hash.slice(1);
-var serverNow=0,localAt=0;
-/* 当前登录账号（2026-12-14 用户裁决：身份/渠道并入账号体系，owner 一律取服务端会话，
-   页面不再有身份徽章可切换，也不读写 localStorage.foogle_qr_owner）。 */
-var ME=${meJson};
-/* cid 视图（2026-12-14 用户裁决）：管理员点渠道 ID 打开的就是「该渠道本人看到的页面」。
-   CID 非空时页面按该渠道身份渲染（徽章/作用域/计数），且所有 API 请求都带上 ?cid=——
-   服务端据此按渠道作用域取数、代该渠道记账。 */
-var CID=${cidJson}, CID_EMAIL=${cidEmailJson}, CID_BAD=${cidBadJson};
-var owner=CID||ME.id;
-var statsMap={};
-function chLabel(){return CID?CID_EMAIL:ME.email;}
-function withCid(u){if(!CID)return u;return u+(u.indexOf('?')<0?'?':'&')+'cid='+encodeURIComponent(CID);}
-function renderOwner(){
-  var w=document.getElementById('who');if(!w)return;w.innerHTML='';
-  var n=Number(statsMap[owner]||0);
-  var badge=CID?'渠道':(ME.role==='channel'?'渠道':(ME.role==='super'?'超级管理员':'管理员'));
-  var name=CID?CID_EMAIL:ME.email;
-  w.appendChild(h('span','padding:2px 12px;border-radius:11px;font-size:12px;border:1px solid #58a6ff;color:#58a6ff;background:rgba(88,166,255,.12)',name+' · '+badge+(n>0?' <b style="font-weight:700">'+n+'</b>':'')));
-}
-function scopeOf(){return CID||(ME.role==='channel'?ME.id:'');}
-if(ME.role==='channel'){
-  var lk=document.getElementById('logout');if(lk)lk.onclick=function(e){e.preventDefault();fetch('/api/auth/logout',{method:'POST'}).then(function(){location.href='/login';});};
-}
-var mine=new Set(); /* 我认领中的 accountId：静默续租防 lease 过期 */
-function h(t,s,x){var e=document.createElement(t);if(s)e.style.cssText=s;if(x!=null)e.innerHTML=x;return e;}
-${QR_IMPORT_ENABLED ? `/* 导入账号（2026-12-14 用户裁决：渠道角色只有扫码 + 导入两项权限）。
-   导入成功后服务端按登录账号自动归属，这里只负责提交与反馈。
-   QR_IMPORT_ENABLED=false 时按钮、粘贴框与本段一起不渲染（入口整体关闭）。 */
-function openImport(){
-  var box=document.getElementById('impBox');
-  box.style.display=box.style.display==='none'?'block':'none';
-  if(box.style.display==='block')document.getElementById('impText').focus();
-}
-function submitImport(btn){
-  var ta=document.getElementById('impText'),msg=document.getElementById('impMsg');
-  var text=(ta.value||'').trim();
-  if(!text){msg.style.color='#d29922';msg.textContent='先粘贴账号文本';return;}
-  btn.disabled=true;msg.style.color='#8b949e';msg.textContent='导入中…';
-  fetch('/api/accounts/import',{method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({text,defaults:{role:'standalone'},mastersOnly:false})})
-    .then(function(r){return r.json();})
-    .then(function(j){
-      btn.disabled=false;
-      if(!j.ok){msg.style.color='#f85149';msg.textContent='导入失败：'+(j.error||'未知错误');return;}
-      msg.style.color='#3fb950';
-      msg.textContent='已导入 '+j.added+' 个'+(j.updated?('，更新 '+j.updated+' 个'):'')+(j.skipped?('，跳过 '+j.skipped+' 个'):'');
-      if(j.added>0){ta.value='';poll();}
-    })
-    .catch(function(){btn.disabled=false;msg.style.color='#f85149';msg.textContent='网络错误';});
-}` : ''}
-function act(id,kind,btn){
-  btn.disabled=true;
-  fetch(withCid('/api/accounts/'+id+(kind==='refresh'?'/qr-refresh':'/qr-resolve')),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(kind==='refresh'?{}:{action:kind})})
-    .then(function(r){return r.json();})
-    .then(function(j){if(!j.ok){btn.disabled=false;alert(j.error||'操作失败');}poll();})
-    .catch(function(){btn.disabled=false;});
-}
-function claim(id,btn){
-  btn.disabled=true;
-  fetch(withCid('/api/accounts/'+id+'/qr-claim'),{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
-    .then(function(r){return r.json();})
-    .then(function(j){if(!j.ok)alert(j.error||'已被认领');poll();})
-    .catch(function(){btn.disabled=false;});
-}
-function release(id,btn){
-  btn.disabled=true;
-  fetch(withCid('/api/accounts/'+id+'/qr-release'),{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
-    .then(function(){mine.delete(id);poll();})
-    .catch(function(){btn.disabled=false;});
-}
-function mkBtn(t,s,fn){var b=h('button','padding:6px 12px;border-radius:6px;cursor:pointer;font-size:12px;'+s,t);b.onclick=function(){fn(b);};return b;}
-function card(it){
-  var c=h('div','background:#161b22;border:1px solid '+(it.id===focus?'#58a6ff':'#30363d')+';border-radius:10px;padding:14px'+(it.id===focus?';box-shadow:0 0 0 1px #58a6ff':''));
-  var top=h('div','display:flex;align-items:baseline;gap:8px;min-width:0');
-  var em=h('a','color:#e6edf3;font-size:14px;font-weight:600;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap',it.email||it.id);
-  em.href='/qr/'+it.id;em.target='_blank';em.title='打开详情页';
-  top.appendChild(em);
-  top.appendChild(h('span','color:#8b949e;font-size:11px;margin-left:auto;white-space:nowrap','换新 '+it.refresh+'/'+it.refreshLimit));
-  c.appendChild(top);
-  var box=h('div','margin-top:10px;display:flex;justify-content:center;align-items:center;min-height:120px');
-  if(it.state==='unlocking'){
-    box.appendChild(h('div','color:#d29922;font-size:13px;text-align:center;padding:30px 0','🔓 解锁中…<br><span style="font-size:11px">验证页正在完成解锁，请等待跳转</span>'));
-  }else if(it.state==='manual_checking'){
-    /* 复核中保留 mine——lease 继续静默续租（失败回 manual_qr 时认领不丢） */
-    box.appendChild(h('div','color:#8b949e;font-size:13px;text-align:center;padding:30px 0','⏳ 正在核实扫码结果…<br><span style="font-size:11px">'+(it.detail||'等待验证结果')+'</span>'));
-  }else if(it.claimedByMe&&it.hasQr&&it.mtime){
-    mine.add(it.id);
-    var img=h('img','width:220px;image-rendering:pixelated;background:#fff;padding:8px;border-radius:8px');
-    img.src='/api/accounts/'+it.id+'/qr.png?t='+it.mtime;
-    box.appendChild(img);
-  }else if(it.claimed){
-    mine.delete(it.id);
-    box.appendChild(h('div','color:#8b949e;font-size:13px;text-align:center;padding:30px 0','🔒 '+(it.claimedBy||'其他操作者')+' 认领中<br><span style="font-size:11px">（'+Math.round((it.claimAgoMs||0)/1000)+'s 前）</span>'));
-  }else if(it.hasQr&&it.mtime){
-    mine.delete(it.id);
-    box.appendChild(mkBtn('点击认领显示二维码','border:1px dashed rgba(88,166,255,.5);background:rgba(88,166,255,.08);color:#58a6ff;padding:26px 18px',function(b){claim(it.id,b);}));
-  }else{
-    box.appendChild(h('div','width:44px;height:44px;border:4px solid #30363d;border-top-color:#58a6ff;border-radius:50%;animation:qspin .9s linear infinite'));
-  }
-  c.appendChild(box);
-  /* 无倒计时（2026-12-12 取消自动换新）：只显示静态状态文案；detail 带信号来源 */
-  var cd=h('div','margin-top:8px;text-align:center;font-size:12px;color:#8b949e');
-  cd.textContent=it.state==='unlocking'?'解锁中…':(it.state==='manual_checking'?'系统复核中…':(it.refreshRequested?'换新中…':(it.hasQr?'等待扫码':'生成中…')));
-  if(it.detail)cd.title=it.detail;
-  c.appendChild(cd);
-  /* 码龄>5min 过期提醒：Google QR 长挂基本已失效，用户扫不上往往不知道原因（2026-12-14 裁决） */
-  var qrAge=(serverNow?serverNow+(Date.now()-localAt):Date.now())-(it.mtime||0);
-  if(it.state==='manual_qr'&&it.hasQr&&it.mtime&&qrAge>5*60*1000){
-    c.appendChild(h('div','margin-top:6px;text-align:center;font-size:12px;color:#d29922','⚠ 这张码已生成超过 5 分钟，大概率已过期——扫不上请点「换一张」'));
-  }
-  /* 确认无效回炉提示：点了「已扫完」但 10s 内没捕到解锁跳转——detail 写明码过期嫌疑 */
-  if(it.state==='manual_qr'&&it.hasQr&&/过期|未检测/.test(it.detail||'')){
-    c.appendChild(h('div','margin-top:6px;text-align:center;font-size:12px;color:#d29922','⚠ '+String(it.detail).slice(0,90)));
-  }
-  /* 账号级解锁态：扫码「过门」≠ 解锁完成——API 探测仍要求验证时 Google 会再发码。
-       把这句话写在卡上，「通过了还挂码」就不读成矛盾 */
-  if(it.unlockState&&it.unlockState!=='unlocked'){
-    var umap={eligible:'未解锁',verify:'待验证',ineligible:'不可解锁'};
-    c.appendChild(h('div','margin-top:4px;text-align:center;font-size:11px;color:#6e7681','账号解锁态：'+(umap[it.unlockState]||it.unlockState)+(it.reqErr?' · '+it.reqErr:'')));
-  }
-  var lnk=h('div','margin-top:4px;text-align:center;font-size:11px;min-height:14px');
-  if(it.claimedByMe&&it.qrUrl){var a=h('a','color:#58a6ff;text-decoration:none','扫不出？点验证链接 →');a.href=it.qrUrl;a.target='_blank';lnk.appendChild(a);}
-  c.appendChild(lnk);
-  var btns=h('div','display:flex;gap:8px;justify-content:center;margin-top:10px');
-  if(it.claimedByMe&&it.state==='manual_qr'){
-    btns.appendChild(mkBtn('✓ 已扫完','border:1px solid rgba(63,185,80,.45);background:rgba(63,185,80,.14);color:#3fb950',function(b){act(it.id,'done',b);}));
-    btns.appendChild(mkBtn('↻ 换一张','border:1px solid rgba(88,166,255,.4);background:rgba(88,166,255,.12);color:#58a6ff',function(b){act(it.id,'refresh',b);}));
-    btns.appendChild(mkBtn('✗ 终止','border:1px solid rgba(248,81,73,.35);background:transparent;color:#f85149',function(b){act(it.id,'fail',b);}));
-    btns.appendChild(mkBtn('释放','border:1px solid #30363d;background:transparent;color:#8b949e',function(b){release(it.id,b);}));
-  }
-  c.appendChild(btns);
-  /* 码级时间线（ScanSession）：本账号每张码 产码→认领→复核→判决 一条线 */
-  var mine2=sessList.filter(function(s){return s.accountId===it.id;}).slice(0,4);
-  if(mine2.length){
-    var tl=h('div','margin-top:10px;border-top:1px dashed #21262d;padding-top:8px');
-    mine2.forEach(function(s){
-      var m=smarks[s.status]||smarks.pending;
-      var row=h('div','font-size:11px;color:#8b949e;padding:1px 0;display:flex;gap:6px;align-items:baseline');
-      row.appendChild(h('span','color:'+m[1]+';min-width:12px',m[0]));
-      row.appendChild(h('span','','第'+(Number(s.refreshIdx)+1)+'码'));
-      row.appendChild(h('span','color:'+m[1],m[2]));
-      if(s.owner)row.appendChild(h('span','color:#58a6ff',s.owner));
-      if(s.detail)row.appendChild(h('span','color:#6e7681;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px',s.detail));
-      var tail=[];if(s.via)tail.push(vias[s.via]||s.via);tail.push(fmtAgo(s.resolvedAt||s.claimedAt||s.createdAt));
-      row.appendChild(h('span','margin-left:auto;color:#6e7681;white-space:nowrap',tail.join(' · ')));
-      tl.appendChild(row);
-    });
-    c.appendChild(tl);
-  }
-  return c;
-}
-function stateChip(a){
-  var s=a.shellState||a.unlock||'';
-  var map={qr_failed:'QR未完成',probe_failed:'复核失败',verify:'待验证',manual_qr:'扫码中',manual_checking:'复核中',unlocking:'解锁中',manual_confirmed:'待复核',bound_phone:'绑原手机',eligible:'未解锁',ineligible:'不可解锁',disabled:'已禁用',clean:'干净'};
-  return s==='qr_unverified'?'结果未核实':map[s]||s||'未探测';
-}
-function unlock(id,btn){
-  btn.disabled=true;
-  fetch(withCid('/api/accounts/'+id+'/gcpunlock'),{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
-    .then(function(r){return r.json();})
-    .then(function(j){if(!j.ok){btn.disabled=false;alert(j.error||'提交失败');}poll();})
-    .catch(function(){btn.disabled=false;});
-}
-var candList=[];
-function unlockAll(btn){
-  /* 不走 /api/batch——那个端点能发任意 action，在公网白名单面内太宽；
-     循环调单号 gcpunlock（白名单内）效果等价且暴露面最小。 */
-  var ids=candList.filter(function(a){return !a.busy&&a.authorized;}).map(function(a){return a.id;});
-  if(!ids.length)return;
-  btn.disabled=true;
-  Promise.all(ids.map(function(id){
-    return fetch(withCid('/api/accounts/'+id+'/gcpunlock'),{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(r){return r.json();}).catch(function(){return null;});
-  })).then(function(rs){
-    var ok=rs.filter(function(j){return j&&j.ok;}).length;
-    if(ok<ids.length)alert('已提交 '+ok+'/'+ids.length+'（其余提交失败）');
-    poll();
-  });
-}
-function accRow(a){
-  var r=h('div','display:flex;align-items:center;gap:10px;padding:8px 12px;background:#161b22;border:1px solid #21262d;border-radius:8px;margin-bottom:6px');
-  var em=h('span','color:#e6edf3;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0',a.email);
-  r.appendChild(em);
-  r.appendChild(h('span','color:#8b949e;font-size:11px;white-space:nowrap',stateChip(a)));
-  if(a.probeError)r.appendChild(h('span','color:#6e7681;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:320px',a.probeError));
-  var b=mkBtn(a.busy?'执行中…':(a.authorized?'解锁GCP':'未授权'),'margin-left:auto;border:1px solid '+(a.busy||!a.authorized?'#30363d':'rgba(63,185,80,.45)')+';background:'+(a.busy||!a.authorized?'transparent':'rgba(63,185,80,.14)')+';color:'+(a.busy||!a.authorized?'#8b949e':'#3fb950'),function(x){unlock(a.id,x);});
-  if(a.busy||!a.authorized)b.disabled=true;
-  r.appendChild(b);
-  return r;
-}
-function renderAccs(list){
-  candList=list;
-  var w=document.getElementById('accs');w.innerHTML='';
-  document.getElementById('acnt').textContent=list.length?('（'+list.length+'）'):'（无）';
-  var all=document.getElementById('unlockAllBtn');
-  all.style.display=list.length?'block':'none';
-  all.disabled=!list.some(function(a){return !a.busy&&a.authorized;});
-  list.forEach(function(a){w.appendChild(accRow(a));});
-}
-var sessList=[];
-var smarks={pending:['◌','#8b949e','待扫'],claimed:['✋','#58a6ff','认领'],verifying:['⏳','#d29922','复核'],confirmed:['✓','#3fb950','通过'],unverified:['?','#d29922','未核实'],rejected:['↻','#d29922','判负'],aborted:['⊘','#f85149','终止'],failed:['✗','#f85149','失败'],expired:['⌛','#6e7681','过期']};
-var vias={manual_checking:'人工确认',scan_unlocking:'解锁进度',scan_closed:'验证页关闭',scan_nav:'验证页跳转',manual:'人工'};
-function render(items,sessions){
-  sessList=sessions||[];
-  var g=document.getElementById('grid');g.innerHTML='';
-  document.getElementById('cnt').textContent=items.length?('共 '+items.length+' 个'):'队列为空';
-  document.getElementById('empty').style.display=items.length?'none':'block';
-  items.forEach(function(it){g.appendChild(card(it));});
-}
-/* 渠道视图标识：渠道账号的页面在标题旁写明「只看本渠道账号」。 */
-function renderScope(d){
-  var elx=document.getElementById('scope');
-  if(!elx)return;
-  var sc=(d&&d.scope)||'';
-  if(!sc){
-    /* 无效 cid（账号不存在/不是渠道）：明确说出来，别静默显示成全量 */
-    if(CID_BAD){elx.style.display='inline-block';elx.textContent='渠道不存在，已显示全部';elx.title='URL 里的 cid 不是有效的渠道账号';return;}
-    elx.style.display='none';elx.textContent='';return;
-  }
-  elx.style.display='inline-block';
-  elx.textContent=(d&&d.viewAs)?('渠道视图：'+CID_EMAIL):'本渠道视图';
-  elx.title='只显示本渠道的扫码记录与待解锁账号（未绑定账号也可见，谁先操作归谁）';
-  /* 管理员代看时给一条回到全量的路（渠道本人不需要） */
-  if(d&&d.viewAs&&!document.getElementById('scopeAll')){
-    var a=document.createElement('a');
-    a.id='scopeAll';a.href='/qrs';a.textContent='看全部渠道 →';
-    a.style.cssText='font-size:12px;color:#58a6ff;text-decoration:none;margin-left:2px';
-    elx.parentNode.insertBefore(a,elx.nextSibling);
-  }
-}
-function fmtAgo(ts){
-  var s=Math.max(0,Math.round((Date.now()-Number(ts||0))/1000));
-  return s<60?s+'s 前':(s<3600?Math.floor(s/60)+'m 前':Math.floor(s/3600)+'h 前');
-}
-function renderDone(){
-  renderQrReport(sessList);
-}
-/* 认领静默续租（2026-12-12 改为纯手动刷新后唯一保留的后台请求）：
-   只续 lease 不动界面——防止扫码耗时超过 120s 认领被别人捡走。 */
-var lastRenew=0;
-function renewMine(){
-  if(Date.now()-lastRenew<30000)return;
-  lastRenew=Date.now();
-  mine.forEach(function(id){
-    fetch(withCid('/api/accounts/'+id+'/qr-claim'),{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(function(){});
-  });
-}
-/* 周期刷新（2026-12-14 v2 用户裁决）：基线 15s 一刷保持队列/明细/候选新鲜；
-   转发态加速=任一卡片在换新中/复核中/生成中时 2.5s 跟刷（~120s 窗），落定回落 15s；
-   后台标签页跳过请求，手动「↻ 刷新」仍可用。 */
-var transTimer=null,transUntil=0,IDLE_MS=15000;
-function transientOn(it){return it.refreshRequested||it.state==='manual_checking'||it.state==='unlocking'||(it.state==='manual_qr'&&!it.hasQr);}
-function schedule(ms){if(transTimer)clearTimeout(transTimer);transTimer=setTimeout(function(){transTimer=null;poll();},ms);}
-function poll(){
-  if(document.hidden){schedule(IDLE_MS);return;}
-  fetch(withCid('/api/qr-queue'),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
-    if(d.ok){
-      serverNow=d.serverTime;localAt=Date.now();statsMap=d.stats||{};renderOwner();renderScope(d);render(d.items||[],d.sessions||[]);renderDone();renderAccs(d.candidates||[]);renewMine();
-      if((d.items||[]).some(transientOn)){
-        if(!transUntil)transUntil=Date.now()+120000;
-        if(Date.now()<transUntil){schedule(2500);return;}
-      }
-      transUntil=0;
-    }
-    schedule(IDLE_MS);
-  }).catch(function(){schedule(IDLE_MS);});
-}
-renderOwner();setInterval(renewMine,30000);poll();
-</script>`);
-    }
-
     /* QR 查看页：独立 URL；列表只给链接。2026-12-12 改版：无倒计时无自动换新，
        手动「换一张」+ 手动刷新；扫码成功靠挑战页状态（unlocking/跳页）自动复核。 */
     const mQrView = p.match(/^\/qr\/([0-9a-f]+)$/);
     if (mQrView && method === 'GET') {
       const acc = getAccount(mQrView[1]);
       /* 单码页也支持 cid（管理员从渠道视图点进某张码时，动作仍记在该渠道名下） */
-      const viewCid = req.user.role === 'channel' ? '' : String(new URL(req.url, 'http://x').searchParams.get('cid') || '').trim();
-      const viewCidUser = viewCid ? getUser(viewCid) : null;
-      const cidQ = viewCidUser && viewCidUser.role === 'channel' ? `?cid=${encodeURIComponent(viewCid)}` : '';
+      const channel = req.user.role === 'channel' ? null : viewAsChannel(req, url);
+      const cidQ = channel ? `?cid=${encodeURIComponent(channel.id)}` : '';
       if (!acc) {
         res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
         return res.end('<meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:60px">账号不存在</body>');
@@ -1967,7 +1827,7 @@ function applyState(st){
   /* 认领状态机：mine=我持有。claimedByMe→显示图+操作；他人认领→锁提示；
      未认领→「点击认领」按钮（默认不显示二维码）。 */
   mine=Boolean(st.claimedByMe);
-  var cb=el('claimBox'); cb.innerHTML=''; cb.style.display='none';
+  var cb=el('claimBox'); cb.replaceChildren(); cb.style.display='none';
   var showImg=shellState==='manual_qr' && st.hasQr && st.mtime && mine;
   if(showImg && st.mtime!==mtime || (showImg && !el('qr').src)){
     mtime=st.mtime;
@@ -1977,7 +1837,10 @@ function applyState(st){
   if(shellState==='manual_qr' && st.hasQr && !mine){
     cb.style.display='block';
     if(st.claimed){
-      cb.innerHTML='<span style="color:#8b949e;font-size:13px">🔒 已被其他操作者认领'+(st.claimedBy?'（'+String(st.claimedBy).slice(0,12)+'）':'')+'</span>';
+      var claimLabel=document.createElement('span');
+      claimLabel.style.cssText='color:#8b949e;font-size:13px';
+      claimLabel.textContent='🔒 已被其他操作者认领'+(st.claimedBy?'（'+String(st.claimedBy).slice(0,12)+'）':'');
+      cb.appendChild(claimLabel);
     }else{
       var b=document.createElement('button');
       b.textContent='点击认领显示二维码';
@@ -2177,7 +2040,7 @@ setInterval(renewMine,30000); poll();
     /* QR 截图端点（2026-12-10 人工扫码模式）：shellunlock 保鲜循环产物 */
     const mQr = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr\.png$/);
     if (mQr && method === 'GET') {
-      const fs = await import('node:fs');
+      if (!getAccount(mQr[1])) return sendJson(res, 404, { ok: false, error: '账号不存在' });
       const qrFile = `${process.cwd()}/data/qr/${mQr[1]}.png`;
       if (!fs.existsSync(qrFile)) return sendJson(res, 404, { ok: false, error: '无 QR 截图' });
       /* 认领门控：有活跃认领时非持有者不给图——防止两个操作员同时扫同一张码。
@@ -2202,10 +2065,6 @@ setInterval(renewMine,30000); poll();
     if (mAcc && method === 'GET') {
       const acc = getAccount(mAcc[1]);
       if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
-      /* 渠道角色只能看自己名下或公共池的号（防止猜 id 读取别家渠道的号） */
-      if (!channelUserCanSeeAccount(acc, req.user.role === 'channel' ? req.user : null)) {
-        return sendJson(res, 403, { ok: false, error: '该账号不属于你' });
-      }
       const snapshot = snapshotAccounts(0);
       const account = accountView(acc, { secrets: true, snapshot });
       if (acc.role === 'master') {
@@ -3005,22 +2864,7 @@ setInterval(renewMine,30000); poll();
         targets = listAccounts({ status: body.status || undefined, q: body.q || undefined });
       }
       if (role) targets = filterByRole(targets, role);
-      /* 惰性入池的执行点（2026-12-07 用户裁决）：导入不分配，但浏览器动作是资源消耗点——
-         提交前把未入池的非母号账号预分配掉。必须赶在任务入队前：
-         串行键在派发时按 poolContainerId 解析，未分配子号键为空会并发互踩同池窗口。 */
-      if (!['close'].includes(action)) {
-        const unpooled = targets.filter((a) => a.role !== 'master' && !a.poolContainerId);
-        if (unpooled.length) {
-          try {
-            const { assignChildrenToPool } = await import('./pool.js');
-            const rs = await assignChildrenToPool(unpooled.map((a) => a.id));
-            const okCount = rs.filter((x) => x.ok).length;
-            if (okCount) logger.info(`批量${action}: ${okCount}/${rs.length} 个未入池子号已预分配池容器`);
-          } catch (e) {
-            logger.warn(`批量${action}: 池预分配异常（任务继续，ensureSession 还有兜底）: ${String(e?.message || e).slice(0, 100)}`);
-          }
-        }
-      }
+      if (action !== 'close') await prepareBatchPools(targets, `批量${action}`);
       /* family 只能由母号发出，且只邀请明确选中的子号——绝不扩大成容器内全部子号。
          勾选子号 → 按母号分组，仅把选中的子号邮箱传入对应母号的 invitees；
          未勾子号且未传明确 invitees → 拒绝提交，避免误邀全容器。 */
@@ -3175,7 +3019,39 @@ setInterval(renewMine,30000); poll();
     }
 
     if (method === 'GET' && p === '/api/jobs') {
-      return sendJson(res, 200, { ok: true, jobs: runner.jobList(80), runtime: runner.stats() });
+      const phase = url.searchParams.get('phase');
+      const batch = url.searchParams.get('batch');
+      const step = url.searchParams.get('step');
+      const addAccount = url.searchParams.get('accounts') === '1';
+      const all = addAccount || phase ? snapshotAccounts() : [];
+      const byId = new Map(all.map(account => [account.id, account]));
+      const recent = batch || step !== null || phase ? runner.jobList(Infinity) : runner.jobList(80);
+      const candidates = batch ? recent.filter(job => job.params?.chain?.batch === batch) : recent;
+      const matching = step !== null || phase
+        ? candidates.filter(job => {
+            const chain = job.params?.chain;
+            if (step !== null && String(chain?.step) !== step) return false;
+            if (!phase) return true;
+            const scan = isRunningQrJob(job) ? qrPhase(byId.get(job.accountId), true) : '';
+            const current = job.state === 'running' && job.manual ? 'manual' : scan || job.state;
+            return current === phase;
+          })
+        : candidates;
+      const parentIds = new Set(all.filter(account => account.parentId && account.parentId !== account.id).map(account => account.parentId));
+      const jobs = matching.slice(0, 80).map(job => {
+        const account = byId.get(job.accountId);
+        const scan = isRunningQrJob(job) ? qrPhase(account, true) : '';
+        return {
+          ...job,
+          ...(scan ? { qrPhase: scan, qrDetail: account.agy.shell.detail || '' } : {}),
+          ...(addAccount && account ? { accountEmail: account.email, accountRole: roleOf(account, parentIds) } : {})
+        };
+      });
+      const chain = batch ? candidates[0]?.params?.chain : null;
+      return sendJson(res, 200, {
+        ok: true, jobs, runtime: runner.stats(),
+        ...(chain ? { batch: { id: chain.batch, steps: chain.steps } } : {})
+      });
     }
 
     if (method === 'GET' && p === '/api/logs') {
@@ -3198,7 +3074,8 @@ setInterval(renewMine,30000); poll();
           statusLabels: STATUS,
           actions: ACTIONS,
           autoProbe: autoProbeState, // 自动化页状态行：上次巡检时间+计数
-          autoAssign: autoAssignState // 母号自动拉子号：上次分配计数
+          autoAssign: autoAssignState, // 母号自动拉子号：上次分配计数
+          autoPush: autoPushState // 活跃账号自动推送号池：上轮推送计数
         }
       });
     }
@@ -3220,7 +3097,7 @@ setInterval(renewMine,30000); poll();
       const patch = {};
       for (const k of allow) if (k in body) patch[k] = body[k];
       // 整对象：深合并交给 saveConfig() 里的 deepMerge，这里只挡非对象值
-      for (const k of ['login', 'family', 'payments', 'sms', 'proxy', 'warmup', 'fingerprint', 'webrtc', 'stealth', 'adspower', 'roxy', 'autoProbe', 'push', 'autoImport', 'autoAssign']) {
+      for (const k of ['login', 'family', 'payments', 'sms', 'proxy', 'warmup', 'fingerprint', 'webrtc', 'stealth', 'adspower', 'roxy', 'autoProbe', 'push', 'autoImport', 'autoAssign', 'autoPush']) {
         if (body[k] && typeof body[k] === 'object' && !Array.isArray(body[k])) patch[k] = body[k];
       }
       /* auth = 首个超管自举凭据：只有超管能改（管理员改配置不涉及账号体系） */
@@ -3323,30 +3200,22 @@ setInterval(renewMine,30000); poll();
       return sendJson(res, 200, { ok: true, overview: channelOverview(), channels: listChannelUsers() });
     }
     if (method === 'GET' && p === '/api/channels/mine') {
-      /* 渠道角色自己的名下账号（扫码台导入页用；超管/管理员返回全量候选） */
-      return sendJson(res, 200, { ok: true, overview: channelOverview(), channels: listChannelUsers() });
+      const channels = listChannelUsers();
+      if (req.user.role !== 'channel') return sendJson(res, 200, { ok: true, overview: channelOverview(), channels });
+      const mine = channels.filter(channel => channel.id === req.user.id);
+      const { today = 0, total = 0, accounts = 0 } = mine[0] || {};
+      return sendJson(res, 200, {
+        ok: true, channels: mine,
+        overview: { channels: mine.length, today, total, activeToday: Number(today > 0), accounts, unbound: 0 }
+      });
     }
     /* 渠道扫码按日统计（2026-12-14）：?from=YYYY-MM-DD&to=YYYY-MM-DD，UTC+8 日历日、含两端。
        缺省=今天。渠道角色只看自己那一行（不泄露他人扫码量），超管/管理员看全量。 */
     if (method === 'GET' && p === '/api/channels/scans') {
       const from = String(url.searchParams.get('from') || '').trim();
       const to = String(url.searchParams.get('to') || '').trim();
-      const r = channelScanDaily({ from, to });
-      if (req.user.role === 'channel') {
-        const mine = r.channels.filter((c) => c.id === req.user.id);
-        return sendJson(res, 200, {
-          ok: true,
-          ...r,
-          days: r.days.map((d) => ({
-            ...d,
-            byChannel: d.byChannel.filter((c) => c.id === req.user.id),
-            total: d.byChannel.filter((c) => c.id === req.user.id).reduce((n, c) => n + c.count, 0)
-          })),
-          channels: mine,
-          total: mine.reduce((n, c) => n + c.total, 0)
-        });
-      }
-      return sendJson(res, 200, { ok: true, ...r });
+      const channelUserId = req.user.role === 'channel' ? req.user.id : '';
+      return sendJson(res, 200, { ok: true, ...channelScanDaily({ from, to, channelUserId }) });
     }
 
     /* ---------------- 账号推送（2026-12-14）：凭证推到外部号池 ---------------- */
@@ -3361,9 +3230,13 @@ setInterval(renewMine,30000); poll();
     if (method === 'POST' && p === '/api/push/probe') {
       const body = await readBody(req).catch(() => ({}));
       const { pushProbe } = await import('./push.js');
-      const type = body.type || 'matrixrouter';
-      const token = unmaskField(body.token) ?? String(config.push?.targets?.[type]?.token || '');
-      const r = await pushProbe({ type, baseUrl: body.baseUrl, token });
+      const targetId = String(body.target || 'matrixrouter');
+      const saved = config.push?.targets?.[targetId] || {};
+      const type = body.type || saved.type || targetId;
+      const token = unmaskField(body.token) ?? String(saved.token || '');
+      const username = unmaskField(body.username) ?? String(saved.username || '');
+      const password = unmaskField(body.password) ?? String(saved.password || '');
+      const r = await pushProbe({ type, baseUrl: body.baseUrl || saved.baseUrl, token, username, password });
       return sendJson(res, 200, { ok: r.ok !== false, ...r });
     }
 
@@ -3513,6 +3386,7 @@ setInterval(renewMine,30000); poll();
     }
 
     if (method === 'GET' && p === '/api/health') {
+      if (!can(req.user, 'console')) return sendJson(res, 200, { ok: true });
       return sendJson(res, 200, {
         ok: true,
         uptime: process.uptime(),
@@ -3523,6 +3397,10 @@ setInterval(renewMine,30000); poll();
         accounts: listAccounts().length,
         runtime: runner.stats()
       });
+    }
+
+    if (method === 'GET' && p === '/api/overview') {
+      return sendJson(res, 200, await overviewSnapshot());
     }
 
     // 优雅退出：只接受本机 + 自定义头（挡住跨站表单直接 POST）
@@ -3590,14 +3468,16 @@ async function autoProbeSweep() {
           logger.info(`自动清理：${items.length} 个死号子号经母号 ${getAccount(mid)?.email} 排入踢出家庭`);
         } catch { /* 该母号已有踢出任务在跑——下轮接着收 */ }
       }
-      for (const d of direct) {
+      for (const candidate of direct) {
+        const d = getAccount(candidate.id);
+        if (!d || d.deleted || d.external || !deadReasonOf(d)) continue;
         /* 独立号有自有 Roxy 环境——真删前连带清窗（子号走池窗跳过） */
         if (d.role !== 'child') {
           await destroyAccountEnvs(d).catch((e) => logger.dim(`自动清理清窗失败: ${String(e?.message || e).slice(0, 100)}`));
         }
-        await removeAccountsEx([d.id], {});
-        directDeleted++;
-        logger.info(`自动清理死号: ${d.email}（${deadReasonOf(d)}）`);
+        const removed = await removeAccountsEx([d.id], { skipArchived: true });
+        directDeleted += removed.removed;
+        if (removed.removed) logger.info(`自动清理死号: ${d.email}（${deadReasonOf(d)}）`);
       }
       if (directDeleted || kicked) runner.emit('accounts', listAccounts());
     }
@@ -3625,12 +3505,13 @@ async function autoProbeSweep() {
   }
 }
 /* ---------------- 母号自动拉子号（挂在周期死号清理之后，2026-12-14） ----------------
-   流程：找空闲母号 → 每母号分配 N 个子号「邀请并加入」→ 已进家庭的活跃账号推送号池。
+   流程：找空闲母号 → 每母号分配 N 个子号「邀请并加入」。
+   （推送号池已拆为独立自动化 autoPush，不再挂在本流程收尾。）
    空闲母号 = 活着（分级测活）+ familysync 后 ≥1 空席 + 有可拉子号。
    分级测活：未过 GCP 解锁的母号只看掉登录（deadReasonOf 存量判定，不打探测）；
    已解锁的打反重力请求探测（ok 含 429 = 活）。 */
 let autoAssignRunning = false;
-const autoAssignState = { lastAt: 0, masters: 0, assigned: 0, pushed: 0, skipped: 0, error: '' };
+const autoAssignState = { lastAt: 0, masters: 0, assigned: 0, skipped: 0, error: '' };
 
 async function autoAssignSweep() {
   if (autoAssignRunning) return;
@@ -3689,46 +3570,86 @@ async function autoAssignSweep() {
       }
     }
 
-    /* 5) 收尾推送：所有已进家庭的活跃账号推号池（本轮新拉的要下一轮才会出现在
-       joined 名单里——推送目标侧本就按邮箱去重，重复推无副作用） */
-    let pushed = 0;
-    const { pushAccounts, pushTargets } = await import('./push.js');
-    const want = cfg.pushTarget || 'all';
-    const targets = (pushTargets() || []).filter((t) => t.enabled && t.tokenSet && (want === 'all' || t.id === want));
-    const pushable = listAccounts({}).filter(
-      (a) => !deadReasonOf(a) && a.agy?.refreshToken && (a.role === 'master' || a.inviteState === 'joined')
-    );
-    for (const t of targets) {
-      const r = await pushAccounts(t.id, pushable, { proxyMode: 'keep' }).catch((e) => ({ ok: false, error: String(e.message || e) }));
-      if (r.ok) {
-        pushed += r.pushed || 0;
-        if (r.pushed || r.failed) logger.info(`自动拉子号·推送 ${t.id}: 入库 ${r.pushed} · 已存在 ${r.duplicate} · 失败 ${r.failed}`);
-      } else {
-        logger.warn(`自动拉子号·推送 ${t.id} 失败: ${r.error}`);
-      }
-    }
-    Object.assign(autoAssignState, { lastAt: Date.now(), masters, assigned, pushed, skipped, error: '' });
-    if (assigned || pushed) runner.emit('accounts', listAccounts());
-    if (masters || pushed) logger.ok(`自动拉子号本轮：${masters} 个母号各分 ${perMaster} 席（共拉 ${assigned}），推送入库 ${pushed}`);
+    Object.assign(autoAssignState, { lastAt: Date.now(), masters, assigned, skipped, error: '' });
+    if (assigned) runner.emit('accounts', listAccounts());
+    if (masters) logger.ok(`自动拉子号本轮：${masters} 个母号各分 ${perMaster} 席（共拉 ${assigned}）`);
   } catch (e) {
-    Object.assign(autoAssignState, { lastAt: Date.now(), masters: 0, assigned: 0, pushed: 0, skipped: 0, error: String(e.message || e).slice(0, 120) });
+    Object.assign(autoAssignState, { lastAt: Date.now(), masters: 0, assigned: 0, skipped: 0, error: String(e.message || e).slice(0, 120) });
     logger.error(`自动拉子号失败: ${e.message}`);
   } finally {
     autoAssignRunning = false;
   }
 }
 
+/* ---------------- 活跃账号自动推送号池（config.autoPush，2026-12-14 独立自动化） ----------------
+   独立周期（默认 1 分钟，受 60s tick 粒度限制——intervalMin=1 即每轮 tick 都跑）。
+   每轮把**全部活跃账号**推给启用目标，与上轮成败无关：活跃=非死号+已授权反重力+
+   已进家庭（母号不属于活跃账号——母号是家庭组载体，不进号池交付）。
+   目标侧按邮箱去重（已存在记 duplicate 不算失败），
+   失败/中断的号下一轮自然重试；本地 acc.push 记录不参与去重。 */
+let lastAutoPush = 0;
+let autoPushRunning = false;
+const autoPushState = { lastAt: 0, pushed: 0, duplicated: 0, failed: 0, skipped: 0, error: '' };
+
+async function autoPushSweep() {
+  if (autoPushRunning) return;
+  const cfg = config.autoPush || {};
+  if (cfg.enabled === false) return;
+  autoPushRunning = true;
+  try {
+    const { pushAccounts, pushTargets } = await import('./push.js');
+    /* 目标兼容旧键：autoPush.target > autoAssign.pushTarget（拆分前的配置位） */
+    const want = cfg.target || config.autoAssign?.pushTarget || 'all';
+    const targets = (pushTargets() || []).filter((t) => t.enabled && t.tokenSet && (want === 'all' || t.id === want));
+    const proxyMode = ['keep', 'pool', 'none'].includes(cfg.proxyMode) ? cfg.proxyMode : 'keep';
+    const pushable = listAccounts({}).filter(
+      (a) => !deadReasonOf(a) && a.agy?.refreshToken && a.role !== 'master' && a.inviteState === 'joined'
+    );
+    let pushed = 0, duplicated = 0, failed = 0;
+    if (!targets.length && pushable.length) {
+      logger.dim(`自动推送：${pushable.length} 个活跃账号可推，但没有可用目标（未启用/未配 token）`);
+    }
+    for (const t of targets) {
+      const r = await pushAccounts(t.id, pushable, { proxyMode }).catch((e) => ({ ok: false, error: String(e.message || e) }));
+      if (r.ok) {
+        pushed += r.pushed || 0;
+        duplicated += r.duplicate || 0;
+        failed += r.failed || 0;
+        if (r.pushed || r.failed) logger.info(`自动推送 ${t.id}: 入库 ${r.pushed} · 已存在 ${r.duplicate} · 失败 ${r.failed}`);
+      } else {
+        failed += pushable.length;
+        logger.warn(`自动推送 ${t.id} 失败: ${r.error}`);
+      }
+    }
+    Object.assign(autoPushState, { lastAt: Date.now(), pushed, duplicated, failed, skipped: targets.length ? 0 : pushable.length, error: '' });
+    if (pushed) runner.emit('accounts', listAccounts());
+    if (pushed || failed) logger.ok(`自动推送本轮：入库 ${pushed} · 已存在 ${duplicated} · 失败 ${failed}（活跃候选 ${pushable.length}）`);
+  } catch (e) {
+    Object.assign(autoPushState, { lastAt: Date.now(), pushed: 0, duplicated: 0, failed: 0, skipped: 0, error: String(e.message || e).slice(0, 120) });
+    logger.error(`自动推送失败: ${e.message}`);
+  } finally {
+    autoPushRunning = false;
+    lastAutoPush = Date.now();
+  }
+}
+
 const AUTO_PROBE_TICK_MS = 60 * 1000;
 setInterval(() => {
   const ap = config.autoProbe || {};
-  if (ap.enabled === false) return;
-  const intervalMs = Math.max(5, Number(ap.intervalMin) || 60) * 60 * 1000;
-  if (Date.now() - lastAutoProbe < intervalMs) return;
-  autoProbeSweep();
+  if (ap.enabled !== false) {
+    const intervalMs = Math.max(5, Number(ap.intervalMin) || 60) * 60 * 1000;
+    if (Date.now() - lastAutoProbe >= intervalMs) autoProbeSweep();
+  }
+  /* 活跃账号自动推送：独立周期（默认 1 分钟=tick 粒度每轮都跑），不挂死号清理 */
+  const ps = config.autoPush || {};
+  if (ps.enabled !== false) {
+    const pushMs = Math.max(1, Number(ps.intervalMin) || 1) * 60 * 1000;
+    if (Date.now() - lastAutoPush >= pushMs) autoPushSweep();
+  }
 }, AUTO_PROBE_TICK_MS).unref();
 
 server.listen(PORT, HOST, async () => {
-  logger.ok(`Foogle 控制台: http://${HOST}:${PORT}`);
+  logger.ok(`Foogle 控制台: http://${HOST}:${server.address().port}`);
   logger.dim(`配置: ${abs('config/settings.json')}`);
   logger.dim(`账号: ${listAccounts().length} 个 | Chrome 主版本: ${chromeMajor()}`);
   /* 首个超级管理员自举（2026-12-14 用户裁决：启动自动建 + 日志打印密码一次）。

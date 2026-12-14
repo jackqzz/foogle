@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>扫码工作台 · Foogle</title>
+  <link rel="stylesheet" href="/qr-queue.css">
+  <script type="module" src="/qr-queue.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-content">
+      <a class="brand" href="/qrs"><span class="brand-mark" aria-hidden="true">F</span>Foogle</a>
+      <div class="actions">
+        <a id="admin-console" class="button button-secondary" href="/app/" hidden>管理后台 <span aria-hidden="true">↗</span></a>
+        <button id="logout" type="button" class="button button-secondary">退出登录</button>
+      </div>
+    </div>
+  </header>
+  <main class="container workspace">
+    <header class="page-heading">
+      <h1>扫码工作台</h1>
+      <div class="actions">
+        <span id="last-updated" class="muted"></span>
+        <button id="refresh-queue" class="button button-primary" type="button"><span aria-hidden="true">↻</span> 刷新队列</button>
+      </div>
+    </header>
+    <section class="panel operator-panel" aria-labelledby="operator-title">
+      <div>
+        <h2 id="operator-title">操作身份</h2>
+        <p id="active-operator" class="muted"></p>
+      </div>
+      <div class="actions">
+        <span id="operator-scope" class="badge badge-info" hidden>本渠道视图</span>
+        <span id="operator-count" class="muted"></span>
+        <span id="operator-today" class="muted" hidden></span>
+        <span id="operator-accounts" class="muted" hidden></span>
+        <a id="all-channels" class="button button-secondary" href="/qrs" hidden>看全部渠道</a>
+      </div>
+    </section>
+    <!-- QR_IMPORT -->
+    <p id="scope-feedback" class="notice notice-error" role="status" hidden></p>
+    <p id="queue-error" class="notice notice-error" role="alert" hidden></p>
+    <p id="action-feedback" class="notice" role="status" hidden></p>
+    <div class="workspace-columns">
+      <section aria-labelledby="queue-title">
+        <div class="section-heading">
+          <h2 id="queue-title">待扫码队列</h2>
+          <span id="queue-count" class="count"></span>
+        </div>
+        <p id="queue-items-placeholder" class="panel empty" role="status"><span class="spinner" aria-hidden="true"></span> 正在加载队列…</p>
+        <div id="queue-items" class="card-grid"></div>
+      </section>
+      <div class="side-panels">
+        <section class="panel" aria-labelledby="candidates-title">
+          <div class="panel-heading">
+            <div class="section-heading">
+              <h2 id="candidates-title">待解锁账号</h2>
+              <span id="candidates-count" class="count"></span>
+            </div>
+            <button id="unlock-all" class="button button-secondary" type="button" hidden>全部解锁</button>
+          </div>
+          <p id="candidates-placeholder" class="empty" role="status">正在加载…</p>
+          <ul id="candidates"></ul>
+        </section>
+      </div>
+    </div>
+    <!-- QR_REPORT -->
+    <noscript><p class="notice notice-error">请启用 JavaScript 后使用扫码工作台。</p></noscript>
+  </main>
+</body>
+</html>
