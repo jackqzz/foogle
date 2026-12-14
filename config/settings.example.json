@@ -101,6 +101,19 @@
     "cancelMinAgeMs": 120000,
     "fillNumberAttempts": 2
   },
+  "push": {
+    "targets": {
+      "matrixrouter": {
+        "name": "MatrixRouter",
+        "type": "matrixrouter",
+        "baseUrl": "https://matrixrouter.ai/sd2",
+        "token": "",
+        "group": "shared",
+        "format": "antigravity",
+        "enabled": true
+      }
+    }
+  },
   "fingerprint": {
     "uaOverrideMajor": null,
     "forceTimezone": null,
