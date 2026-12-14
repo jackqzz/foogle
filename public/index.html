@@ -553,6 +553,31 @@
                       <span class="hint" id="cfg-push-probe-result">验证 网络可达 + token 有效 + 拉取账号列表，可先测后存</span>
                     </div>
                   </div>
+                  <div class="cfg-section-head" style="margin-top:14px">
+                    <span>账号推送目标 · ByKey 开放API</span>
+                    <span class="hint">用户名/密码换 Bearer 令牌 → 读录入选项（模板/批次/额度）→ 批量上号（1-500/批）</span>
+                  </div>
+                  <div class="grid2">
+                    <label class="row-check span2">
+                      <input type="checkbox" id="cfg-bykey-enabled" /> 启用该推送目标
+                    </label>
+                    <label>API 基址
+                      <input id="cfg-bykey-base" class="input" placeholder="https://agy.bykey.ai" />
+                    </label>
+                    <label>录入批次 code（可选）
+                      <input id="cfg-bykey-batch" class="input" placeholder="留空 = 选项里第一个批次" />
+                    </label>
+                    <label>用户名
+                      <input id="cfg-bykey-user" class="input" autocomplete="off" />
+                    </label>
+                    <label>密码
+                      <input id="cfg-bykey-pass" class="input" type="password" placeholder="******** = 已存，不改就留着" autocomplete="off" />
+                    </label>
+                    <div class="span2" style="display:flex;align-items:center;gap:10px">
+                      <button class="btn ghost sm" id="btn-bykey-probe" type="button">测试连通性</button>
+                      <span class="hint" id="cfg-bykey-probe-result">验证 网络可达 + 令牌获取 + 录入选项，可先测后存</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
