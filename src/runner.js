@@ -1460,6 +1460,12 @@ export class Runner {
         challengeWaitMs: 0 // 撞人机 → 判死 break，不等人工
       });
       await markScreenFromLogin(account, r0); // 撞人机 → 判死归档
+      /* 非 doLogin 主链（familyaccept/agauth 等借道 ensureLoggedIn）撞上 session_limit
+         时没有改派通道——但至少把池标满：后续分配立即跳过，免得个个都来撞一遍。 */
+      if (r0?.state === 'session_limit' && target.pool) {
+        const pid = String(target.owner.id).replace(/^pool:/, '');
+        await markPoolFull(pid, `${account.email} 补登撞上限`).catch(() => {});
+      }
       if (r0.ok) {
         await patchAccount(account.id, {
           status: 'logged_in',

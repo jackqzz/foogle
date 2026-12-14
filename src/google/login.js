@@ -62,7 +62,9 @@ export function isLoginPageUrl(rawUrl) {
    to the maximum number of accounts...sign out of all Google Accounts...Click Here"。
    那页唯一出口是「签出全部账号」链接——绝不能点（会团灭容器内全部会话）。
    检出后回 session_limit 交调度层标满+改派容器重试。 */
-const SESSION_LIMIT_RE = /maximum number of accounts|too many (?:google )?accounts|sign out of all google accounts|(?:已达|达到|超过).{0,10}(?:账号|帳號|帳戶).{0,8}(?:数量.{0,4})?上限/i;
+/* 「已达」在账号前（「已达到账号数量上限」）与账号在「已达」前
+   （「您登录的账号数已达上限」84jtw17 实证）两种语序都要吃 */
+const SESSION_LIMIT_RE = /maximum number of accounts|too many (?:google )?accounts|sign out of all google accounts|(?:已达|达到|超过).{0,10}(?:账号|帳號|帳戶).{0,8}上限|(?:账号|帳號|帳戶)数?量?.{0,4}(?:已达|达到|超过)上限/i;
 
 async function isSessionLimitPage(page) {
   const t = await pageText(page).catch(() => '');
