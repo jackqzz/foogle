@@ -1568,8 +1568,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const reqProbe = acc.agy?.requestProbe || {};
-      /* 认领归属：会话 owner 就是登录账号 id（2026-12-14 改制，不再读 ?owner=） */
-      const me = req.user.id;
+      const me = actingUser(req, url).id;
       const claim = qrClaimLive(acc.id);
       return sendJson(res, 200, {
         ok: true,
@@ -1769,10 +1768,6 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
         return res.end('<meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:60px">账号不存在</body>');
       }
-      const qrFile = `${process.cwd()}/data/qr/${acc.id}.png`;
-      const hasQr = fs.existsSync(qrFile);
-      let mtime = 0;
-      try { mtime = hasQr ? fs.statSync(qrFile).mtimeMs : 0; } catch { mtime = 0; }
       const sh = acc.agy?.shell || {};
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QR 验证 - ${acc.email}</title>
@@ -1800,7 +1795,7 @@ var CIDQ=${JSON.stringify(cidQ)};
 var statusUrl='/api/accounts/'+accountId+'/qr-status'+CIDQ;
 var imgUrl='/api/accounts/'+accountId+'/qr.png';
 var mine=false;
-var mtime=${mtime};
+var mtime=0;
 var shellState=${JSON.stringify(sh.state || '')};
 var refresh=${Number(sh.refresh || 0)};
 var refreshLimit=${QR_REFRESH_LIMIT};
@@ -1829,9 +1824,11 @@ function applyState(st){
   mine=Boolean(st.claimedByMe);
   var cb=el('claimBox'); cb.replaceChildren(); cb.style.display='none';
   var showImg=shellState==='manual_qr' && st.hasQr && st.mtime && mine;
-  if(showImg && st.mtime!==mtime || (showImg && !el('qr').src)){
+  if(showImg && st.mtime!==mtime){
     mtime=st.mtime;
-    el('qr').src=imgUrl+'?t='+mtime;
+    var query=new URLSearchParams(CIDQ);
+    query.set('t',mtime);
+    el('qr').src=imgUrl+'?'+query;
   }
   el('qr').style.display=showImg?'block':'none';
   if(shellState==='manual_qr' && st.hasQr && !mine){
@@ -2043,10 +2040,9 @@ setInterval(renewMine,30000); poll();
       if (!getAccount(mQr[1])) return sendJson(res, 404, { ok: false, error: '账号不存在' });
       const qrFile = `${process.cwd()}/data/qr/${mQr[1]}.png`;
       if (!fs.existsSync(qrFile)) return sendJson(res, 404, { ok: false, error: '无 QR 截图' });
-      /* 认领门控：有活跃认领时非持有者不给图——防止两个操作员同时扫同一张码。
-         持有者 = 登录账号 id（2026-12-14 改制）。 */
+      /* 认领门控：只给当前认领者返回图片，管理员代渠道操作时按所选渠道核验。 */
       const claim = qrClaimLive(mQr[1]);
-      const want = req.user.id;
+      const want = actingUser(req, url).id;
       if (claim && want !== claim.owner) {
         return sendJson(res, 403, { ok: false, error: '该 QR 已被其他操作者认领', claimedBy: claim.owner });
       }

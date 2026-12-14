@@ -592,7 +592,7 @@ export class Runner {
       const container = isPar ? '' : containerOf(job);
       if (container) this.busyContainers.add(container);
       this.busy.add(job.accountId);
-      if (isPar) this.activeParallel++; else this.active++;
+      if (isPar) { this.activeParallel++; job.slot = 'par'; } else { this.active++; job.slot = 'normal'; }
       this.execute(job)
         .catch((e) => logger.error(`job ${job.id} 未捕获异常: ${e.message}`))
         .finally(async () => {
@@ -611,7 +611,8 @@ export class Runner {
               });
             }
           }
-          if (isPar) this.activeParallel--; else this.active--;
+          if (job.slot === 'par') this.activeParallel--;
+          else if (job.slot === 'normal') this.active--;
           this.busy.delete(job.accountId);
           if (container) this.busyContainers.delete(container);
           this.cancelled.delete(job.accountId);
@@ -619,6 +620,20 @@ export class Runner {
           this.pump();
         });
     }
+  }
+
+  /* QR 人工等待期不占槽：任务进 manual_qr 后释放并发配额（par/normal 皆放），
+     只留 busy（同账号去重）与容器锁（会话仍占用）。放出不收回——扫到码后的
+     收尾是秒级有界工作，短暂超出配额上限无害，比挂起-恢复简单且无竞态。 */
+  releaseSlot(accountId) {
+    const job = [...this.jobs.values()].find(
+      (j) => j.accountId === accountId && j.state === 'running' && j.slot
+    );
+    if (!job) return;
+    if (job.slot === 'par') this.activeParallel--;
+    else this.active--;
+    job.slot = null;
+    this.pump();
   }
 
   async execute(job) {
@@ -1444,7 +1459,7 @@ export class Runner {
     }
   }
 
-  async ensureLoggedIn(account, session, { fresh = false } = {}) {
+  async ensureLoggedIn(account, session, { fresh = false, relogin = true } = {}) {
     const target = this.resolveSessionTarget(account);
     if (target.container) {
       // 优先走 ListAccounts 协议零导航取证（~100ms 拿准确 authuser + Cookie 有效状态）；不可用时回落 scanless 单页取证
@@ -1466,6 +1481,12 @@ export class Runner {
         challengeWaitMs: 0 // 撞人机 → 判死 break，不等人工
       });
       await markScreenFromLogin(account, r0); // 撞人机 → 判死归档
+      /* 非 doLogin 主链（familyaccept/agauth 等借道 ensureLoggedIn）撞上 session_limit
+         时没有改派通道——但至少把池标满：后续分配立即跳过，免得个个都来撞一遍。 */
+      if (r0?.state === 'session_limit' && target.pool) {
+        const pid = String(target.owner.id).replace(/^pool:/, '');
+        await markPoolFull(pid, `${account.email} 补登撞上限`).catch(() => {});
+      }
       if (r0.ok) {
         await patchAccount(account.id, {
           status: 'logged_in',
@@ -1483,6 +1504,15 @@ export class Runner {
     }
     const probe = await probeLogin(session.page, session.context, { navigate: true });
     if (probe.loggedIn && (!probe.email || sameGoogleAccount(probe.email, account.email))) return { ok: true, probe };
+    /* 母号类操作会话失效门禁（2026-12-14 用户裁决，gray26220 实证）：
+       掉登录后自动重登会撞 reCAPTCHA 人机墙（等 300s 人工 + CDP 挂死风险）——
+       relogin:false 时直接弃单标 logged_out，由人工登录恢复后再跑。 */
+    if (!relogin) {
+      const why = probe.email ? `窗内会话为 ${probe.email}` : 'cookie 已失效';
+      logger.warn(`[${account.email}] 会话失效（${why}），不执行家庭操作——需先手动登录恢复`);
+      await setStatus(account.id, 'logged_out', `会话失效（${why}）`).catch(() => {});
+      return { ok: false, sessionInvalid: true, detail: `母号会话失效（${why}）——先跑「登录」恢复后再试`, probe };
+    }
     logger.warn(`[${account.email}] 会话无效，先执行登录`);
     const r = await loginGoogle(account, session.page, session.context);
     if (r.ok) {
@@ -1518,7 +1548,7 @@ export class Runner {
     const { session, opened } = await this.ensureSession(account, 'family');
     let keepAlive = false;
     try {
-      const auth = await this.ensureLoggedIn(account, session);
+      const auth = await this.ensureLoggedIn(account, session, { relogin: false });
       if (!auth.ok) {
         keepAlive = this.keepOnError();
         return { ok: false, detail: `登录失败，未执行邀请: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
@@ -1632,7 +1662,7 @@ export class Runner {
     if (account.parentId || account.role === 'child') return { ok: false, detail: '取消邀请只能由母号执行' };
     const { session, opened } = await this.ensureSession(account, 'familycancel');
     try {
-      const auth = await this.ensureLoggedIn(account, session);
+      const auth = await this.ensureLoggedIn(account, session, { relogin: false });
       if (!auth.ok) return { ok: false, detail: `登录失败: ${auth.login?.detail || ''}`, keepOpen: this.keepOnError() };
       const { listFamilyEntries, cancelInvitationRpc } = await import('./google/family-proto.js');
       await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
@@ -1674,7 +1704,7 @@ export class Runner {
     }
     const { session } = await this.ensureSession(account, 'familysync');
     try {
-      const auth = await this.ensureLoggedIn(account, session);
+      const auth = await this.ensureLoggedIn(account, session, { relogin: false });
       if (!auth.ok) {
         return { ok: false, detail: `登录失败，未同步: ${auth.login?.detail || ''}`, keepOpen: this.keepOnError() };
       }
@@ -1804,7 +1834,7 @@ export class Runner {
     let keepAlive = false;
     const dryRun = Boolean(job?.params?.dryRun);
     try {
-      const auth = await this.ensureLoggedIn(account, session);
+      const auth = await this.ensureLoggedIn(account, session, { relogin: false });
       if (!auth.ok) {
         keepAlive = this.keepOnError();
         return { ok: false, detail: `登录失败，未执行移除: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
@@ -2067,7 +2097,7 @@ export class Runner {
     const { session, opened } = await this.ensureSession(account, 'family');
     let keepAlive = false;
     try {
-      const auth = await this.ensureLoggedIn(account, session);
+      const auth = await this.ensureLoggedIn(account, session, { relogin: false });
       if (!auth.ok) {
         keepAlive = this.keepOnError();
         return { ok: false, detail: `登录失败，未执行开启: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
@@ -2218,12 +2248,17 @@ export class Runner {
        需重跑授权恢复；与 banned/clean 区分——这是凭证层失效不是封号 */
     const rtDead = Boolean(tok?.rtRevoked) || isRtRevokedError(`${tok?.detail || ''} ${r.error || ''} ${r.detail || ''} ${un.detail || ''}`);
     const verifyFail = /verify your account|validation_required|further action is required|verify=/i.test(`${r.error || ''} ${r.detail || ''}`);
-    const verified = Boolean(r.ok) || (un.state === 'unlocked' && !verifyFail);
+    /* 「no valid license」403 = 许可分层滞后信号，不是验证门（2026-12-14 用户裁决：
+       m776bemz 实证——门已过的号卡在 license 授予，判解锁由后续探测收敛） */
+    const licenseFail = /valid license|license of this product|没有.*许可/i.test(`${r.error || ''} ${r.detail || ''} ${un.detail || ''}`);
+    const verified = Boolean(r.ok) || (un.state === 'unlocked' && !verifyFail) || (licenseFail && !verifyFail);
     const unEff = r.ok
       ? { ...un, state: 'unlocked', detail: un.detail || 'generateContent 成功（视为已解锁）' }
       : verifyFail
         ? { ...un, state: 'eligible', detail: `请求仍要求验证: ${r.error || r.detail}` }
-        : un;
+        : licenseFail
+          ? { ...un, state: 'unlocked', detail: `许可 403 判解锁（license 授予滞后，非验证门）: ${(r.error || r.detail || '').slice(0, 140)}` }
+          : un;
     await patchAccount(account.id, {
       agy: {
         ...prev,
@@ -2291,6 +2326,13 @@ export class Runner {
       await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
       return { ok: true, state: first.state || 'clean', detail, probe: first, keepOpen: false };
     }
+    /* 探测判 unlock=unlocked（许可 403 等滞后信号已计入）——请求没通但门已过，
+       不送验证链直接按解锁收场 */
+    if (first?.unlock === 'unlocked') {
+      const detail = `已解锁（${first.unlockDetail || '探测端证据'}），残留请求错误 ${first.detail || ''}`.slice(0, 220);
+      await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
+      return { ok: true, state: 'clean', detail, probe: first, keepOpen: false };
+    }
     const evidence = `${first?.detail || ''} ${first?.probe?.error || ''}`.toLowerCase();
     const shellState = getAccount(account.id)?.agy?.shell?.state || '';
     const needsVerify =
@@ -2330,7 +2372,9 @@ export class Runner {
     } finally {
       // 等完整复核结束再结算，前几次未通过时仍可能拿到最终通过结果。
       if (qrSessionId) {
-        const verified = outcome?.ok === true && outcome.probe?.ok === true;
+        /* outcome.ok 即判通过——「门消失判解锁」路径 API 探测仍 403（许可滞后），
+           不因此抹掉扫码人的 confirmed（扫码动作确实过了门） */
+        const verified = outcome?.ok === true;
         const failed = outcome?.qrVerdict === 'failed';
         const settled = await qrSessionResolve(account.id, {
           sessionId: qrSessionId, result: verified ? 'confirmed' : failed ? 'failed' : 'unverified',
@@ -2383,16 +2427,34 @@ export class Runner {
           };
         }
         const fpErr = String(finalProbe?.detail || finalProbe?.probe?.error || '未知错误').slice(0, 120);
-        // 网络异常、限流等不能作为扫码失败的依据。
         const requiresVerification = /verify your account|validation_required|further action is required|verify=/i.test(
           `${finalProbe?.detail || ''} ${finalProbe?.probe?.error || ''}`);
+        const licenseErr = /valid license|license of this product|没有.*许可/i.test(fpErr);
+        /* 验证门拉不出 = 门消失 = 验证已完成（2026-12-14 m776bemz 实证）——
+           判通过的两条证据：探测端已见 unlocked 信号，或失败仅为「no valid license」403
+           （许可滞后/分层信号，下一轮 agprobe 收敛）。网络/超时等无证据失败不落判通过，
+           回 qr_unverified 等下轮；终探测仍喊 verify 的维持未解锁。 */
+        if (finalProbe?.unlock === 'unlocked' || (!requiresVerification && licenseErr)) {
+          const detail = `重拉验证门未再弹 QR（验证门消失=验证已完成）→ 判已解锁；API 残留非验证门错误：${fpErr}`;
+          await this.markShellState(account, 'clean', detail, 'auto').catch(() => {});
+          const prev = getAccount(account.id)?.agy || {};
+          await patchAccount(account.id, {
+            agy: { ...prev, unlock: { ...(prev.unlock || {}), state: 'unlocked', detail: `验证门已消失（重拉无 QR）判解锁；${fpErr}`, checkedAt: Date.now() } }
+          }).catch(() => {});
+          await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
+          return {
+            ok: true, state: 'clean', detail,
+            keepOpen: retry?.keepOpen !== false,
+            shell: retry, probe: finalProbe, probeAttempts: probes
+          };
+        }
         if (qrSessionId && !requiresVerification) {
           const detail = '最终复核未取得明确的验证结果，请核对账号状态';
           await addHistory(account.id, { action: 'gcpunlock', ok: false, state:'qr_unverified', detail });
           return { ok:false, state:'qr_unverified', detail, keepOpen:true, shell:retry, probe:finalProbe, probeAttempts:probes };
         }
-        const detail = `复核探测 3 连败，重拉验证门未再弹 QR——但终探测仍未放行：${fpErr}（shell=clean 但 API 仍要求验证，维持未解锁）`;
-        await this.markShellState(account, 'clean', `重拉验证门未再弹（shell=clean）；API 探测仍未放行：${fpErr}`, 'auto').catch(() => {});
+        const detail = `复核探测 3 连败，重拉验证门未再弹 QR——但终探测仍要求验证：${fpErr}（shell=clean 但 API 仍喊 verify，维持未解锁）`;
+        await this.markShellState(account, 'clean', `重拉验证门未再弹（shell=clean）；API 探测仍要求验证：${fpErr}`, 'auto').catch(() => {});
         await addHistory(account.id, { action: 'gcpunlock', ok: false, detail });
         return {
           ok: false, state: 'probe_failed', qrVerdict: 'failed', detail,
@@ -2734,6 +2796,11 @@ export class Runner {
         // 认领人随码继承——确认无效回炉/换新后操作员不用重新认领（2026-12-14 v2）。
         await qrSessionOpen(account, { refreshIdx: refreshCount, owner: prevSh.scanOwner }).catch(() => {});
         this.qrPush(account.id);
+        /* 人工等待不占并发槽：manual_qr 是等人扫码的空等态（可挂数小时），
+           进此态即释放并发配额——busy/容器锁保留（会话占用未解除，同账号
+           重复提交仍被去重）。扫码后的收尾是秒级有界工作，短暂超额无害，
+           故槽位放掉不收回。 */
+        this.releaseSlot(account.id);
       };
       const closeChallenge = async () => {
         if (curCh && !curCh.isClosed()) await curCh.close().catch(() => {});
@@ -2801,6 +2868,16 @@ export class Runner {
       // 记录用户实际看见的进度。语言切换、排版换行都不代表完成。
       const showsProgress = text => /\bunlocking\b/i.test(text) ||
         /正在解[锁鎖](?:访问|訪問|存取)[权權]限/.test(text.replace(/[\s\u200b-\u200d]/g, ''));
+      /* Google 明确拒收页 = 终局判负（2026-12-14 实证）：扫码后跳「请尝试换部设备
+         或换个电话号码进行验证」+「用于验证的次数过多」+「换部设备试试」——
+         这不是「未核实」，是本码作废：设备/号码验证额度耗尽，重扫同码没意义。 */
+      const showsReject = (raw) => {
+        const text = String(raw || '').replace(/[\s\u200b-\u200d]/g, '');
+        return /换[部台]设备|换个电话号码|换部设备试试|用于验证的次数[过太]多|验证次数[过太]多/.test(text)
+          || /try (a |another )?different (device|phone)|used for verification too many|too many verification attempts/i.test(text);
+      };
+      const rejectFail = () => finishFailed('qr_failed',
+        '验证被拒：Google 提示扫码设备/电话号码用于验证的次数过多——本码作废，需换设备或换手机号重扫', 'scan_rejected');
       // 观察到页面变化不代表扫码成功。
       const waitForManual = async () => {
         /* 无倒计时、无自动换新——手动「换一张」打 refreshRequested 旗标立即响应，
@@ -2821,6 +2898,7 @@ export class Runner {
              evaluate 耗时；tick 900ms（2026-12-14 换码提速，原 1500）。 */
           if (sh.refreshRequested) return 'refresh_now';
           const ct = await pageText(curCh).catch(() => '');
+          if (showsReject(ct)) return 'scan_rejected';
           if (showsProgress(ct)) return 'scan_unlocking';
           await sleep(900);
         }
@@ -2829,6 +2907,8 @@ export class Runner {
       const interrupted = () => finishFailed('qr_failed', '验证页面已关闭，扫码中断，未计入成功次数', 'scan_closed');
       const confirmScanned = async (origin) => {
         if (origin === 'scan_closed' || pageClosed()) return interrupted();
+        /* 等待期已捕到拒收页——文本实证在前，直通判负不再走复核 */
+        if (origin === 'scan_rejected') return rejectFail();
         const who = origin === 'manual_checking' ? '人工确认扫码' : `扫码信号(${origin === 'scan_unlocking' ? '解锁进度' : '验证页跳转'})`;
         /* 复核态即刻落库——/qrc 卡片与 /qr/:id 页靠 manual_checking 给出「系统正在复核」反馈；
            否则自动信号复核的窗口里扫码侧仍是陈旧「等待扫码」（2026-12-14 反馈断点修复）。 */
@@ -2865,6 +2945,7 @@ export class Runner {
             if (pageClosed()) return interrupted();
             const text = await pageText(curCh).catch(() => '');
             if (pageClosed()) return interrupted();
+            if (showsReject(text)) return rejectFail();
             if (showsProgress(text)) { unlocking = true; break; }
             const u = curCh.url() || '';
             /* 跳走不等于完成——目标很可能就是 unlocking 页本身，记下「动过」继续等文案 */
@@ -2910,6 +2991,7 @@ export class Runner {
               const navOff = u && navBase && u !== navBase && !u.startsWith('about:');
               const text = (await pageText(curCh).catch(() => '')).trim();
               if (pageClosed()) return lostProgress();
+              if (showsReject(text)) return rejectFail();
               if (!text || showsProgress(text)) {
                 changedReads = 0;
                 if (navOff) navBase = u; // unlocking 中的内部跳页——更新基准继续等
@@ -2973,7 +3055,7 @@ export class Runner {
         }
         if (manualState === 'browser_closed') return interrupted();
         /* 确认信号（人工/自动）一律先复核再判——unlocking/跳页/关tab/手动点击同路径 */
-        if (['manual_checking', 'scan_nav', 'scan_closed', 'scan_unlocking'].includes(manualState)) {
+        if (['manual_checking', 'scan_nav', 'scan_closed', 'scan_unlocking', 'scan_rejected'].includes(manualState)) {
           const verdict = await confirmScanned(manualState);
           if (verdict === 'aborted' || verdict === 'retry') continue;
           if (verdict === 'pending_review') {

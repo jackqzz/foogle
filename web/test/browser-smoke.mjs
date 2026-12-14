@@ -468,7 +468,8 @@ try {
   await channelPage.getByText('渠道视图：channel.east@example.test', { exact: true }).waitFor();
   assert.equal(await channelPage.getByRole('link', { name: 'child.faye@example.test' }).count(), 0);
   const card = channelPage.getByRole('article').filter({ hasText: 'child.vera@example.test' });
-  assert.equal(new URL(await card.getByRole('link', { name: 'child.vera@example.test' }).getAttribute('href'), demo.baseUrl).searchParams.get('cid'), cid);
+  const singleQrUrl = new URL(await card.getByRole('link', { name: 'child.vera@example.test' }).getAttribute('href'), demo.baseUrl);
+  assert.equal(singleQrUrl.searchParams.get('cid'), cid);
   const [claimResponse] = await Promise.all([
     channelPage.waitForResponse(response => new URL(response.url()).pathname.endsWith('/qr-claim')),
     card.getByRole('button', { name: '认领并显示二维码' }).click(),
@@ -476,9 +477,28 @@ try {
   assert.equal((await claimResponse.json()).owner, cid);
   const delegatedImage = card.getByRole('img');
   await delegatedImage.waitFor();
+  await delegatedImage.evaluate(image => image.decode());
   assert.equal(new URL(await delegatedImage.getAttribute('src'), demo.baseUrl).searchParams.get('cid'), cid);
   await card.getByRole('button', { name: '释放', exact: true }).click();
   await card.getByRole('button', { name: '认领并显示二维码' }).waitFor();
+
+  const singleQr = await demoContext.newPage();
+  singleQr.on('pageerror', error => errors.push(error.message));
+  await singleQr.goto(singleQrUrl.href);
+  const [singleClaim] = await Promise.all([
+    singleQr.waitForResponse(response => new URL(response.url()).pathname.endsWith('/qr-claim')),
+    singleQr.getByRole('button', { name: '点击认领显示二维码' }).click(),
+  ]);
+  assert.equal((await singleClaim.json()).owner, cid);
+  const singleImage = singleQr.locator('#qr');
+  await singleImage.waitFor();
+  await singleImage.evaluate(image => image.decode());
+  const singleImageUrl = new URL(await singleImage.getAttribute('src'), demo.baseUrl);
+  assert.equal(singleImageUrl.searchParams.get('cid'), cid);
+  singleImageUrl.searchParams.delete('cid');
+  assert.equal((await demoContext.request.get(singleImageUrl.href)).status(), 403);
+  await singleQr.close();
+
   await channelPage.getByRole('link', { name: '看全部渠道' }).click();
   await channelPage.getByRole('link', { name: 'child.faye@example.test' }).waitFor();
   await channelPage.close();

@@ -62,7 +62,9 @@ export function isLoginPageUrl(rawUrl) {
    to the maximum number of accounts...sign out of all Google Accounts...Click Here"。
    那页唯一出口是「签出全部账号」链接——绝不能点（会团灭容器内全部会话）。
    检出后回 session_limit 交调度层标满+改派容器重试。 */
-const SESSION_LIMIT_RE = /maximum number of accounts|sign out of all google accounts|已达.{0,8}(?:账号|帳號|帳戶).{0,8}上限/i;
+/* 「已达」在账号前（「已达到账号数量上限」）与账号在「已达」前
+   （「您登录的账号数已达上限」84jtw17 实证）两种语序都要吃 */
+const SESSION_LIMIT_RE = /maximum number of accounts|too many (?:google )?accounts|sign out of all google accounts|(?:已达|达到|超过).{0,10}(?:账号|帳號|帳戶).{0,8}上限|(?:账号|帳號|帳戶)数?量?.{0,4}(?:已达|达到|超过)上限/i;
 
 async function isSessionLimitPage(page) {
   const t = await pageText(page).catch(() => '');
@@ -227,6 +229,16 @@ const NEEDLE = {
 /** 验证码页的选择器级判据（正文 innerText 看不到 aria-label / id，必须单独探 DOM） */
 const CAPTCHA_SELECTORS = ['input#ca', 'input[name="ca"]', '[aria-label*="听到"]', '[aria-label*="hear" i]'];
 
+/* 2FA/辅助输入探针（otp 守卫用）：TOTP 码框 + 辅助邮箱框 + 2FA 方式选项——
+   与 SEL.* 保持同集，可见性判定同 CAPTCHA_SELECTORS 路径。 */
+const OTP_HINT_SELECTORS = [
+  'input[name="totpPin"]', '#totpPin', 'input[id="idvPin"]',
+  'input[aria-label*="验证码"]', 'input[aria-label*="code" i]', 'input[type="tel"]',
+  'input#knowledge-preregistered-email-response', 'input[name="knowledgePreregisteredEmailResponse"]',
+  'input[aria-label*="辅助邮箱"]', 'input[aria-label*="恢复邮箱"]', 'input[aria-label*="recovery email" i]',
+  '[data-challengetype="6"]', '[data-challengetype="12"]'
+];
+
 function parseUrl(raw) {
   try {
     return new URL(raw);
@@ -304,31 +316,45 @@ function classify(rawUrl, text, domHint) {
     if (/\/challenge\/recaptcha/.test(path)) return { state: 'captcha' };
   }
 
+  const hintObj = domHint && typeof domHint === 'object' ? domHint : null;
+  /* 2FA 输入守卫（2026-12-14 用户裁决）：页面有可见 2FA/辅助输入 或 命中 2FA 页
+     关键字（otpPage 文案集）= 还在正常验证流程，挑战文案判据一律弃权放行——
+     「验证身份/确认是您本人」标题在 TOTP 页上天天出现，文案不可信、输入框才是铁证。 */
+  const otp = hintObj?.otp === true || has(NEEDLE.otpPage);
+
   if (has(NEEDLE.badPassword)) return { state: 'bad_password' };
   if (has(NEEDLE.noAccount)) return { state: 'no_account' };
   if (has(NEEDLE.suspended)) return { state: 'suspended' };
   // 内容级同样先判 captcha：挑战页常把「无法验证此浏览器」一类文案和输入框放在同一页，
   // 先判 blocked 会把人类可过的挑战页误判成硬拦截。
-  if (has(NEEDLE.captchaPage) || hintCaptcha) return { state: 'captcha' };
+  /* hintCaptcha=可见验证码控件（input#ca/audio）是 DOM 铁证——只许同级 DOM 证据
+     （hintObj.otp=可见 2FA 输入框）推翻；纯文案 otp（'Enter the code' 在两类页都可能
+     出现）压不住真控件。 */
+  if (!hintObj?.otp && (has(NEEDLE.captchaPage) || hintCaptcha)) return { state: 'captcha' };
   /* Verify-it's-you 人机墙（用户规则 2026-12-03）：
      「Verify it's you / 验证是您本人」标题 + 无可见密码输入框 + 页面已渲染 = 跳人机。
      两个守卫缺一不可：
        · 密码框守卫——重验证密码页也是同标题（challenge/pwd 虽然在 URL 层已被放行，
          但 confirmidentifier 等重验证变体同样有框）——有框 = 正常流程，放行；
        · rendered 守卫——SPA Loading 相位什么元素都没有，无框是假象，防误判。
-     hintObj 由 captchaDomHints() 结构化返回；旧字符串/缺字段形态 = 信息不足，不判。 */
-  const hintObj = domHint && typeof domHint === 'object' ? domHint : null;
+     hintObj/otp 在上方 badPassword 段前已定义。 */
   if (
     host === 'accounts.google.com'
     && /verify it['’]s you|验证是您本人|确认是您本人/i.test(low)
     && hintObj?.noPassword === true
     && hintObj?.rendered === true
+    && !otp
   ) {
     return { state: 'captcha' };
   }
+  /* Google multi-sign-in 会话上限页（84jtw17 实证 2026-12-14）：上限页文案里
+     常带「验证身份/确认是您本人」字样，落在 NEEDLE.verify 之前必须先判——
+     否则 AddSession 中后期撞上限会被误吞成 needs_verification → session_unconfirmed
+     虚报「要求验证身份」，真因（池满）反而被埋掉。 */
+  if (SESSION_LIMIT_RE.test(low)) return { state: 'session_limit' };
   if (has(NEEDLE.blocked)) return { state: 'blocked' };
-  if (has(NEEDLE.captcha)) return { state: 'captcha' };
-  if (has(NEEDLE.verify)) return { state: 'needs_verification' };
+  if (!otp && has(NEEDLE.captcha)) return { state: 'captcha' };
+  if (!otp && has(NEEDLE.verify)) return { state: 'needs_verification' };
   return null;
 }
 
@@ -436,7 +462,7 @@ async function captchaDomHints(page) {
         }
       };
       const found = [];
-      for (const sel of sels) {
+      for (const sel of sels.captcha) {
         const el = probe(sel);
         if (!el) continue;
         found.push(sel);
@@ -447,7 +473,10 @@ async function captchaDomHints(page) {
       /* 结构化扩展（Verify-it's-you 复合判据用）：
          noPassword = 无可见密码框（重验证密码页有框→放行；人机墙无框→判死）；
          rendered   = 有任何可见交互元素（SPA Loading 相位什么都没有→不判，防加载期误判）。
-         reCAPTCHA 墙的 iframe 也是 rendered 证据之一。 */
+         reCAPTCHA 墙的 iframe 也是 rendered 证据之一。
+         otp = 有可见 2FA/辅助输入（TOTP 码框/辅助邮箱框/2FA 方式选项）——
+           2026-12-14 用户裁决：2FA 码页被「验证身份」文案反复误杀成人机墙，
+           有框即还在正常流程，classify 对人机/验证类结局一律放行。 */
       const hasPassword = Boolean(probe('input[type="password"]'));
       const rendered = Boolean(
         probe('input')
@@ -456,13 +485,15 @@ async function captchaDomHints(page) {
         || probe('iframe')
         || probe('a[href]')
       );
+      const otp = Boolean((sels.otp || []).some((sel) => probe(sel)));
       return {
         text: found.join(' | '),
         captcha: found.length > 0,
         noPassword: !hasPassword,
-        rendered
+        rendered,
+        otp
       };
-    }, CAPTCHA_SELECTORS);
+    }, { captcha: CAPTCHA_SELECTORS, otp: OTP_HINT_SELECTORS });
   } catch {
     return '';
   }
@@ -1541,6 +1572,11 @@ async function loginGoogleInner(account, page, context, opts = {}) {
       }
     }
     if (rowContainerLogin && ['captcha','qr_challenge'].includes(state?.state)) return { ok: false, state: state.state, detail: `命中人机/验证挑战（${state.state}），已停止自动化` };
+    /* 会话上限页在主轮询中后期现身（填完邮箱/翻完选择器才弹）：直接判负交调度层
+       标满+改派，不进 verifyPage 分支被吞成 session_unconfirmed。 */
+    if (state?.state === 'session_limit') {
+      return { ok: false, state: 'session_limit', detail: '容器已达 Google 最大登录账号数（会话上限）' };
+    }
     if (state?.state === 'captcha') {
       // 出现人机验证：窗口保留，最多 challengeWaitMs 等用户手动过 —— 与 needs_verification 同一套等待逻辑
       const human = await waitForHumanChallenge(page, account, cfg, '需要人工过验证码（窗口已保留）', context);
