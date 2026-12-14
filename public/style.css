@@ -855,20 +855,20 @@ tr.px-checked td { background: var(--acc-bg); }
 .whoami .who-out:hover { background: var(--bg-hover, rgba(255,255,255,.06)); color: var(--txt); }
 
 /* ---- 系统账号表 ----
-   7 列，table-layout:fixed + 固定像素列宽：操作列写死 180px（三个 mini 按钮 nowrap 的实测
-   宽度 146px + 内边距），邮箱列吃剩余宽度并省略号截断。曾用百分比列宽，操作列按比例只分到
-   一点点、按钮被挤出卡片（2026-12-14 实证）。min-width 兜底窄视口：不够宽时 .user-wrap
-   横向滚动，绝不裁掉操作列。 */
+   7 列，table-layout:fixed + 固定像素列宽。每个固定列都按「该列最长内容 + 左右各 10px
+   内边距」实测取值，内容一律 nowrap，不再靠省略号兜底（省略号会把「超级管理员」截成
+   「超级管理…」、「2026-12-14 12:23」截成「2026-12-14 12:2」，2026-12-14 实证）。
+   邮箱列吃剩余宽度并省略号截断。min-width 兜底窄视口：不够宽时 .user-wrap 横向滚动。 */
 .user-wrap { overflow-x: auto; }
-.user-grid { table-layout: fixed; min-width: 740px; }
+.user-grid { table-layout: fixed; min-width: 920px; }
 .user-grid th, .user-grid td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 10px; padding-right: 10px; }
 .user-grid th:nth-child(1) { width: auto; }
-.user-grid th:nth-child(2) { width: 72px; }
-.user-grid th:nth-child(3) { width: 172px; }
-.user-grid th:nth-child(4) { width: 70px; }
-.user-grid th:nth-child(5) { width: 62px; }
-.user-grid th:nth-child(6) { width: 92px; }
-.user-grid th:nth-child(7) { width: 180px; }
+.user-grid th:nth-child(2) { width: 112px; }  /* 「超级管理员」徽章实测 75px + 内边距 */
+.user-grid th:nth-child(3) { width: 172px; }  /* 16 位 ID + 复制按钮 */
+.user-grid th:nth-child(4) { width: 70px; }   /* 表头「名下账号」 */
+.user-grid th:nth-child(5) { width: 62px; }   /* 表头「扫码数」 */
+.user-grid th:nth-child(6) { width: 122px; }  /* 「2026-12-14 12:23」实测 121px */
+.user-grid th:nth-child(7) { width: 180px; }  /* 三个 mini 按钮实测 146px + 内边距 */
 .user-grid td:last-child .actions { flex-wrap: nowrap; }
 .user-mail-cell { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .user-mail-cell .user-email { flex: 0 1 auto; min-width: 0; }
