@@ -856,13 +856,14 @@ tr.px-checked td { background: var(--acc-bg); }
 
 /* ---- 系统账号表 ---- */
 .user-grid { table-layout: fixed; }
-.user-grid th:nth-child(1) { width: 26%; }
-.user-grid th:nth-child(2) { width: 12%; }
-.user-grid th:nth-child(3) { width: 18%; }
-.user-grid th:nth-child(4) { width: 10%; }
-.user-grid th:nth-child(5) { width: 10%; }
-.user-grid th:nth-child(6) { width: 14%; }
-.user-grid th:nth-child(7) { width: 10%; }
+.user-grid th:nth-child(1) { width: 22%; }
+.user-grid th:nth-child(2) { width: 11%; }
+.user-grid th:nth-child(3) { width: 17%; }
+.user-grid th:nth-child(4) { width: 17%; }
+.user-grid th:nth-child(5) { width: 8%; }
+.user-grid th:nth-child(6) { width: 8%; }
+.user-grid th:nth-child(7) { width: 11%; }
+.user-grid th:nth-child(8) { width: 6%; }
 .user-email { font-weight: 600; color: var(--txt); word-break: break-all; }
 .user-id { font-family: var(--mono); font-size: 11.5px; color: var(--acc); display: inline-flex; align-items: center; gap: 6px; }
 .user-role { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line-strong); }
@@ -877,6 +878,14 @@ tr.px-checked td { background: var(--acc-bg); }
   font-size: 12.5px; line-height: 1.7;
 }
 .pw-reveal code { font-family: var(--mono); font-size: 14px; color: var(--ok); word-break: break-all; }
+
+/* 创建账号：密码行（输入框 + 随机 + 复制） */
+.pw-row { display: flex; gap: 6px; align-items: center; }
+.pw-row .input { flex: 1; min-width: 0; font-family: var(--mono); }
+.pw-row .btn.mini { white-space: nowrap; }
+.user-pw { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px; color: var(--txt-2); }
+.user-pw .pw-mask { letter-spacing: 1px; color: var(--dim); }
+.user-pw .pw-text { word-break: break-all; }
 
 /* 表单字段（创建账号弹窗） */
 .field { display: block; margin: 0 0 14px; }

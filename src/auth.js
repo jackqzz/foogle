@@ -138,6 +138,9 @@ export function can(user, action) {
     case 'users.password.change':
       // 超管/管理员可重置任何账号密码；本人改自己的密码走 self 分支
       return role === 'super' || role === 'admin';
+    case 'users.channel.password.read':
+      // 账号管理里查看「渠道」账号的明文密码（2026-12-14 用户裁决）
+      return role === 'super' || role === 'admin';
     case 'accounts.read':
       return role === 'super' || role === 'admin' || role === 'channel';
     case 'accounts.import':

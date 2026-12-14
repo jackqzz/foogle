@@ -734,3 +734,27 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
   钻取态文案叫导入子号却开母号导入的 bug）；`data-import-child`/`openImportForChild` 已删
 - 不可拉项置灰并标因：死号 / 已归属其它母号 / 已加入本家庭；默认预勾选"已归属未入家"的子号
 - txt 导入子号仍在子号页（importCtx='child'），系统外的新号先进池再从母号侧勾选拉
+
+## 系统账号体系（2026-12-14 用户裁决，取代扫码身份/渠道 key）
+
+**全站登录**：除登录页/静态资源/`/api/auth/login|logout|me`/`/api/health` 外都要会话 Cookie
+（`foogle_sid`，httpOnly、7 天、SameSite=Lax）。HTML 未登录 302 `/login`，API 返 401
+`{needLogin:true}`。口令 `scrypt$<salt>$<hash>`（`src/auth.js`），会话存 `db.sessions`。
+
+- **角色**：`super` 超管（全部）/ `admin` 管理员（不能增删账号、不能改角色；**可**创建渠道账号、
+  可改任意密码）/ `channel` 渠道（只扫码 + 导入，页面只放行 `/qrs`、`/qr/:id` 与其 API）。
+  能力矩阵 `src/auth.js#can()`——新增动作只加这里一张表
+- **账号**：id = 16 位大小写字母数字（`makeUserId`），登录名 = 邮箱（小写归一），无注册入口，
+  账号只由后台创建。首个超管启动自举（`ensureBootstrapAdmin`，空库时建
+  `FOOGLE_ADMIN_EMAIL||admin@foogle.local`，密码 `FOOGLE_ADMIN_PASSWORD` 或随机，只打日志一次）
+- **密码列（2026-12-14 用户裁决）**：渠道账号的明文密码可在「账号」页查看——store 里除
+  `passwordHash` 还留 `passwordPlain`，`GET /api/users` 只对 `role=channel` 且调用者有
+  `users.channel.password.read`（超管/管理员）时下发；登录响应/`/api/auth/me`/`/api/channels`
+  一律剥掉。**创建账号在表单里生成密码**（前端 `genPassword`，可手改），密码框旁有随机/复制按钮，
+  创建后**不再弹窗展示密码**
+- **扫码台导入入口已关（2026-12-14 用户裁决）**：`server.js` 常量 `QR_IMPORT_ENABLED=false`，
+  `/qrs` 的「＋ 导入账号」按钮/粘贴框/脚本整段不渲染；接口 `/api/accounts/import` 保留，改回 true 重启即恢复
+- **数据**：`db.users` / `db.sessions` 懒初始化（不进 migrateDb，保 dryRun 不写库契约）；
+  账号归属 `acc.channelUserId`（旧 `acc.channelId` 读兼容）。删渠道账号 → 名下 Google 号解绑回公共池
+- **测试夹具**：起 server 的脚本必须带 `users` + `sessions` 与 Cookie 头，
+  否则一律 401（见 test-job-dedup / test-container-panel）

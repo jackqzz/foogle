@@ -3475,6 +3475,24 @@ function bind() {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
+  const PW_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  /* 前端随机密码：与后端 makePassword 同字符集同长度（去掉 0/O/1/l/I 等易混字符）。
+     只是「默认值」——管理员可随意改成自己的密码，服务端仍会校验 ≥8 位。 */
+  function genPassword(len = 24) {
+    const buf = new Uint8Array(len);
+    (globalThis.crypto || {}).getRandomValues?.(buf);
+    let out = '';
+    for (let i = 0; i < len; i++) out += PW_CHARS[(buf[i] || Math.floor(Math.random() * 256)) % PW_CHARS.length];
+    return out;
+  }
+
+  /* 账号表里的密码单元：渠道账号（且当前登录者有权看）明文 + 复制，其余显「—」 */
+  function userPwCell(u) {
+    if (u.role !== 'channel' || !u.passwordPlain) return '<span class="dim">—</span>';
+    return `<span class="user-pw"><code class="pw-text">${esc(u.passwordPlain)}</code>` +
+      `<button class="btn mini channel-copy-icon" data-pw-copy="${esc(u.passwordPlain)}" title="复制密码" aria-label="复制密码">⧉</button></span>`;
+  }
+
   function renderUsers() {
     const me = state.userCache?.me || state.me || {};
     const caps = state.caps || {};
@@ -3499,7 +3517,7 @@ function bind() {
     const tb = $('#user-rows');
     if (!tb) return;
     if (!users.length) {
-      tb.innerHTML = '<tr><td colspan="7" class="dim" style="text-align:center;padding:24px">没有符合条件的账号</td></tr>';
+      tb.innerHTML = '<tr><td colspan="8" class="dim" style="text-align:center;padding:24px">没有符合条件的账号</td></tr>';
       return;
     }
     tb.innerHTML = users.map((u) => {
@@ -3515,6 +3533,7 @@ function bind() {
         <td><span class="user-email">${esc(u.email)}</span>${self ? '<span class="user-self">（当前登录）</span>' : ''}</td>
         <td><span class="user-role ${esc(u.role)}">${esc(u.roleLabel || u.role)}</span></td>
         <td><span class="user-id"><code>${esc(u.id)}</code><button class="btn mini channel-copy-icon" data-user-copy="${esc(u.id)}" title="复制账号 ID" aria-label="复制账号 ID">⧉</button></span></td>
+        <td>${userPwCell(u)}</td>
         <td>${u.role === 'channel' ? Number(u.accounts || 0) : '<span class="dim">—</span>'}</td>
         <td>${u.role === 'channel' ? Number(u.total || 0) : '<span class="dim">—</span>'}</td>
         <td><span class="user-time">${esc(fmtWhen(u.createdAt))}</span></td>
@@ -3533,18 +3552,11 @@ function bind() {
     }
   }
 
-  function showPassword(email, password) {
-    const box = $('#pw-reveal');
-    if (box) {
-      box.innerHTML = `账号 <b>${esc(email)}</b> 的密码：<br><code>${esc(password)}</code>`;
-    }
-    const m = $('#modal-user-pw');
-    if (m) m.hidden = false;
-    const btn = $('#pw-copy');
-    if (btn) btn.onclick = async () => {
-      const ok = await copyText(password);
-      toast(ok ? '密码已复制' : '复制失败，请手动选中', ok ? 'ok' : 'error');
-    };
+  /* 改密码的结果反馈：渠道账号的密码在表格里直接可见（刷新列表即可看到），
+     其它角色没有展示位，就把新密码放进 toast 里给操作者一次。 */
+  function notifyNewPassword(user, password) {
+    if (user?.role !== 'channel') toast(`密码已更新：${password}`, 'ok', 12000);
+    else toast('密码已更新', 'ok');
   }
 
   $('#btn-user-refresh')?.addEventListener('click', loadUsers);
@@ -3563,18 +3575,33 @@ function bind() {
       if (sel.selectedOptions[0]?.hidden) sel.value = 'channel';
     }
     $('#nu-email').value = '';
+    /* 每次打开都预填一枚新的随机密码——用户裁决：在创建页面生成，可直接改或复制 */
+    const pwInput = $('#nu-password');
+    if (pwInput) pwInput.value = genPassword();
     const m = $('#modal-user-create');
     if (m) m.hidden = false;
+  });
+
+  $('#nu-pw-regen')?.addEventListener('click', () => {
+    const pwInput = $('#nu-password');
+    if (pwInput) pwInput.value = genPassword();
+  });
+  $('#nu-pw-copy')?.addEventListener('click', async () => {
+    const pw = ($('#nu-password')?.value || '').trim();
+    if (!pw) return toast('密码为空', 'warn');
+    const ok = await copyText(pw);
+    toast(ok ? '密码已复制' : '复制失败，请手动选中', ok ? 'ok' : 'error');
   });
 
   $('#nu-submit')?.addEventListener('click', async () => {
     const email = ($('#nu-email').value || '').trim();
     const role = $('#nu-role').value;
+    const password = ($('#nu-password')?.value || '').trim();
     if (!email) return toast('请填写邮箱', 'warn');
+    if (password.length < 8) return toast('密码至少 8 位', 'warn');
     try {
-      const r = await api('/api/users', { method: 'POST', body: { email, role } });
+      const r = await api('/api/users', { method: 'POST', body: { email, role, password } });
       $('#modal-user-create').hidden = true;
-      showPassword(r.user.email, r.password);
       toast(`已创建账号 ${r.user.email}`, 'ok');
       await loadUsers();
     } catch (e) {
@@ -3584,13 +3611,19 @@ function bind() {
 
   document.addEventListener('click', async (ev) => {
     const copyBtn = ev.target.closest('[data-user-copy]');
+    const pwCopyBtn = ev.target.closest('[data-pw-copy]');
     const pwBtn = ev.target.closest('[data-user-pw]');
     const roleBtn = ev.target.closest('[data-user-role]');
     const delBtn = ev.target.closest('[data-user-del]');
-    if (!copyBtn && !pwBtn && !roleBtn && !delBtn) return;
+    if (!copyBtn && !pwCopyBtn && !pwBtn && !roleBtn && !delBtn) return;
     if (copyBtn) {
       const ok = await copyText(copyBtn.dataset.userCopy);
       toast(ok ? '账号 ID 已复制' : '复制失败', ok ? 'ok' : 'error');
+      return;
+    }
+    if (pwCopyBtn) {
+      const ok = await copyText(pwCopyBtn.dataset.pwCopy);
+      toast(ok ? '密码已复制' : '复制失败，请手动选中', ok ? 'ok' : 'error');
       return;
     }
     if (pwBtn) {
@@ -3600,8 +3633,8 @@ function bind() {
       if (pw === null) return;
       try {
         const r = await api(`/api/users/${id}`, { method: 'PATCH', body: { password: pw } });
-        showPassword(r.user.email, r.password);
-        toast('密码已更新', 'ok');
+        notifyNewPassword(r.user, r.password);
+        await loadUsers();
       } catch (e) {
         toast(`修改失败：${e.message}`, 'error');
       }

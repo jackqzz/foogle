@@ -243,6 +243,7 @@
                       <th>邮箱</th>
                       <th>角色</th>
                       <th>账号 ID</th>
+                      <th>密码</th>
                       <th>名下账号</th>
                       <th>扫码数</th>
                       <th>创建时间</th>
@@ -564,29 +565,19 @@
               <option value="super" data-need="usersCreateSuper">超级管理员（全部权限）</option>
             </select>
           </label>
-          <p class="hint">密码创建时随机生成，只在创建成功后显示一次。</p>
+          <label class="field">
+            <span>密码（已随机生成，可手动修改）</span>
+            <span class="pw-row">
+              <input id="nu-password" class="input" type="text" autocomplete="off" spellcheck="false" />
+              <button class="btn ghost mini" id="nu-pw-regen" type="button" title="重新随机生成">↻ 随机</button>
+              <button class="btn ghost mini channel-copy-icon" id="nu-pw-copy" type="button" title="复制密码" aria-label="复制密码">⧉</button>
+            </span>
+          </label>
+          <p class="hint">密码至少 8 位。创建后可在列表里查看/复制（渠道账号的密码仅超管与管理员可见）。</p>
         </div>
         <div class="modal-foot">
           <button class="btn ghost" data-close>取消</button>
           <button class="btn primary" id="nu-submit">创建</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 一次性密码展示 -->
-    <div class="modal" id="modal-user-pw" hidden>
-      <div class="modal-box">
-        <div class="modal-head">
-          <h2>密码</h2>
-          <button class="x" data-close>×</button>
-        </div>
-        <div class="modal-body">
-          <div class="pw-reveal" id="pw-reveal"></div>
-          <p class="hint">关闭后将无法再查看，请立即复制保存。</p>
-        </div>
-        <div class="modal-foot">
-          <button class="btn primary" id="pw-copy">复制密码</button>
-          <button class="btn ghost" data-close>关闭</button>
         </div>
       </div>
     </div>

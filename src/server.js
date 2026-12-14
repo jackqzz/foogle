@@ -447,9 +447,13 @@ function isPublicPath(method, p) {
   return method === 'GET' && STATIC_PUBLIC.test(p);
 }
 
-/** 从 Cookie 解析当前登录用户；无会话返回 null。 */
+/** 从 Cookie 解析当前登录用户；无会话返回 null。
+ *  剥掉 passwordPlain——本人不需要从会话里看自己密码（账号列表另有按角色下发的路径）。 */
 function currentUser(req) {
-  return userForToken(readCookie(req, SESSION_COOKIE));
+  const u = userForToken(readCookie(req, SESSION_COOKIE));
+  if (!u) return null;
+  const { passwordPlain, ...rest } = u;
+  return rest;
 }
 
 /** 渠道角色可达的路径：扫码台与导入。其余一律挡。 */
@@ -469,6 +473,11 @@ const ADMIN_DENIED = [
   ['POST', /^\/api\/stop-all$/],
   ['POST', /^\/api\/shutdown$/]
 ];
+
+/** 扫码台（/qrs）「导入账号」入口开关。
+ *  2026-12-14 用户裁决：渠道页面先关闭导入功能——置 false 即整块隐藏（按钮 + 粘贴框），
+ *  需要恢复时改回 true 重启即可，不用回滚代码。只影响前端入口，接口本身保留。 */
+const QR_IMPORT_ENABLED = false;
 
 function isHtmlNav(req) {
   return String(req.headers.accept || '').includes('text/html') && req.method === 'GET';
@@ -524,7 +533,9 @@ const server = http.createServer(async (req, res) => {
       if (!user) return sendJson(res, 401, { ok: false, error: '邮箱或密码不正确' });
       const token = await createSession(user.id, { ua: String(req.headers['user-agent'] || '') });
       res.setHeader('set-cookie', sessionCookie(token, { secure: false }));
-      return sendJson(res, 200, { ok: true, user, redirect: user.role === 'channel' ? '/qrs' : '/' });
+      /* 登录响应不回明文密码（本人无需看自己密码；查看渠道密码走 /api/users 的角色闸门） */
+      const { passwordPlain, ...me } = user;
+      return sendJson(res, 200, { ok: true, user: me, redirect: user.role === 'channel' ? '/qrs' : '/' });
     }
     if (method === 'POST' && p === '/api/auth/logout') {
       await destroySession(readCookie(req, SESSION_COOKIE));
@@ -546,7 +557,8 @@ const server = http.createServer(async (req, res) => {
           usersRoleChange: can(req.user, 'users.role.change'),
           usersDelete: can(req.user, 'users.delete'),
           usersPasswordChange: can(req.user, 'users.password.change'),
-          accountsImport: can(req.user, 'accounts.import')
+          accountsImport: can(req.user, 'accounts.import'),
+          usersSeeChannelPassword: can(req.user, 'users.channel.password.read')
         }
       });
     }
@@ -1535,11 +1547,11 @@ const server = http.createServer(async (req, res) => {
 <span id="scope" style="display:none;padding:2px 10px;border-radius:11px;font-size:12px;background:rgba(88,166,255,.14);color:#58a6ff;border:1px solid rgba(88,166,255,.4)"></span>
 <span id="cnt" style="color:#8b949e;font-size:13px"></span>
 <button onclick="poll()" style="padding:4px 12px;border:1px solid #30363d;background:transparent;color:#8b949e;border-radius:6px;cursor:pointer;font-size:12px">↻ 刷新</button>
-<button id="impBtn" onclick="openImport()" style="padding:4px 12px;border:1px solid rgba(88,166,255,.4);background:rgba(88,166,255,.12);color:#58a6ff;border-radius:6px;cursor:pointer;font-size:12px">＋ 导入账号</button>
+${QR_IMPORT_ENABLED ? '<button id="impBtn" onclick="openImport()" style="padding:4px 12px;border:1px solid rgba(88,166,255,.4);background:rgba(88,166,255,.12);color:#58a6ff;border-radius:6px;cursor:pointer;font-size:12px">＋ 导入账号</button>' : ''}
 <span id="who" style="display:flex;gap:6px;align-items:center"></span>
 ${backLink}
 </div>
-<!-- 导入账号（渠道角色唯一的控制台动作：导入即归本渠道） -->
+${QR_IMPORT_ENABLED ? `<!-- 导入账号（渠道角色唯一的控制台动作：导入即归本渠道） -->
 <div id="impBox" style="display:none;margin-top:14px;background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px">
   <div style="font-size:13px;color:#8b949e;margin-bottom:8px">每行一个账号，格式：<code style="color:#e6edf3">email----password----recovery----totp</code>（后三段可空）。导入的账号自动归到你名下。</div>
   <textarea id="impText" spellcheck="false" style="width:100%;min-height:120px;box-sizing:border-box;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:10px;font-family:ui-monospace,monospace;font-size:12.5px" placeholder="user1@gmail.com----pass----null----JBSWY3DPEHPK3PXP"></textarea>
@@ -1548,7 +1560,7 @@ ${backLink}
     <button onclick="document.getElementById('impBox').style.display='none'" style="padding:7px 14px;border:1px solid #30363d;background:transparent;color:#8b949e;border-radius:6px;cursor:pointer;font-size:12.5px">取消</button>
     <span id="impMsg" style="font-size:12.5px;color:#8b949e"></span>
   </div>
-</div>
+</div>` : ''}
 <div id="empty" style="display:none;color:#8b949e;padding:48px 0;text-align:center">暂无待扫码的 QR —— 点「↻ 刷新」查看最新队列</div>
 <div id="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-top:16px"></div>
 ${qrReportHtml}
@@ -1580,8 +1592,9 @@ if(ME.role==='channel'){
 }
 var mine=new Set(); /* 我认领中的 accountId：静默续租防 lease 过期 */
 function h(t,s,x){var e=document.createElement(t);if(s)e.style.cssText=s;if(x!=null)e.innerHTML=x;return e;}
-/* 导入账号（2026-12-14 用户裁决：渠道角色只有扫码 + 导入两项权限）。
-   导入成功后服务端按登录账号自动归属，这里只负责提交与反馈。 */
+${QR_IMPORT_ENABLED ? `/* 导入账号（2026-12-14 用户裁决：渠道角色只有扫码 + 导入两项权限）。
+   导入成功后服务端按登录账号自动归属，这里只负责提交与反馈。
+   QR_IMPORT_ENABLED=false 时按钮、粘贴框与本段一起不渲染（入口整体关闭）。 */
 function openImport(){
   var box=document.getElementById('impBox');
   box.style.display=box.style.display==='none'?'block':'none';
@@ -1603,7 +1616,7 @@ function submitImport(btn){
       if(j.added>0){ta.value='';poll();}
     })
     .catch(function(){btn.disabled=false;msg.style.color='#f85149';msg.textContent='网络错误';});
-}
+}` : ''}
 function act(id,kind,btn){
   btn.disabled=true;
   fetch('/api/accounts/'+id+(kind==='refresh'?'/qr-refresh':'/qr-resolve'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(kind==='refresh'?{}:{action:kind})})
@@ -3151,10 +3164,24 @@ setInterval(renewMine,30000); poll();
      *   super  全部
      *   admin  不能增删账号、不能改角色；可创建「渠道」账号、可改任意账号密码
      *   channel 只扫码 + 导入（server 顶部 channelAllowed 已挡页面）
-     * 列表不含哈希；创建/重置接口把明文密码**一次性**返回给调用者展示。 */
+     * 列表不含哈希。明文密码（passwordPlain）只对「渠道」账号、且仅在调用者拥有
+     * users.channel.password.read（超管/管理员）时下发——用户裁决：管理员可在账号
+     * 管理里查看渠道账号密码。其它条目一律剥掉，账号列表不会变成密码字典。 */
+    const seeChannelPw = can(req.user, 'users.channel.password.read');
+    /* 单个用户视图：与列表同规——非渠道或调用者无权时剥掉明文密码 */
+    const userView = (u) => {
+      if (!u) return u;
+      const out = { ...u };
+      if (!(seeChannelPw && u.role === 'channel')) delete out.passwordPlain;
+      return out;
+    };
     const usersList = () => {
       const stat = channelUserStats();
-      return listUsers().map((u) => (u.role === 'channel' ? { ...u, ...(stat[u.id] || {}) } : u));
+      return listUsers().map((u) => {
+        const out = u.role === 'channel' ? { ...u, ...(stat[u.id] || {}) } : { ...u };
+        if (!(seeChannelPw && u.role === 'channel')) delete out.passwordPlain;
+        return out;
+      });
     };
     if (method === 'GET' && p === '/api/users') {
       if (!can(req.user, 'users.read')) return sendJson(res, 403, { ok: false, error: '无权查看账号列表' });
@@ -3168,10 +3195,12 @@ setInterval(renewMine,30000); poll();
       if (role === 'channel' ? !can(req.user, 'users.create.channel') : req.user.role !== 'super') {
         return sendJson(res, 403, { ok: false, error: '无权创建该角色的账号' });
       }
-      const r = await createUser({ email: body.email, role, createdBy: req.user.id });
+      const r = await createUser({ email: body.email, role, createdBy: req.user.id, password: body.password });
       if (r.error) return sendJson(res, 400, { ok: false, error: r.error });
       logger.info(`新建系统账号 ${r.user.email}（${ROLE_LABEL[role]}）by ${req.user.email}`);
-      return sendJson(res, 200, { ok: true, user: r.user, password: r.password });
+      /* 回传密码只用于「创建后立即展示」；前端新流程是在创建表单里自带密码，
+         这个字段仅作兼容（旧调用方）。 */
+      return sendJson(res, 200, { ok: true, user: userView(r.user), password: r.password });
     }
     const mUser = p.match(/^\/api\/users\/([A-Za-z0-9]{16})$/);
     if (mUser && method === 'PATCH') {
@@ -3189,9 +3218,9 @@ setInterval(renewMine,30000); poll();
         if (!self && !can(req.user, 'users.password.change')) return sendJson(res, 403, { ok: false, error: '无权修改该账号密码' });
         const r = await setUserPassword(target.id, String(body.password || ''));
         if (r.error) return sendJson(res, 400, { ok: false, error: r.error });
-        return sendJson(res, 200, { ok: true, user: getUser(target.id), password: r.password });
+        return sendJson(res, 200, { ok: true, user: userView(getUser(target.id)), password: r.password });
       }
-      return sendJson(res, 200, { ok: true, user: getUser(target.id) });
+      return sendJson(res, 200, { ok: true, user: userView(getUser(target.id)) });
     }
     if (mUser && method === 'POST' && p.endsWith('/password')) {
       /* 兼容形态：POST /api/users/:id/password（上面 PATCH 也支持） */
@@ -3202,7 +3231,7 @@ setInterval(renewMine,30000); poll();
       if (!self && !can(req.user, 'users.password.change')) return sendJson(res, 403, { ok: false, error: '无权修改该账号密码' });
       const r = await setUserPassword(target.id, String(body.password || ''));
       if (r.error) return sendJson(res, 400, { ok: false, error: r.error });
-      return sendJson(res, 200, { ok: true, user: r.user, password: r.password });
+      return sendJson(res, 200, { ok: true, user: userView(r.user), password: r.password });
     }
     if (mUser && method === 'DELETE') {
       if (!can(req.user, 'users.delete')) return sendJson(res, 403, { ok: false, error: '无权删除账号' });

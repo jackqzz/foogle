@@ -125,6 +125,22 @@ await checkAsync('创建系统账号：非法邮箱 / 角色被拒', async () =>
   assert.ok(!(await createUser({ email: 'a@b.com', role: 'root' })).user);
 });
 
+await checkAsync('创建系统账号：可指定密码；明文随列表下发（管理员查看渠道密码）', async () => {
+  useDb();
+  const r = await createUser({ email: 'own@x.com', role: 'channel', password: 'MyOwnPass123' });
+  assert.ok(r.user, `创建失败: ${r.error}`);
+  assert.strictEqual(r.password, 'MyOwnPass123');
+  assert.ok(authenticate('own@x.com', 'MyOwnPass123'));
+  const row = listUsers().find((u) => u.id === r.user.id);
+  assert.strictEqual(row.passwordPlain, 'MyOwnPass123', '列表应带明文供管理员查看');
+  assert.ok(!('passwordHash' in row), '列表不得下发哈希');
+  /* 改密后明文同步更新 */
+  await setUserPassword(r.user.id, 'AnotherPass456');
+  const row2 = listUsers().find((u) => u.id === r.user.id);
+  assert.strictEqual(row2.passwordPlain, 'AnotherPass456');
+  assert.ok(authenticate('own@x.com', 'AnotherPass456'));
+});
+
 await checkAsync('登录校验：正确密码通过、错误拒绝、停用拒绝', async () => {
   useDb();
   const r = await createUser({ email: 'u@x.com', role: 'admin' });
