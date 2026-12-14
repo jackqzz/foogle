@@ -1438,7 +1438,7 @@ export class Runner {
     }
   }
 
-  async ensureLoggedIn(account, session, { fresh = false } = {}) {
+  async ensureLoggedIn(account, session, { fresh = false, relogin = true } = {}) {
     const target = this.resolveSessionTarget(account);
     if (target.container) {
       // 优先走 ListAccounts 协议零导航取证（~100ms 拿准确 authuser + Cookie 有效状态）；不可用时回落 scanless 单页取证
@@ -1477,6 +1477,15 @@ export class Runner {
     }
     const probe = await probeLogin(session.page, session.context, { navigate: true });
     if (probe.loggedIn && (!probe.email || sameGoogleAccount(probe.email, account.email))) return { ok: true, probe };
+    /* 母号类操作会话失效门禁（2026-12-14 用户裁决，gray26220 实证）：
+       掉登录后自动重登会撞 reCAPTCHA 人机墙（等 300s 人工 + CDP 挂死风险）——
+       relogin:false 时直接弃单标 logged_out，由人工登录恢复后再跑。 */
+    if (!relogin) {
+      const why = probe.email ? `窗内会话为 ${probe.email}` : 'cookie 已失效';
+      logger.warn(`[${account.email}] 会话失效（${why}），不执行家庭操作——需先手动登录恢复`);
+      await setStatus(account.id, 'logged_out', `会话失效（${why}）`).catch(() => {});
+      return { ok: false, sessionInvalid: true, detail: `母号会话失效（${why}）——先跑「登录」恢复后再试`, probe };
+    }
     logger.warn(`[${account.email}] 会话无效，先执行登录`);
     const r = await loginGoogle(account, session.page, session.context);
     if (r.ok) {
@@ -1512,7 +1521,7 @@ export class Runner {
     const { session, opened } = await this.ensureSession(account, 'family');
     let keepAlive = false;
     try {
-      const auth = await this.ensureLoggedIn(account, session);
+      const auth = await this.ensureLoggedIn(account, session, { relogin: false });
       if (!auth.ok) {
         keepAlive = this.keepOnError();
         return { ok: false, detail: `登录失败，未执行邀请: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
@@ -1626,7 +1635,7 @@ export class Runner {
     if (account.parentId || account.role === 'child') return { ok: false, detail: '取消邀请只能由母号执行' };
     const { session, opened } = await this.ensureSession(account, 'familycancel');
     try {
-      const auth = await this.ensureLoggedIn(account, session);
+      const auth = await this.ensureLoggedIn(account, session, { relogin: false });
       if (!auth.ok) return { ok: false, detail: `登录失败: ${auth.login?.detail || ''}`, keepOpen: this.keepOnError() };
       const { listFamilyEntries, cancelInvitationRpc } = await import('./google/family-proto.js');
       await session.page.goto('https://myaccount.google.com/family/details?hl=en', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
@@ -1668,7 +1677,7 @@ export class Runner {
     }
     const { session } = await this.ensureSession(account, 'familysync');
     try {
-      const auth = await this.ensureLoggedIn(account, session);
+      const auth = await this.ensureLoggedIn(account, session, { relogin: false });
       if (!auth.ok) {
         return { ok: false, detail: `登录失败，未同步: ${auth.login?.detail || ''}`, keepOpen: this.keepOnError() };
       }
@@ -1798,7 +1807,7 @@ export class Runner {
     let keepAlive = false;
     const dryRun = Boolean(job?.params?.dryRun);
     try {
-      const auth = await this.ensureLoggedIn(account, session);
+      const auth = await this.ensureLoggedIn(account, session, { relogin: false });
       if (!auth.ok) {
         keepAlive = this.keepOnError();
         return { ok: false, detail: `登录失败，未执行移除: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
@@ -2061,7 +2070,7 @@ export class Runner {
     const { session, opened } = await this.ensureSession(account, 'family');
     let keepAlive = false;
     try {
-      const auth = await this.ensureLoggedIn(account, session);
+      const auth = await this.ensureLoggedIn(account, session, { relogin: false });
       if (!auth.ok) {
         keepAlive = this.keepOnError();
         return { ok: false, detail: `登录失败，未执行开启: ${auth.login?.detail || ''}`, keepOpen: keepAlive };
