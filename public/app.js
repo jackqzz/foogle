@@ -1369,6 +1369,14 @@ async function loadConfig() {
     $('#cfg-push-token').value = mr.token || '';
     $('#cfg-push-group').value = mr.group || 'shared';
   }
+  const bk = data.config.push?.targets?.bykey || {};
+  if ($('#cfg-bykey-enabled')) {
+    $('#cfg-bykey-enabled').checked = bk.enabled !== false;
+    $('#cfg-bykey-base').value = bk.baseUrl || '';
+    $('#cfg-bykey-batch').value = bk.batch || '';
+    $('#cfg-bykey-user').value = bk.username || '';
+    $('#cfg-bykey-pass').value = bk.password || '';
+  }
   $('#cfg-meta').textContent = `Node ${data.meta.node} · Chrome ${data.meta.chromeMajor} · 实例 ${data.meta.liveSessions}`;
 }
 
@@ -4230,32 +4238,43 @@ function bind() {
   };
 
   /* 设置页推送目标连通性：表单值优先，先测后存（同 roxy probe 模式） */
-  if ($('#btn-push-probe')) {
-    $('#btn-push-probe').onclick = async () => {
-      const btn = $('#btn-push-probe');
-      const out = $('#cfg-push-probe-result');
-      btn.disabled = true;
-      out.textContent = '测试中…';
-      out.style.color = 'var(--dim)';
-      try {
-        const r = await api('/api/push/probe', {
-          method: 'POST',
-          body: { baseUrl: $('#cfg-push-base').value.trim(), token: $('#cfg-push-token').value.trim() }
-        });
-        if (r.ok) {
-          out.style.color = 'var(--ok)';
-          out.textContent = `✓ 连通 ${r.ms}ms${r.count != null ? ` · ${r.detail || ''}` : ''}`;
-        } else {
-          out.style.color = 'var(--err)';
-          out.textContent = `✗ ${r.error || '连接失败'}${r.ms ? `（${r.ms}ms）` : ''}`;
-        }
-      } catch (e) {
+  const pushProbe = async (btn, out, body) => {
+    btn.disabled = true;
+    out.textContent = '测试中…';
+    out.style.color = 'var(--dim)';
+    try {
+      const r = await api('/api/push/probe', { method: 'POST', body });
+      if (r.ok) {
+        out.style.color = 'var(--ok)';
+        out.textContent = `✓ 连通 ${r.ms}ms${r.detail ? ` · ${r.detail}` : ''}`;
+      } else {
         out.style.color = 'var(--err)';
-        out.textContent = `✗ 请求失败：${e.message}`;
-      } finally {
-        btn.disabled = false;
+        out.textContent = `✗ ${r.error || '连接失败'}${r.ms ? `（${r.ms}ms）` : ''}`;
       }
-    };
+    } catch (e) {
+      out.style.color = 'var(--err)';
+      out.textContent = `✗ 请求失败：${e.message}`;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  if ($('#btn-push-probe')) {
+    $('#btn-push-probe').onclick = () =>
+      pushProbe($('#btn-push-probe'), $('#cfg-push-probe-result'), {
+        target: 'matrixrouter',
+        baseUrl: $('#cfg-push-base').value.trim(),
+        token: $('#cfg-push-token').value.trim()
+      });
+  }
+  if ($('#btn-bykey-probe')) {
+    $('#btn-bykey-probe').onclick = () =>
+      pushProbe($('#btn-bykey-probe'), $('#cfg-bykey-probe-result'), {
+        target: 'bykey',
+        type: 'agyopen',
+        baseUrl: $('#cfg-bykey-base').value.trim(),
+        username: $('#cfg-bykey-user').value.trim(),
+        password: $('#cfg-bykey-pass').value.trim()
+      });
   }
 
   /* 导入弹窗 */
@@ -4391,7 +4410,19 @@ function bind() {
                   baseUrl: $('#cfg-push-base').value.trim(),
                   token: $('#cfg-push-token').value.trim(),
                   group: $('#cfg-push-group').value || 'shared'
-                }
+                },
+                ...($('#cfg-bykey-enabled')
+                  ? {
+                      bykey: {
+                        type: 'agyopen',
+                        enabled: $('#cfg-bykey-enabled').checked,
+                        baseUrl: $('#cfg-bykey-base').value.trim(),
+                        batch: $('#cfg-bykey-batch').value.trim(),
+                        username: $('#cfg-bykey-user').value.trim(),
+                        password: $('#cfg-bykey-pass').value.trim()
+                      }
+                    }
+                  : {})
               }
             }
           }

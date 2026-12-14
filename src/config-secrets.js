@@ -41,7 +41,15 @@ export function maskConfig(cfg = {}) {
     out.push = {
       ...cfg.push,
       targets: Object.fromEntries(
-        Object.entries(targets).map(([id, t]) => [id, { ...(t || {}), token: maskStr(t?.token) }])
+        Object.entries(targets).map(([id, t]) => [
+          id,
+          {
+            ...(t || {}),
+            token: maskStr(t?.token),
+            /* password 只在字段已存在时参与掩码——不存在的目标不凭空造 password:'' 叶子 */
+            ...(t && Object.hasOwn(t, 'password') ? { password: maskStr(t.password) } : {})
+          }
+        ])
       )
     };
   }

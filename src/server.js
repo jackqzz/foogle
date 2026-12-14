@@ -3262,9 +3262,13 @@ setInterval(renewMine,30000); poll();
     if (method === 'POST' && p === '/api/push/probe') {
       const body = await readBody(req).catch(() => ({}));
       const { pushProbe } = await import('./push.js');
-      const type = body.type || 'matrixrouter';
-      const token = unmaskField(body.token) ?? String(config.push?.targets?.[type]?.token || '');
-      const r = await pushProbe({ type, baseUrl: body.baseUrl, token });
+      const targetId = String(body.target || 'matrixrouter');
+      const saved = config.push?.targets?.[targetId] || {};
+      const type = body.type || saved.type || targetId;
+      const token = unmaskField(body.token) ?? String(saved.token || '');
+      const username = unmaskField(body.username) ?? String(saved.username || '');
+      const password = unmaskField(body.password) ?? String(saved.password || '');
+      const r = await pushProbe({ type, baseUrl: body.baseUrl || saved.baseUrl, token, username, password });
       return sendJson(res, 200, { ok: r.ok !== false, ...r });
     }
 
