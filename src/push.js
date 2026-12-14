@@ -15,6 +15,7 @@
  *   - 日志不落 refresh_token / token 原文
  * ------------------------------------------------------------------ */
 
+import { createHash } from 'node:crypto';
 import { config } from './config.js';
 import { logger } from './util/log.js';
 import { effectiveProxyOf, patchAccount, getAccount, listProxies } from './store.js';
@@ -103,18 +104,22 @@ const mrEmailOf = (row) => String(row?.email || row?.label || row?.name || '').t
  * 纪律：access_token/refresh_token 不落日志；429 退避（Retry-After）；
  *       requestId 一批一 UUID——重发同一批要复用 requestId 才会幂等，我们不复用（每轮是新批）。
  * ------------------------------------------------------------------ */
-const agyTokens = new Map(); // targetId -> {token, exp}
+const agyTokens = new Map(); // targetId -> { scope, token, exp }
 
-async function agyToken(t) {
-  const c = agyTokens.get(t.id);
-  if (c && c.exp > Date.now() + 60_000) return c.token;
+async function agyToken(t, { probe = false } = {}) {
+  // Each probe authenticates the current draft and leaves the delivery token cache alone.
+  const scope = probe ? '' : createHash('sha256').update(JSON.stringify([t.baseUrl, t.username, t.password])).digest('hex');
+  const c = probe ? undefined : agyTokens.get(t.id);
+  if (c?.scope === scope && c.exp > Date.now() + 60_000) return c.token;
   const r = await pushFetch(`${t.baseUrl}/open/v1/auth/token`, { method: 'POST', body: { username: t.username, password: t.password } });
   if (r.cfBlocked) throw new Error(CF_MSG);
   if (r.status === 429) throw new Error(`令牌限流（HTTP 429，Retry-After ${r.data?.retry_after || '?'}s）`);
   const tok = r.data?.access_token || r.data?.data?.access_token || '';
-  if (!tok) throw new Error(`令牌获取失败：HTTP ${r.status}${r.data?.error ? ` ${r.data.error}` : ''}${r.data?.error_description ? ` ${r.data.error_description}` : ''}`);
+  if (!tok || r.status < 200 || r.status >= 300) {
+    throw new Error(`令牌获取失败：HTTP ${r.status}${r.data?.error ? ` ${r.data.error}` : ''}${r.data?.error_description ? ` ${r.data.error_description}` : ''}`);
+  }
   const ttl = Number(r.data?.expires_in || r.data?.data?.expires_in || 3600);
-  agyTokens.set(t.id, { token: tok, exp: Date.now() + ttl * 1000 });
+  if (!probe) agyTokens.set(t.id, { scope, token: tok, exp: Date.now() + ttl * 1000 });
   return tok;
 }
 
@@ -255,10 +260,11 @@ export async function pushProbe({ type, baseUrl, token, username, password }) {
   if (type === 'agyopen') {
     if (!username || !password) return { ok: false, error: '用户名/密码为空' };
     try {
-      const tok = await agyToken({ id: 'probe', baseUrl: base, username, password });
+      const tok = await agyToken({ baseUrl: base, username, password }, { probe: true });
       const o = await pushFetch(`${base}/open/v1/intake/options`, { bearer: tok, timeoutMs: 15000 });
       if (o.cfBlocked) return { ok: false, error: CF_MSG };
       if (!o.isJson) return { ok: false, ms: o.ms, error: `录入选项 HTTP ${o.status} 非 JSON` };
+      if (o.status < 200 || o.status >= 300) return { ok: false, ms: o.ms, error: `录入选项 HTTP ${o.status}` };
       const d = intakeOptions(o.data);
       const tpls = (d.templates || []).length;
       const batches = (d.templates || []).reduce((n, x) => n + (x.batches || []).length, 0);
