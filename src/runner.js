@@ -2381,11 +2381,12 @@ export class Runner {
         const fpErr = String(finalProbe?.detail || finalProbe?.probe?.error || '未知错误').slice(0, 120);
         const requiresVerification = /verify your account|validation_required|further action is required|verify=/i.test(
           `${finalProbe?.detail || ''} ${finalProbe?.probe?.error || ''}`);
-        /* 验证门拉不出 + 探测失败但无验证门证据 → 判通过（2026-12-14 m776bemz 实证）：
-           「You do not have a valid license」403 是许可滞后/分层信号，不是验证门——
-           门还在的账号重拉必弹 QR；门没了 = Google 侧验证已完成，残留 403 交给
-           下一轮 agprobe 收敛（许可生效有延迟）。只有终探测仍喊 verify 的才维持未解锁。 */
-        if (!requiresVerification) {
+        const licenseErr = /valid license|license of this product|没有.*许可/i.test(fpErr);
+        /* 验证门拉不出 = 门消失 = 验证已完成（2026-12-14 m776bemz 实证）——
+           判通过的两条证据：探测端已见 unlocked 信号，或失败仅为「no valid license」403
+           （许可滞后/分层信号，下一轮 agprobe 收敛）。网络/超时等无证据失败不落判通过，
+           回 qr_unverified 等下轮；终探测仍喊 verify 的维持未解锁。 */
+        if (finalProbe?.unlock === 'unlocked' || (!requiresVerification && licenseErr)) {
           const detail = `重拉验证门未再弹 QR（验证门消失=验证已完成）→ 判已解锁；API 残留非验证门错误：${fpErr}`;
           await this.markShellState(account, 'clean', detail, 'auto').catch(() => {});
           const prev = getAccount(account.id)?.agy || {};
@@ -2398,6 +2399,11 @@ export class Runner {
             keepOpen: retry?.keepOpen !== false,
             shell: retry, probe: finalProbe, probeAttempts: probes
           };
+        }
+        if (qrSessionId && !requiresVerification) {
+          const detail = '最终复核未取得明确的验证结果，请核对账号状态';
+          await addHistory(account.id, { action: 'gcpunlock', ok: false, state:'qr_unverified', detail });
+          return { ok:false, state:'qr_unverified', detail, keepOpen:true, shell:retry, probe:finalProbe, probeAttempts:probes };
         }
         const detail = `复核探测 3 连败，重拉验证门未再弹 QR——但终探测仍要求验证：${fpErr}（shell=clean 但 API 仍喊 verify，维持未解锁）`;
         await this.markShellState(account, 'clean', `重拉验证门未再弹（shell=clean）；API 探测仍要求验证：${fpErr}`, 'auto').catch(() => {});

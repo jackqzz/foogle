@@ -143,7 +143,8 @@ for (const [scenario, passAt, expected] of [
     assert.ok(start > 0 && end > start);
     let calls=0;
     const runner = runInNewContext(`new (class {${source.slice(start,end)}})()`,{
-      getAccount:()=>account, sleep:async()=>{}, addHistory:async()=>{}, qrSessionResolve:store.qrSessionResolve
+      getAccount:()=>account, sleep:async()=>{}, addHistory:async()=>{}, qrSessionResolve:store.qrSessionResolve,
+      patchAccount:async(id,p)=>{Object.assign(account.agy,p.agy||{});}
     });
     runner.markShellState=async(_,state)=>{account.agy.shell={state};};
     runner.doAgProbe=async()=>{
