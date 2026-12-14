@@ -62,7 +62,7 @@ export function isLoginPageUrl(rawUrl) {
    to the maximum number of accounts...sign out of all Google Accounts...Click Here"。
    那页唯一出口是「签出全部账号」链接——绝不能点（会团灭容器内全部会话）。
    检出后回 session_limit 交调度层标满+改派容器重试。 */
-const SESSION_LIMIT_RE = /maximum number of accounts|sign out of all google accounts|已达.{0,8}(?:账号|帳號|帳戶).{0,8}上限/i;
+const SESSION_LIMIT_RE = /maximum number of accounts|too many (?:google )?accounts|sign out of all google accounts|(?:已达|达到|超过).{0,10}(?:账号|帳號|帳戶).{0,8}(?:数量.{0,4})?上限/i;
 
 async function isSessionLimitPage(page) {
   const t = await pageText(page).catch(() => '');
@@ -326,6 +326,11 @@ function classify(rawUrl, text, domHint) {
   ) {
     return { state: 'captcha' };
   }
+  /* Google multi-sign-in 会话上限页（84jtw17 实证 2026-12-14）：上限页文案里
+     常带「验证身份/确认是您本人」字样，落在 NEEDLE.verify 之前必须先判——
+     否则 AddSession 中后期撞上限会被误吞成 needs_verification → session_unconfirmed
+     虚报「要求验证身份」，真因（池满）反而被埋掉。 */
+  if (SESSION_LIMIT_RE.test(low)) return { state: 'session_limit' };
   if (has(NEEDLE.blocked)) return { state: 'blocked' };
   if (has(NEEDLE.captcha)) return { state: 'captcha' };
   if (has(NEEDLE.verify)) return { state: 'needs_verification' };
@@ -1541,6 +1546,11 @@ async function loginGoogleInner(account, page, context, opts = {}) {
       }
     }
     if (rowContainerLogin && ['captcha','qr_challenge'].includes(state?.state)) return { ok: false, state: state.state, detail: `命中人机/验证挑战（${state.state}），已停止自动化` };
+    /* 会话上限页在主轮询中后期现身（填完邮箱/翻完选择器才弹）：直接判负交调度层
+       标满+改派，不进 verifyPage 分支被吞成 session_unconfirmed。 */
+    if (state?.state === 'session_limit') {
+      return { ok: false, state: 'session_limit', detail: '容器已达 Google 最大登录账号数（会话上限）' };
+    }
     if (state?.state === 'captcha') {
       // 出现人机验证：窗口保留，最多 challengeWaitMs 等用户手动过 —— 与 needs_verification 同一套等待逻辑
       const human = await waitForHumanChallenge(page, account, cfg, '需要人工过验证码（窗口已保留）', context);
