@@ -13,7 +13,10 @@
 - **拉取鉴权**：两库 `core.sshcommand` 均指向 `~/.ssh/jackqzz.prv`（已就位，jackqzz 身份拉取）。
   youngj 另有 `~/.ssh/config` 配 flappyknight 协作者 key 兜底
 - **部署流**：本机 `git push origin main`（+geeks）→ 服务器 `git fetch origin && git reset --hard origin/main`
-  → `git status` 应只剩 `??` 临时产物 → 改到 `src/` 才 `./restart.sh`
+  → `git status` 应只剩 `??` 临时产物 → **`cd web && npm ci && npm run build`**（React 控制台，dist gitignore 不入库，
+  每次部署必建）→ `./restart.sh`
+- **服务器 node 路径**：youngj 走 nvm 自举（`export NVM_DIR=$HOME/.nvm && . $NVM_DIR/nvm.sh`）；
+  jolte 无 nvm，node 在 `/home/jolte/node/bin`（部署命令前置 `export PATH=/home/jolte/node/bin:$PATH`）
 - **铁律**：服务器侧**绝不手改文件**——`reset --hard` 会静默覆盖非 git 来源的改动；
   要改就回本机改走 commit。data/ config/settings.json node_modules profiles/ 均 gitignore 不受 reset 影响
 
