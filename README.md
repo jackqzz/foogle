@@ -42,7 +42,7 @@
 
 ### React 网页后台
 
-网页后台包含账号和归档管理、代理池、池容器、任务日志、运维概览、自动化、系统账号、渠道与运行设置。入口是 `/`，各页面直接使用 `/accounts/masters`、`/accounts/children`、`/settings` 等路径。已有的 `/app/...` 页面链接会跳转到对应地址。
+网页后台包含账号和归档管理、代理池、池容器、任务日志、运维概览、自动化、系统账号、渠道与运行设置。入口是 `/`，各页面直接使用 `/accounts/masters`、`/accounts/children`、`/settings` 等路径。已有的 `/app/...` 页面链接会保留查询参数并跳转到对应地址。旧版网页面板已下线。
 可在母号详情的「关联子号」区绑定、更换或解绑已有 Roxy 窗口。
 右上角的「任务与日志」打开常驻右栏。切换页面时保留展开状态和当前标签，任务和日志列表可独立滚动。
 
@@ -66,9 +66,9 @@ npm --prefix web run build
 
 构建后，首次启动用 `./start.sh`，升级运行中的实例用 `./restart.sh`。打开 `http://127.0.0.1:8787/` 登录后台。
 
-`web/dist/` 被 Git 忽略。可以在服务器构建，也可以将 CI 构建出的完整 `web/dist/` 随同版本的后端发布。后台提示尚未构建时，检查发布目录的 `web/dist/index.html` 和 `web/dist/assets/`。
+`web/dist/` 被 Git 忽略。可以在服务器构建，也可以将 CI 构建出的完整 `web/dist/` 随同版本的后端发布。升级时请一并更新后端源码和完整的 `web/dist/`。后台返回 503 并提示尚未构建时，检查发布目录的 `web/dist/index.html` 和 `web/dist/assets/`。登录页和扫码工作台随服务源码发布。
 
-反向代理可以转发整个站点。若采用路径白名单，需要转发 `/`、后台页面路径、`/assets/*`、`/login`、`/login.css`、`/login.js`、`/api/*`、`/qrs`、`/qrc`、`/qrc/*`、`/qr/*`、`/qr-queue.css` 和 `/qr-queue.js`。为兼容旧书签也转发 `/app` 和 `/app/*`。`/api/events` 需要保持 SSE 流式响应。
+反向代理可以转发整个站点。若采用路径白名单，需要转发 `/`、`/overview`、`/tasks`、`/accounts/*`、`/pools`、`/proxies`、`/automation`、`/users`、`/channels`、`/settings`、`/assets/*`、`/login`、`/login.css`、`/login.js`、`/api/*`、`/qrs`、`/qrc`、`/qrc/*`、`/qr/*`、`/qr-queue.css` 和 `/qr-queue.js`。为兼容旧书签也转发 `/app` 和 `/app/*`。`/api/events` 需要保持 SSE 流式响应。
 
 制作 Windows Electron 安装包前先构建网页后台。打包配置会将生成的文件放入 `resources/app-runtime/web/dist/`。
 
@@ -76,17 +76,21 @@ npm --prefix web run build
 
 管理页面和扫码工作台通过 `/login` 使用系统账号登录。空库首次启动前，可在 `config/settings.json` 设置 `auth.adminEmail` 和 `auth.adminPassword` 来创建首个超级管理员。通过「系统账号」页面创建账号、重置密码和管理角色，操作范围由登录角色决定。
 
-扫码工作台在 `/qrs`，`/qrc` 是别名。渠道账号登录后可访问本渠道和未归属账号的扫码数据。超管和管理员可访问管理后台。扫码操作在当前页反馈，换新和复核期间会及时更新状态。
+从受保护页面跳转到登录页后，登录成功会返回权限范围内的原页面。直接打开 `/login` 时，超管和管理员默认进入母号列表，渠道账号默认进入 `/qrs`。扫码工作台也可通过 `/qrc` 访问，渠道账号可以处理本渠道和公共池的可见账号。
 
-超管和管理员在「渠道」页点击渠道 ID，可打开 `/qrs?cid=<渠道账号 ID>`。该视图按渠道范围展示队列，认领和扫码计入该渠道。「扫码日报」以 UTC+8 为日界，可查询指定区间及各渠道的扫码次数。
+超管和管理员在「渠道」页点击渠道 ID，可打开 `/qrs?cid=<渠道账号 ID>`。该视图按渠道范围展示队列。打开单码页时会保留 `cid`，在队列或单码页认领和扫码均计入该渠道。「扫码日报」以 UTC+8 为日界，可查询指定区间及各渠道的扫码次数。
 
 母号和子号列表支持按首次导入人筛选。账号详情显示导入人和导入时间，系统自动建档的账号显示为「系统」。
+
+#### 自动推送
+
+在「设置」配置 ByKey 等推送目标，再到「自动化」设置推送周期、目标和出口代理。连通性测试使用表单当前填写的 ByKey 凭据。自动推送要求账号已授权、已加入家庭且处于活跃状态，并检查已记录的 5 小时和周额度窗口。已有窗口耗尽时跳过，缺少额度数据时安排额度探测。
 
 #### 本地开发和验证
 
 前端开发时，在后端启动后执行 `npm --prefix web run dev`，打开 `http://127.0.0.1:5173/`。开发服务器会将登录、API 和扫码页转发到本机 8787。可通过 `FOOGLE_API_ORIGIN` 指向本机的其他测试实例。
 
-`npm --prefix web test` 使用临时数据目录和合成测试账号验证 API 与前端业务规则。构建后可以用 `npm --prefix web run test:browser` 通过本机 Chrome 做浏览器回归。运维概览中的任务统计以当前服务进程为准。
+`npm --prefix web test` 使用临时数据目录和合成测试账号验证 API 与前端业务规则。构建后运行 `npm --prefix web run test:browser` 做浏览器回归。可通过 `FOOGLE_TEST_CHROME` 指定浏览器可执行文件。渠道权限、扫码队列和 UTC+8 日报可用 `node scripts/verify-all.mjs --only=channels,qr-queue,qr-daily,qr-report,config-secrets,client-api --no-static` 单独验证，其中扫码流水测试需要 Chrome。运维概览中的任务统计以当前服务进程为准。
 
 要预览填充样例数据的页面，构建后运行 `node web/test/fixture-server.mjs --demo --port=8788 --build`，然后打开 `http://127.0.0.1:8788/overview`，用 `admin@example.test` / `foogle-demo` 登录。可用 `channel@example.test` / `foogle-scan` 登录演示扫码台 `http://127.0.0.1:8788/qrs`。演示实例使用单独的临时数据目录，服务停止后清理。
 
@@ -407,7 +411,7 @@ profiles/            每个账号一个 Chrome user-data-dir
 
 ## 10. 自检一览
 
-`package.json` 里目前**没有** `test:totp` 与 `verify` 这两个脚本（别照着敲）；`selftest*` / `audit*` / `test` / `selftest:qr` 都有别名。
+`npm run verify` 运行仓库自检和静态检查。单独验证 TOTP 可运行 `npm run test:totp`。
 下表统一给可直接复制的命令，并标明是否起 Chrome、是否联网。
 
 | 命令 | 内容 | 起 Chrome | 联网 | 最近一次实测 |
