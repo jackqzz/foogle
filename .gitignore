@@ -1,4 +1,5 @@
 node_modules/
+web/dist/
 profiles/
 data/
 config/settings.json

@@ -40,6 +40,33 @@
 
 ## 1. 快速开始
 
+### React 网页后台
+
+新版网页后台包含母号、子号、代理池、池容器、任务日志、运行设置和运维概览。新版入口是 `/app/`，根路径可以打开原网页面板。
+指定或解绑已有 Roxy 窗口时，从母号详情中的「在旧版管理 Roxy 窗口」进入原网页面板。
+右上角的「任务与日志」打开常驻右栏。切换页面时保留展开状态和当前标签，任务和日志列表可独立滚动。
+
+构建前端需要 Node.js 22.18 或更高的 22.x 版本，或 Node.js 24 以上。执行以下命令后打开 `http://127.0.0.1:8787/app/`。
+
+```bash
+npm ci
+npm --prefix web ci
+npm --prefix web run build
+./start.sh
+```
+
+管理页面和扫码工作台通过 `/login` 使用系统账号登录。空库首次启动前，可在 `config/settings.json` 设置 `auth.adminEmail` 和 `auth.adminPassword` 来创建首个超级管理员。已有系统账号时，在旧版面板的账号管理中维护登录凭据。
+
+扫码工作台在 `/qrs`，`/qrc` 是别名。渠道账号登录后可访问本渠道和未归属账号的扫码数据。超管和管理员可访问管理后台。扫码操作在当前页反馈，换新和复核期间会及时更新状态。
+
+前端开发时，在后端启动后执行 `npm --prefix web run dev`，打开 `http://127.0.0.1:5173/app/`。开发服务器会将 API 和二维码页转发到本机 8787。可通过 `FOOGLE_API_ORIGIN` 指向另一台本机测试实例。
+
+`npm --prefix web test` 使用临时数据目录和合成测试账号验证 API 与前端业务规则。构建后可以用 `npm --prefix web run test:browser` 通过本机 Chrome 做浏览器回归。运维概览中的任务统计以当前服务进程为准。
+
+要预览填充样例数据的新版页面，构建后运行 `node web/test/fixture-server.mjs --demo --port=8788 --build`，然后打开 `http://127.0.0.1:8788/app/overview`，用 `admin@example.test` / `foogle-demo` 登录。可用 `channel@example.test` / `foogle-scan` 登录演示扫码台 `http://127.0.0.1:8788/qrs`。演示实例使用单独的临时数据目录，服务停止后清理。
+
+### 原网页面板
+
 ```powershell
 cd C:\Users\11818\Documents\ChatGPT\gugugaga
 npm i

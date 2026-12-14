@@ -1,35 +1,35 @@
 <style>
-#done{margin-top:24px;border-top:1px solid #30363d;padding-top:18px;font-size:13px;font-variant-numeric:tabular-nums;--muted:#9ba8b6;--line:#242d37;--green:#56d380;--red:#ff827b}
+#done{margin-top:24px;border-top:1px solid var(--line);padding-top:18px;font-size:13px;font-variant-numeric:tabular-nums;--green:var(--success);--red:var(--danger)}
 #done header,#done nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #done h3{margin:0;font-size:16px}
 #done small,#done time,#done .qr-zero,#done p{color:var(--muted);font-size:12px}
 #done nav{margin-left:auto;gap:4px}
 #done button{cursor:pointer;border:0;background:transparent;border-radius:5px;padding:6px 9px;color:var(--muted);font:inherit}
-#done button[aria-pressed=true]{background:#1a304a;color:#80bfff}
-#done button:hover,#done summary:hover{background-color:#18212c}
-#done :focus-visible{outline:2px solid #58a6ff;outline-offset:-2px}
+#done button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-ink)}
+#done button:hover,#done summary:hover{background-color:var(--soft)}
+#done :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 #done .qr-line{display:grid;grid-template-columns:minmax(190px,2.4fr) 84px minmax(116px,1fr) 84px repeat(3,48px) 94px;align-items:center;gap:10px;padding:11px 12px}
 #done .qr-line>*{overflow-wrap:anywhere;min-width:0}
 #done .qr-line>:nth-child(n+4){text-align:center}
 #done .qr-line>:last-child{text-align:right}
-#done .qr-head{background:#161c24;color:var(--muted);margin-top:14px;font-size:12px;border-radius:6px 6px 0 0}
+#done .qr-head{background:var(--soft);color:var(--muted);margin-top:14px;font-size:12px;border-radius:6px 6px 0 0}
 #done details{border-bottom:1px solid var(--line)}
 #done summary{list-style:none;cursor:pointer;line-height:1.5}
 #done summary::-webkit-details-marker{display:none}
 #done .qr-email{position:relative;padding-left:18px;font-weight:600}
 #done .qr-email:before{content:'';position:absolute;top:.48em;left:1px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;width:5px;height:5px;transform:rotate(-45deg)}
 #done details[open] .qr-email:before{transform:rotate(45deg)}
-#done details[open]{background:#111923}
+#done details[open]{background:var(--surface)}
 #done .qr-state{font-weight:550;color:var(--muted)}
 #done .qr-state:before{content:'';display:inline-block;margin:0 7px 2px 0;background:currentColor;border-radius:50%;width:6px;height:6px}
 #done .qr-pass,#done [data-status=confirmed]{color:var(--green)}
 #done .qr-failures:not(.qr-zero),#done [data-status=failed],#done [data-status=rejected]{color:var(--red)}
-#done [data-status=verifying],#done [data-status=claimed],#done [data-status=pending]{color:#78baff}
+#done [data-status=verifying],#done [data-status=claimed],#done [data-status=pending]{color:var(--accent-ink)}
 #done ol{margin:0 12px 10px 30px;padding:0;list-style:none;font-size:12px}
-#done li{display:grid;grid-template-columns:128px 86px minmax(100px,1fr) minmax(0,5fr);gap:10px;border-top:1px solid var(--line);padding:9px 0;color:#bac5d1;overflow-wrap:anywhere;line-height:1.5}
+#done li{display:grid;grid-template-columns:128px 86px minmax(100px,1fr) minmax(0,5fr);gap:10px;border-top:1px solid var(--line);padding:9px 0;color:var(--muted);overflow-wrap:anywhere;line-height:1.5}
 #done p{margin:10px 0;line-height:1.6}
 #done .qr-none{padding:18px;text-align:center}
-@media(max-width:900px){
+@media(max-width:960px){
   #done nav{margin:0;gap:0}
   #done button{font-size:12px;padding:7px}
   #done .qr-head{display:none}
@@ -56,6 +56,14 @@
   <p>扫码人取自最近一次通过的认领记录。进入解锁前关页计入终止，进入后未获得结果记为未核实。未核实不计成功或失败。</p>
 </section>
 <script>
+const qrSessionLabel = {
+  pending: '待扫', claimed: '认领', verifying: '复核', confirmed: '已通过',
+  unverified: '未核实', rejected: '判负', aborted: '终止', failed: '失败', expired: '过期'
+};
+const qrSessionSource = {
+  manual_checking: '人工确认', scan_unlocking: '解锁进度', scan_closed: '验证页关闭',
+  scan_nav: '验证页跳转', scan_rejected: '设备/号码验证超限', manual: '人工'
+};
 const renderQrReport = (() => {
   const root = document.getElementById('done');
   const rows = root.querySelector('.qr-rows');
@@ -105,7 +113,7 @@ const renderQrReport = (() => {
   }
   function state(s) {
     const inProgress = s.status === 'verifying' && s.progressAt && !s.reviewAt;
-    const label = inProgress ? '解锁中' : s.status === 'confirmed' ? '已通过' : smarks[s.status]?.[2] || '未知';
+    const label = inProgress ? '解锁中' : qrSessionLabel[s.status] || '未知';
     const span = el('span', label, 'qr-state');
     span.dataset.status = s.status;
     return span;
@@ -138,7 +146,7 @@ const renderQrReport = (() => {
     const list = document.createElement('ol');
     for (const s of history) {
       const li = document.createElement('li');
-      const note = ['第' + (Number(s.refreshIdx || 0) + 1) + '码', vias[s.via] || s.via,
+      const note = ['第' + (Number(s.refreshIdx || 0) + 1) + '码', qrSessionSource[s.via] || s.via,
         s.progressAt && '进入解锁 ' + new Date(s.progressAt).toLocaleTimeString(), s.detail];
       li.append(time(s), state(s), el('span', s.owner || '未认领'), el('small', note.filter(Boolean).join(' · ')));
       list.append(li);

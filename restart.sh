@@ -7,21 +7,26 @@ if ! command -v node >/dev/null 2>&1; then
   export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
   [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null 2>&1
 fi
+# 只处理服务端监听进程。面板浏览器的 SSE 客户端也会连接 8787。
+listener_pids() {
+  lsof -t -iTCP:8787 -sTCP:LISTEN 2>/dev/null
+}
 echo "停止旧实例…"
 for i in 1 2 3 4 5; do
-  PIDS=$(lsof -ti:8787 2>/dev/null)
+  PIDS=$(listener_pids)
   [ -z "$PIDS" ] && break
   echo "$PIDS" | xargs kill 2>/dev/null
   sleep 1
 done
 # 等端口真正释放（旧进程关浏览器最长 ~20s，给 40s 预算）
 for i in $(seq 1 40); do
-  lsof -ti:8787 >/dev/null 2>&1 || break
+  listener_pids >/dev/null || break
   sleep 1
 done
-if lsof -ti:8787 >/dev/null 2>&1; then
+PIDS=$(listener_pids)
+if [ -n "$PIDS" ]; then
   echo "端口 40 秒未释放，强杀"
-  lsof -ti:8787 | xargs kill -9 2>/dev/null
+  echo "$PIDS" | xargs kill -9 2>/dev/null
   sleep 2
 fi
 echo "启动新实例…"
