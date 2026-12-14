@@ -3549,12 +3549,30 @@ async function autoAssignSweep() {
 /* ---------------- 活跃账号自动推送号池（config.autoPush，2026-12-14 独立自动化） ----------------
    独立周期（默认 1 分钟，受 60s tick 粒度限制——intervalMin=1 即每轮 tick 都跑）。
    每轮把**全部活跃账号**推给启用目标，与上轮成败无关：活跃=非死号+已授权反重力+
-   已进家庭（母号不属于活跃账号——母号是家庭组载体，不进号池交付）。
+   已进家庭+额度可用（排除母号）。
    目标侧按邮箱去重（已存在记 duplicate 不算失败），
    失败/中断的号下一轮自然重试；本地 acc.push 记录不参与去重。 */
 let lastAutoPush = 0;
 let autoPushRunning = false;
-const autoPushState = { lastAt: 0, pushed: 0, duplicated: 0, failed: 0, skipped: 0, error: '' };
+const autoPushState = { lastAt: 0, pushed: 0, duplicated: 0, failed: 0, skipped: 0, quotaBlocked: 0, error: '' };
+
+/* 额度门（2026-12-14 用户裁决）：「活跃」必须 5h + 周 双窗口都有空余。
+   吃 agyquota 落盘数据（acc.agy.quota），不现场探测——每分钟探一遍太重：
+   - 无额度数据/未跑过 agyquota → 不算活跃（无证据），调用方顺手排一发 agyquota 自愈
+   - 某窗口一个 bucket 都没有 → 视为无此限制记录，放行（实证：低 tier 组只出 weekly）
+   - 有 bucket → 至少一个 remaining>0，或 resetTime 已过期（额度已自然刷新） */
+function quotaActive(acc) {
+  const q = acc.agy?.quota;
+  if (!q?.ok) return { ok: false, missing: true };
+  const buckets = (q.groups || []).flatMap((g) => (g.buckets || []).filter((b) => !b.disabled));
+  for (const w of ['5h', 'weekly']) {
+    const bs = buckets.filter((b) => String(b.window || '').toLowerCase() === w);
+    if (!bs.length) continue;
+    const avail = bs.some((b) => (b.remaining ?? 0) > 0 || (b.resetTime && Date.parse(b.resetTime) <= Date.now()));
+    if (!avail) return { ok: false, why: `${w === '5h' ? '5h' : '周'}额度耗尽` };
+  }
+  return { ok: true };
+}
 
 async function autoPushSweep() {
   if (autoPushRunning) return;
@@ -3567,9 +3585,24 @@ async function autoPushSweep() {
     const want = cfg.target || config.autoAssign?.pushTarget || 'all';
     const targets = (pushTargets() || []).filter((t) => t.enabled && t.tokenSet && (want === 'all' || t.id === want));
     const proxyMode = ['keep', 'pool', 'none'].includes(cfg.proxyMode) ? cfg.proxyMode : 'keep';
-    const pushable = listAccounts({}).filter(
+    const candidates = listAccounts({}).filter(
       (a) => !deadReasonOf(a) && a.agy?.refreshToken && a.role !== 'master' && a.inviteState === 'joined'
     );
+    const pushable = [];
+    let quotaBlocked = 0, quotaHealed = 0;
+    for (const a of candidates) {
+      const qv = quotaActive(a);
+      if (qv.ok) { pushable.push(a); continue; }
+      quotaBlocked++;
+      /* 无额度数据 → 排一发 agyquota 自愈（DUPLICATE_JOB 由 submit 抛错跳过），
+         探完下轮自然按新数据进出门禁；耗尽类（有数据但空）不自愈——数据本来就在 */
+      if (qv.missing) {
+        try {
+          runner.submit({ accountId: a.id, action: 'agyquota', params: { auto: true } });
+          quotaHealed++;
+        } catch { /* 同号已有任务在队 */ }
+      }
+    }
     let pushed = 0, duplicated = 0, failed = 0;
     if (!targets.length && pushable.length) {
       logger.dim(`自动推送：${pushable.length} 个活跃账号可推，但没有可用目标（未启用/未配 token）`);
@@ -3586,11 +3619,14 @@ async function autoPushSweep() {
         logger.warn(`自动推送 ${t.id} 失败: ${r.error}`);
       }
     }
-    Object.assign(autoPushState, { lastAt: Date.now(), pushed, duplicated, failed, skipped: targets.length ? 0 : pushable.length, error: '' });
+    if (quotaBlocked) {
+      logger.dim(`自动推送：${quotaBlocked}/${candidates.length} 个候选被额度门拦下${quotaHealed ? `，已补排 ${quotaHealed} 个额度探测` : ''}`);
+    }
+    Object.assign(autoPushState, { lastAt: Date.now(), pushed, duplicated, failed, skipped: (targets.length ? 0 : pushable.length) + quotaBlocked, quotaBlocked, error: '' });
     if (pushed) runner.emit('accounts', listAccounts());
     if (pushed || failed) logger.ok(`自动推送本轮：入库 ${pushed} · 已存在 ${duplicated} · 失败 ${failed}（活跃候选 ${pushable.length}）`);
   } catch (e) {
-    Object.assign(autoPushState, { lastAt: Date.now(), pushed: 0, duplicated: 0, failed: 0, skipped: 0, error: String(e.message || e).slice(0, 120) });
+    Object.assign(autoPushState, { lastAt: Date.now(), pushed: 0, duplicated: 0, failed: 0, skipped: 0, quotaBlocked: 0, error: String(e.message || e).slice(0, 120) });
     logger.error(`自动推送失败: ${e.message}`);
   } finally {
     autoPushRunning = false;

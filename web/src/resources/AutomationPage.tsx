@@ -131,9 +131,12 @@ export function AutomationPage() {
         </label>} />
 
       <AutomationCard group="autoPush" title="账号自动推送号池" baseline={fields.autoPush}
-        description="定期向目标推送已授权且已加入家庭的活跃子号。后续轮次会再次尝试失败账号。"
+        description="推送已授权且已加入家庭的活跃子号。已有的 5 小时和周额度窗口都须有空余。缺少额度记录时会安排探测，推送失败会在下一轮重试。"
         status={<RuntimeStatus state={meta.autoPush}
-          summary={meta.autoPush && `入库 ${meta.autoPush.pushed} · 已存在 ${meta.autoPush.duplicated} · 失败 ${meta.autoPush.failed} · 跳过 ${meta.autoPush.skipped}`} />}
+          summary={meta.autoPush && <>
+            入库 {meta.autoPush.pushed} · 已存在 {meta.autoPush.duplicated} · 失败 {meta.autoPush.failed} · 跳过 {meta.autoPush.skipped}
+            {!!meta.autoPush.quotaBlocked && `（因额度跳过 ${meta.autoPush.quotaBlocked}）`}
+          </>} />}
         fields={(form, update) => <div className="grid gap-3">
           <label>推送周期（分钟）<input className="field" type="number" min={1} max={1440} value={form.intervalMin}
             onChange={(event) => update('intervalMin', event.currentTarget.value)} /></label>

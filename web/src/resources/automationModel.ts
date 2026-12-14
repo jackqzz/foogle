@@ -12,7 +12,7 @@ type LastRun = { lastAt: number; error?: string };
 export type AutomationMeta = {
   autoProbe?: LastRun & { queued: number; directDeleted: number; kicked: number };
   autoAssign?: LastRun & { masters: number; assigned: number; skipped: number };
-  autoPush?: LastRun & { pushed: number; duplicated: number; failed: number; skipped: number };
+  autoPush?: LastRun & { pushed: number; duplicated: number; failed: number; skipped: number; quotaBlocked?: number };
 };
 
 export function automationFields({ autoImport, autoAssign, autoPush, autoProbe }: AutomationConfig) {
