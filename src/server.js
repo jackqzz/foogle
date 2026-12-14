@@ -33,6 +33,7 @@ import {
   sessionKeyOf
 , getPoolContainer, effectiveProxyOf, deadReasonOf, isDeadAccount, agyUnlockedOf, qrStatsSnapshot, softRemoveAccounts, restoreAccounts, markAccountsExternal,
   channelOverview,
+  channelScanDaily,
   qrSessionActive, qrSessionClaim, qrSessionRelease, qrSessionVerifying, qrSessionResolve, qrSessionList, qrSessionEnsure } from './store.js';
 import { runner, ACTIONS, QR_REFRESH_LIMIT, QR_REFRESH_INTERVAL_MS } from './runner.js';
 import {
@@ -334,6 +335,10 @@ function accountView(acc, { secrets = false, snapshot = null, role: roleOverride
     channelUserId: acc.channelUserId || acc.channelId || '',
     channelId: acc.channelUserId || acc.channelId || '',
     channelBoundAt: Number(acc.channelBoundAt || 0),
+    /* 导入人（2026-12-14 用户裁决）：执行导入的登录账号 id，空 = 系统自动建档。
+       账号页「导入人」列与筛选靠它，不同管理员各记各的。 */
+    importedBy: acc.importedBy || '',
+    importedAt: Number(acc.importedAt || 0),
     /* 外部使用标记（2026-12-14）：导出交付的号从系统视野抽走——专属「外部」视图才看得到 */
     external: Boolean(acc.external),
     externalAt: acc.externalAt || 0,
@@ -461,8 +466,29 @@ function channelAllowed(method, p) {
   if (p === '/api/accounts/import' && method === 'POST') return true;
   if (p === '/api/auth/me' || p === '/api/auth/logout') return true;
   if (p === '/api/channels/mine' && method === 'GET') return true;
+  if (p === '/api/channels/scans' && method === 'GET') return true; // 本渠道扫码按日统计
   if (/^\/api\/accounts\/[0-9a-f]+$/.test(p) && method === 'GET') return true; // 抽屉详情（只读自己的号）
   return false;
+}
+
+/** 「以某渠道身份查看」解析（2026-12-14 用户裁决）。
+ *  渠道页点渠道 ID → /qrs?cid=<渠道账号id>：管理员看到的页面必须与该渠道本人登录后**完全一致**
+ *  （同一套作用域规则、同一份数据）。cid 只对超管/管理员生效——渠道角色永远只能看自己，
+ *  带了别人的 cid 也无效（防越权）。返回 channel 用户对象或 null。
+ *  cid 不存在 / 不是渠道角色 → 返回 null（退回全量，并在响应里标 cidInvalid 供页面提示）。 */
+function viewAsChannel(req, url) {
+  if (!req.user) return null;
+  if (req.user.role === 'channel') return req.user;
+  const cid = String(url.searchParams.get('cid') || '').trim();
+  if (!cid) return null;
+  const u = getUser(cid);
+  return u && u.role === 'channel' ? { id: u.id, email: u.email, role: 'channel' } : null;
+}
+
+/** 动作发起人（2026-12-14）：cid 视图下管理员代渠道操作——认领/确认/记账都算该渠道的。
+ *  渠道角色恒为自己；超管/管理员带合法 cid 则代为渠道；否则本人。 */
+function actingUser(req, url) {
+  return viewAsChannel(req, url) || req.user;
 }
 
 /** 管理员不能做的写操作（与超级管理员的唯一差别之外的部分在 /api/users 里判定）。 */
@@ -632,7 +658,9 @@ const server = http.createServer(async (req, res) => {
       const secrets = url.searchParams.get('secrets') === '1';
       const filter = {
         status: url.searchParams.get('status') || undefined,
-        q: url.searchParams.get('q') || undefined
+        q: url.searchParams.get('q') || undefined,
+        /* 导入人筛选：?importedBy=<登录账号id|none> */
+        importedBy: url.searchParams.get('importedBy') || undefined
       };
       /* 外部使用专属视图：external=1 → 只看标外部的号（扁平列表，不走树） */
       const extOnly = ['1', 'true', 'yes'].includes(String(url.searchParams.get('external') || '').toLowerCase());
@@ -645,6 +673,10 @@ const server = http.createServer(async (req, res) => {
       if (treeMode) {
         const all = snapshotAccounts(0);
         const matched = new Set(listAccounts(filter).map((a) => a.id));
+        /* 导入人筛选是「只看这些号」的严格语义：命中的母号也不展开整组，
+           否则会连带看到挂在这个母号下、别人导入的子号。
+           状态/搜索等其它筛选仍沿用「母号命中 → 展开整组」的历史契约。 */
+        const strictMatch = Boolean(filter.importedBy);
 
         const byParent = new Map();
         for (const a of all) {
@@ -662,7 +694,7 @@ const server = http.createServer(async (req, res) => {
             .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
           const selfMatched = matched.has(acc.id);
           // 过滤同时作用于母号与子号：母号命中 → 展开整组；否则只保留命中的子号
-          const kids = selfMatched ? kidsAll : kidsAll.filter((k) => matched.has(k.id));
+          const kids = selfMatched && !strictMatch ? kidsAll : kidsAll.filter((k) => matched.has(k.id));
           if (!selfMatched && !kids.length) continue; // 母号与所有子号都没命中 → 整组不出现
           placed.add(acc.id);
           for (const k of kids) placed.add(k.id);
@@ -703,7 +735,13 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const dryRun = body.dryRun === true || body.dryRun === '1' || body.dryRun === 'true';
       // 解析 / 校验 / 冲突判定全在 store.js：这里只透传（含 dryRun 选项）
-      const result = await importAccounts(body.text, body.defaults || {}, { dryRun, mastersOnly: body.mastersOnly === true });
+      /* importedBy = 执行导入的登录账号（母号/子号两条路径都记——2026-12-14 用户裁决）。
+         dryRun 只算不写，不记导入人。 */
+      const result = await importAccounts(body.text, body.defaults || {}, {
+        dryRun,
+        mastersOnly: body.mastersOnly === true,
+        importedBy: dryRun ? '' : req.user.id
+      });
       let proxyAssign = null;
       if (!dryRun && result.added > 0) {
         /* 导入成功自动从代理池补齐：不止新号，历史上没分到代理的号也一起补
@@ -811,7 +849,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 409, { ok: false, error: `${email} 已挂在其他母号下（${existing.parentEmail || existing.parentId}）` });
       }
       const line = `${email}----${body.password || ''}----${body.recovery || ''}----${body.totp || ''}`;
-      const result = await importAccounts(line, { role: 'child', parentEmail: master.email });
+      const result = await importAccounts(line, { role: 'child', parentEmail: master.email }, { importedBy: req.user.id });
       const childId = idForEmail(email);
       // 已在家庭组里的成员纳管后就是 joined——不接受邀请流程跟它无关
       await patchAccount(childId, { inviteState: 'joined' });
@@ -1379,9 +1417,12 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && p === '/api/qr-queue') {
       /* 2026-12-14 改制：作用域由**登录账号**决定，不再信任 URL 参数。
          owner = 当前登录账号 id（扫码归属/认领人一律以会话为准）；
-         渠道角色 → 只看「未绑定或已绑定本人」的号；超管/管理员 → 全量。 */
-      const me = req.user.id;
-      const channelUser = req.user.role === 'channel' ? req.user : null;
+         渠道角色 → 只看「未绑定或已绑定本人」的号；超管/管理员 → 全量。
+         例外（2026-12-14 用户裁决）：超管/管理员带 `?cid=<渠道账号id>` = 以该渠道身份看这份数据
+         （渠道页点渠道 ID → /qrs?cid=…，管理员看到的与该渠道本人登录后看到的完全一致）。 */
+      const channelUser = viewAsChannel(req, url);
+      /* 生效身份：cid 视图下按该渠道记账（谁扫的算渠道的），渠道本人登录也是自己 */
+      const me = channelUser ? channelUser.id : req.user.id;
       const accounts = listAccounts().filter(a => a.role !== 'master' && channelUserCanSeeAccount(a, channelUser));
       const visibleIds = new Set(accounts.map(a => a.id));
       const seen = new Set();
@@ -1466,7 +1507,7 @@ const server = http.createServer(async (req, res) => {
       let channel = null;
       if (channelUser) {
         const stat = channelUserStats()[me] || {};
-        channel = { id: me, email: req.user.email, total: stat.total || 0, today: stat.today || 0, accounts: stat.accounts || 0 };
+        channel = { id: me, email: channelUser.email, total: stat.total || 0, today: stat.today || 0, accounts: stat.accounts || 0 };
         viewSessions = qrSessionList(Infinity)
           .filter((s) => {
             const acc = getAccount(s.accountId);
@@ -1478,9 +1519,11 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true, items, serverTime: Date.now(), candidates,
         stats, sessions: viewSessions, channel,
-        /* 页面据此显示「本渠道视图」标识；非渠道账号为 null */
+        /* 页面据此显示视图标识：scope = 当前收窄到的渠道 id（null = 全量）
+           viewAs = 超管/管理员借 cid 代看（页面给「看全部渠道」入口） */
         scope: channelUser ? me : null,
-        me: { id: me, email: req.user.email, role: req.user.role }
+        viewAs: channelUser && req.user.role !== 'channel' ? me : null,
+        me: { id: req.user.id, email: req.user.email, role: req.user.role }
       });
     }
 
@@ -1490,13 +1533,15 @@ const server = http.createServer(async (req, res) => {
     if (mQrClaim && method === 'POST') {
       const acc = getAccount(mQrClaim[1]);
       if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
-      if (!channelUserCanSeeAccount(acc, req.user.role === 'channel' ? req.user : null)) {
+      /* cid 视图下按该渠道的身份与可见性判定（管理员代看/代操作，与渠道本人完全一致） */
+      const actor = actingUser(req, url);
+      if (!channelUserCanSeeAccount(acc, actor.role === 'channel' ? actor : null)) {
         return sendJson(res, 403, { ok: false, error: '该账号不属于你' });
       }
       if ((acc.agy?.shell?.state || '') !== 'manual_qr') {
         return sendJson(res, 409, { ok: false, error: '当前不在待扫码状态' });
       }
-      const owner = req.user.id;
+      const owner = actor.id;
       const cr = await qrSessionClaim(acc.id, owner, { leaseMs: QR_CLAIM_MS });
       if (!cr.ok) {
         return sendJson(res, 409, { ok: false, error: cr.error, claimedBy: cr.claimedBy || '', claimAgoMs: cr.claimAgoMs || 0 });
@@ -1516,7 +1561,7 @@ const server = http.createServer(async (req, res) => {
     const mQrRelease = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr-release$/);
     if (mQrRelease && method === 'POST') {
       const acc = getAccount(mQrRelease[1]);
-      const owner = req.user.id;
+      const owner = actingUser(req, url).id;
       const rel = await qrSessionRelease(mQrRelease[1], owner);
       if (rel.ok && acc) {
         const prev = acc.agy || {};
@@ -1534,6 +1579,14 @@ const server = http.createServer(async (req, res) => {
     if (method === 'GET' && (p === '/qrs' || p === '/qrc' || /^\/qrc(\/[A-Za-z0-9]+)?$/.test(p))) {
       const me = req.user;
       const meJson = JSON.stringify({ id: me.id, email: me.email, role: me.role, roleLabel: ROLE_LABEL[me.role] || me.role }).replace(/</g, '\\u003c');
+      /* cid 视图（2026-12-14 用户裁决）：超管/管理员用 ?cid=<渠道账号id> 打开
+         「该渠道本人登录后看到的页面」。页面按这个身份渲染并透传 cid 给所有 API。 */
+      const cidView = me.role === 'channel' ? '' : String(new URL(req.url, 'http://x').searchParams.get('cid') || '').trim();
+      const cidUser = cidView ? getUser(cidView) : null;
+      const cidOk = Boolean(cidUser && cidUser.role === 'channel');
+      const cidJson = JSON.stringify(cidOk ? cidView : '').replace(/</g, '\\u003c');
+      const cidEmailJson = JSON.stringify(cidOk ? cidUser.email || '' : '').replace(/</g, '\\u003c');
+      const cidBadJson = JSON.stringify(Boolean(cidView) && !cidOk).replace(/</g, '\\u003c');
       const backLink = can(me, 'console')
         ? '<a href="/" style="margin-left:auto;color:#58a6ff;font-size:13px;text-decoration:none">← 返回控制台</a>'
         : '<a href="/api/auth/logout" id="logout" style="margin-left:auto;color:#8b949e;font-size:13px;text-decoration:none">退出登录</a>';
@@ -1577,16 +1630,22 @@ var serverNow=0,localAt=0;
 /* 当前登录账号（2026-12-14 用户裁决：身份/渠道并入账号体系，owner 一律取服务端会话，
    页面不再有身份徽章可切换，也不读写 localStorage.foogle_qr_owner）。 */
 var ME=${meJson};
-var owner=ME.id;
+/* cid 视图（2026-12-14 用户裁决）：管理员点渠道 ID 打开的就是「该渠道本人看到的页面」。
+   CID 非空时页面按该渠道身份渲染（徽章/作用域/计数），且所有 API 请求都带上 ?cid=——
+   服务端据此按渠道作用域取数、代该渠道记账。 */
+var CID=${cidJson}, CID_EMAIL=${cidEmailJson}, CID_BAD=${cidBadJson};
+var owner=CID||ME.id;
 var statsMap={};
-function chLabel(){return ME.email;}
+function chLabel(){return CID?CID_EMAIL:ME.email;}
+function withCid(u){if(!CID)return u;return u+(u.indexOf('?')<0?'?':'&')+'cid='+encodeURIComponent(CID);}
 function renderOwner(){
   var w=document.getElementById('who');if(!w)return;w.innerHTML='';
-  var n=Number(statsMap[ME.id]||0);
-  var badge=ME.role==='channel'?'渠道':(ME.role==='super'?'超级管理员':'管理员');
-  w.appendChild(h('span','padding:2px 12px;border-radius:11px;font-size:12px;border:1px solid #58a6ff;color:#58a6ff;background:rgba(88,166,255,.12)',ME.email+' · '+badge+(n>0?' <b style="font-weight:700">'+n+'</b>':'')));
+  var n=Number(statsMap[owner]||0);
+  var badge=CID?'渠道':(ME.role==='channel'?'渠道':(ME.role==='super'?'超级管理员':'管理员'));
+  var name=CID?CID_EMAIL:ME.email;
+  w.appendChild(h('span','padding:2px 12px;border-radius:11px;font-size:12px;border:1px solid #58a6ff;color:#58a6ff;background:rgba(88,166,255,.12)',name+' · '+badge+(n>0?' <b style="font-weight:700">'+n+'</b>':'')));
 }
-function scopeOf(){return ME.role==='channel'?ME.id:'';}
+function scopeOf(){return CID||(ME.role==='channel'?ME.id:'');}
 if(ME.role==='channel'){
   var lk=document.getElementById('logout');if(lk)lk.onclick=function(e){e.preventDefault();fetch('/api/auth/logout',{method:'POST'}).then(function(){location.href='/login';});};
 }
@@ -1619,21 +1678,21 @@ function submitImport(btn){
 }` : ''}
 function act(id,kind,btn){
   btn.disabled=true;
-  fetch('/api/accounts/'+id+(kind==='refresh'?'/qr-refresh':'/qr-resolve'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(kind==='refresh'?{}:{action:kind})})
+  fetch(withCid('/api/accounts/'+id+(kind==='refresh'?'/qr-refresh':'/qr-resolve')),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(kind==='refresh'?{}:{action:kind})})
     .then(function(r){return r.json();})
     .then(function(j){if(!j.ok){btn.disabled=false;alert(j.error||'操作失败');}poll();})
     .catch(function(){btn.disabled=false;});
 }
 function claim(id,btn){
   btn.disabled=true;
-  fetch('/api/accounts/'+id+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
+  fetch(withCid('/api/accounts/'+id+'/qr-claim'),{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
     .then(function(r){return r.json();})
     .then(function(j){if(!j.ok)alert(j.error||'已被认领');poll();})
     .catch(function(){btn.disabled=false;});
 }
 function release(id,btn){
   btn.disabled=true;
-  fetch('/api/accounts/'+id+'/qr-release',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
+  fetch(withCid('/api/accounts/'+id+'/qr-release'),{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
     .then(function(){mine.delete(id);poll();})
     .catch(function(){btn.disabled=false;});
 }
@@ -1725,7 +1784,7 @@ function stateChip(a){
 }
 function unlock(id,btn){
   btn.disabled=true;
-  fetch('/api/accounts/'+id+'/gcpunlock',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
+  fetch(withCid('/api/accounts/'+id+'/gcpunlock'),{method:'POST',headers:{'content-type':'application/json'},body:'{}'})
     .then(function(r){return r.json();})
     .then(function(j){if(!j.ok){btn.disabled=false;alert(j.error||'提交失败');}poll();})
     .catch(function(){btn.disabled=false;});
@@ -1738,7 +1797,7 @@ function unlockAll(btn){
   if(!ids.length)return;
   btn.disabled=true;
   Promise.all(ids.map(function(id){
-    return fetch('/api/accounts/'+id+'/gcpunlock',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(r){return r.json();}).catch(function(){return null;});
+    return fetch(withCid('/api/accounts/'+id+'/gcpunlock'),{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(function(r){return r.json();}).catch(function(){return null;});
   })).then(function(rs){
     var ok=rs.filter(function(j){return j&&j.ok;}).length;
     if(ok<ids.length)alert('已提交 '+ok+'/'+ids.length+'（其余提交失败）');
@@ -1780,10 +1839,21 @@ function renderScope(d){
   var elx=document.getElementById('scope');
   if(!elx)return;
   var sc=(d&&d.scope)||'';
-  if(!sc){elx.style.display='none';elx.textContent='';return;}
+  if(!sc){
+    /* 无效 cid（账号不存在/不是渠道）：明确说出来，别静默显示成全量 */
+    if(CID_BAD){elx.style.display='inline-block';elx.textContent='渠道不存在，已显示全部';elx.title='URL 里的 cid 不是有效的渠道账号';return;}
+    elx.style.display='none';elx.textContent='';return;
+  }
   elx.style.display='inline-block';
-  elx.textContent='本渠道视图';
+  elx.textContent=(d&&d.viewAs)?('渠道视图：'+CID_EMAIL):'本渠道视图';
   elx.title='只显示本渠道的扫码记录与待解锁账号（未绑定账号也可见，谁先操作归谁）';
+  /* 管理员代看时给一条回到全量的路（渠道本人不需要） */
+  if(d&&d.viewAs&&!document.getElementById('scopeAll')){
+    var a=document.createElement('a');
+    a.id='scopeAll';a.href='/qrs';a.textContent='看全部渠道 →';
+    a.style.cssText='font-size:12px;color:#58a6ff;text-decoration:none;margin-left:2px';
+    elx.parentNode.insertBefore(a,elx.nextSibling);
+  }
 }
 function fmtAgo(ts){
   var s=Math.max(0,Math.round((Date.now()-Number(ts||0))/1000));
@@ -1799,7 +1869,7 @@ function renewMine(){
   if(Date.now()-lastRenew<30000)return;
   lastRenew=Date.now();
   mine.forEach(function(id){
-    fetch('/api/accounts/'+id+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(function(){});
+    fetch(withCid('/api/accounts/'+id+'/qr-claim'),{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(function(){});
   });
 }
 /* 周期刷新（2026-12-14 v2 用户裁决）：基线 15s 一刷保持队列/明细/候选新鲜；
@@ -1810,7 +1880,7 @@ function transientOn(it){return it.refreshRequested||it.state==='manual_checking
 function schedule(ms){if(transTimer)clearTimeout(transTimer);transTimer=setTimeout(function(){transTimer=null;poll();},ms);}
 function poll(){
   if(document.hidden){schedule(IDLE_MS);return;}
-  fetch('/api/qr-queue',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+  fetch(withCid('/api/qr-queue'),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
     if(d.ok){
       serverNow=d.serverTime;localAt=Date.now();statsMap=d.stats||{};renderOwner();renderScope(d);render(d.items||[],d.sessions||[]);renderDone();renderAccs(d.candidates||[]);renewMine();
       if((d.items||[]).some(transientOn)){
@@ -1831,6 +1901,10 @@ renderOwner();setInterval(renewMine,30000);poll();
     const mQrView = p.match(/^\/qr\/([0-9a-f]+)$/);
     if (mQrView && method === 'GET') {
       const acc = getAccount(mQrView[1]);
+      /* 单码页也支持 cid（管理员从渠道视图点进某张码时，动作仍记在该渠道名下） */
+      const viewCid = req.user.role === 'channel' ? '' : String(new URL(req.url, 'http://x').searchParams.get('cid') || '').trim();
+      const viewCidUser = viewCid ? getUser(viewCid) : null;
+      const cidQ = viewCidUser && viewCidUser.role === 'channel' ? `?cid=${encodeURIComponent(viewCid)}` : '';
       if (!acc) {
         res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
         return res.end('<meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:60px">账号不存在</body>');
@@ -1862,7 +1936,8 @@ renderOwner();setInterval(renewMine,30000);poll();
 <div id="probe" style="color:#8b949e;font-size:12px;margin-top:14px;max-width:720px;text-align:center;line-height:1.7"></div>
 <script>
 var accountId=${JSON.stringify(acc.id)};
-var statusUrl='/api/accounts/'+accountId+'/qr-status';
+var CIDQ=${JSON.stringify(cidQ)};
+var statusUrl='/api/accounts/'+accountId+'/qr-status'+CIDQ;
 var imgUrl='/api/accounts/'+accountId+'/qr.png';
 var mine=false;
 var mtime=${mtime};
@@ -1978,13 +2053,13 @@ async function resolveQr(action){
   if(shellState!=='manual_qr') return;
   el('doneBtn').disabled=true; el('failBtn').disabled=true;
   try{
-    await fetch('/api/accounts/'+accountId+'/qr-resolve',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:action})});
+    await fetch('/api/accounts/'+accountId+'/qr-resolve'+CIDQ,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:action})});
   }catch(e){}
   poll();
 }
 async function claimQr(){
   try{
-    var r=await fetch('/api/accounts/'+accountId+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+    var r=await fetch('/api/accounts/'+accountId+'/qr-claim'+CIDQ,{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
     var j=await r.json();
     if(!j.ok) el('tip').textContent=j.error||'认领失败';
   }catch(e){}
@@ -1995,13 +2070,13 @@ var lastRenew=0;
 function renewMine(){
   if(!mine||Date.now()-lastRenew<30000)return;
   lastRenew=Date.now();
-  fetch('/api/accounts/'+accountId+'/qr-claim',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(function(){});
+  fetch('/api/accounts/'+accountId+'/qr-claim'+CIDQ,{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(function(){});
 }
 async function refreshQr(){
   if(shellState!=='manual_qr') return;
   el('reBtn').disabled=true;
   try{
-    var r=await fetch('/api/accounts/'+accountId+'/qr-refresh',{method:'POST'});
+    var r=await fetch('/api/accounts/'+accountId+'/qr-refresh'+CIDQ,{method:'POST'});
     var j=await r.json();
     if(j.ok){ el('tip').textContent='正在换新 QR…'; }
     else { el('tip').textContent='换新失败：'+(j.error||'未知错误'); el('reBtn').disabled=false; }
@@ -2066,8 +2141,9 @@ setInterval(renewMine,30000); poll();
           return sendJson(res, 200, { ok: true, state: sh0.state });
         }
         /* 归属：确认者 = 当前登录账号（2026-12-14 改制；不再读 body.owner）。
+           cid 视图下（管理员代渠道看）算该渠道的——与渠道本人操作一致。
            记进 shell.scanOwner + session.owner，runner 复核通过时计入 qrStats。 */
-        const who = req.user.id;
+        const who = actingUser(req, url).id;
         const detail = '操作员已提交扫码确认，系统复核中…';
         await patchAccount(acc.id, {
           agy: { ...prev, shell: { ...sh0, state: 'manual_checking', detail, checkedAt: Date.now(), source: 'manual', scanOwner: who } }
@@ -2717,9 +2793,11 @@ setInterval(renewMine,30000); poll();
          渠道身份操作 → 账号记到该渠道名下（未绑定才写；已绑其它渠道的不会被抢）。
          普通控制台提交不带 owner，不触发绑定。 */
       /* 操作即绑定：渠道账号在扫码台提交「解锁GCP」→ 账号记到该渠道名下（先到先得）。
-         一律以登录账号为准（2026-12-14 改制）；非渠道角色调用不产生绑定。 */
-      if (action === 'gcpunlock' && req.user.role === 'channel') {
-        await bindAccountToChannelUser(acc.id, req.user.id).catch(() => null);
+         一律以登录账号为准（2026-12-14 改制）；非渠道角色调用不产生绑定。
+         cid 视图下管理员代渠道提交 = 该渠道的操作，同样记账。 */
+      if (action === 'gcpunlock') {
+        const actor0 = actingUser(req, url);
+        if (actor0.role === 'channel') await bindAccountToChannelUser(acc.id, actor0.id).catch(() => null);
       }
       if (action === 'family') {
         // 对单个子号直接调 family（邀请并加入）：自动重定向到所属母号并仅锁定该子号
@@ -3247,6 +3325,28 @@ setInterval(renewMine,30000); poll();
     if (method === 'GET' && p === '/api/channels/mine') {
       /* 渠道角色自己的名下账号（扫码台导入页用；超管/管理员返回全量候选） */
       return sendJson(res, 200, { ok: true, overview: channelOverview(), channels: listChannelUsers() });
+    }
+    /* 渠道扫码按日统计（2026-12-14）：?from=YYYY-MM-DD&to=YYYY-MM-DD，UTC+8 日历日、含两端。
+       缺省=今天。渠道角色只看自己那一行（不泄露他人扫码量），超管/管理员看全量。 */
+    if (method === 'GET' && p === '/api/channels/scans') {
+      const from = String(url.searchParams.get('from') || '').trim();
+      const to = String(url.searchParams.get('to') || '').trim();
+      const r = channelScanDaily({ from, to });
+      if (req.user.role === 'channel') {
+        const mine = r.channels.filter((c) => c.id === req.user.id);
+        return sendJson(res, 200, {
+          ok: true,
+          ...r,
+          days: r.days.map((d) => ({
+            ...d,
+            byChannel: d.byChannel.filter((c) => c.id === req.user.id),
+            total: d.byChannel.filter((c) => c.id === req.user.id).reduce((n, c) => n + c.count, 0)
+          })),
+          channels: mine,
+          total: mine.reduce((n, c) => n + c.total, 0)
+        });
+      }
+      return sendJson(res, 200, { ok: true, ...r });
     }
 
     /* ---------------- 账号推送（2026-12-14）：凭证推到外部号池 ---------------- */

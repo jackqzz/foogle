@@ -443,6 +443,20 @@ ensureChildrenEnv 前置创建、childenv 动作全部废除（childenv 现在�
   confirmed(通过·计数)/rejected(扫了但 Verify 仍在·换码)/failed(终局)/aborted(人工终止)；
   `recent`（末 20 条）渲染台页「扫码明细」区——谁扫了哪张码、第几次换新、判了什么全部可回放。
   `/qrc` 身份预设 `laos/bt/other`（`/qrc/<身份>` 直达），访客令牌也计。
+  **渠道扫码按日统计（2026-12-14）**：`db.qrDaily = { 'YYYY-MM-DD': { <渠道userId>: n } }`，
+  与 `qrStats` 同点记账（`qrSessionResolve` confirmed 分支）；独立账本的理由是 `qrSessions`
+  只有 500 条会被裁，历史按日统计必须另存。按天封顶 800 天（`QR_DAILY_CAP_DAYS`）。
+  **时区铁律 = UTC+8 固定**，走 `src/util/day.js`（`dayKeyOf` 先 +8h 再读 `getUTC*`），
+  绝不用 `setHours(0,0,0,0)`——那跟宿主机时区走，部署到 UTC 机器「今日」会整体偏 8 小时。
+  `startOfToday()` 也已改用同一工具。查询侧 `store.js#channelScanDaily({from,to})`：
+  from/to 缺省=今天、倒序自动交换、非法退化为今天、区间最多 400 天；
+  同时给 days[]（每日 total+按渠道拆分）和 channels[]（区间累计）两个维度 + grandTotal 全量累计。
+  **老库兜底**：无 `qrDaily` 键时从现存 `qrSessions` 聚合一份临时视图，**只读不落盘**
+  （保 dryRun 不写库契约）。接口 `GET /api/channels/scans?from&to`，channel 角色只看自己
+  （days[].byChannel/channels/total 全按 req.user.id 过滤）。UI 在账号管理页扫码日报区，
+  日期范围 + 今天/近 7 天/近 30 天快捷。**响应带 `today`（UTC+8 日键）**——快捷按钮必须以它
+  为基准，用浏览器 `new Date()` 算「今天」会在操作员不在 UTC+8 时整体错一天（已实证：
+  TZ=America/Los_Angeles 下本地还是 12-13，账本今天已是 12-14）。回归 `scripts/test-qr-daily.js` 13/13。
   **job 语义（2026-12-14 用户裁决）**：result.state∈{manual_qr,manual_checking,manual_confirmed}
   归 `job.state=review`（待核对）不判 failed——扫码等待/复核中=进行中，failed 只留终局
   （qr_failed/disabled/3 次换新耗尽）。execute finally 双闸收口：
@@ -770,3 +784,49 @@ openProfile 的懒建路径保留作兜底（环境被删/老数据迁移时仍�
   账号归属 `acc.channelUserId`（旧 `acc.channelId` 读兼容）。删渠道账号 → 名下 Google 号解绑回公共池
 - **测试夹具**：起 server 的脚本必须带 `users` + `sessions` 与 Cookie 头，
   否则一律 401（见 test-job-dedup / test-container-panel）
+
+## 渠道视图：/qrs?cid=（2026-12-14 用户裁决）
+
+用户原话：「点击渠道 ID 时，现在是统计所有渠道的数据，应该是显示这个渠道的数据，通常需要通过
+url 带 cid=xxx 来过滤。」——**「渠道账号登录之后看到的页面」就是 `/qrs`**，所以 cid 的作用
+不是新做一个页面，而是让管理员看到**与该渠道本人登录完全一致**的那一份数据。
+
+- 渠道页的渠道 ID 链接 = `/qrs?cid=<渠道账号id>`（`channelLink()`）。
+- `/api/qr-queue?cid=` 与 `/qrs?cid=` 走同一个解析器 **`viewAsChannel(req, url)`**：
+  - 渠道角色 → 恒为自己（URL 里写别人的 cid 也无效，防越权）
+  - 超管/管理员 + 合法 cid → 以该渠道身份取数（作用域/计数/徽章全按该渠道）
+  - 超管/管理员无 cid → 全量；cid 无效 → 退回全量并标 `cidInvalid` 供页面提示
+- **不变量：cid 视图的 items/candidates/sessions/stats 必须与渠道本人登录逐项相等**
+  （`scripts/test-qr-queue-roles.js` 直接对拍两次调用）。所以新加任何作用域规则，
+  一律写在 `channelUserCanSeeAccount` / `channelUserSessionVisible` 里，别在 cid 分支另写一套。
+- 写动作（认领/释放/确认/解锁）走 **`actingUser(req, url)`**：cid 视图下算该渠道记的账
+  （`session.owner` / `qrStats` / `qrDaily` 都记到渠道头上），与渠道本人操作一致。
+- 页面：`/qrs` 把 cid 内联成 `CID` 常量，**所有 fetch 经 `withCid()` 自动带 `?cid=`**；
+  徽章显示该渠道邮箱；scope 条在管理员代看时显示「渠道视图：xxx」+「看全部渠道 →」，
+  渠道本人则是「本渠道视图」（没有回全量的入口）。`/qr/:id` 单码页同样支持 cid 透传。
+- 渠道页本身**不展示名下账号**（2026-12-14 用户裁决：渠道名下不需要账号），只保留
+  邮箱/ID/名下账号数/扫码数/创建时间 + 扫码日报。
+
+## 导入人记账（2026-12-14 用户裁决）
+
+同一句话的后半：「子账户、母账号导入的数据，和管理员账号关联记账」——指菜单「母号」「子号」
+的导入操作：**谁（哪个管理员/渠道）导入的号就记到谁名下**，与渠道归属是两件事。
+
+- `acc.importedBy` = 执行导入的登录账号 id（`acc.importedAt` 同时记）
+- 挂在 `importAccounts(text, defaults, { importedBy })` 的 opts 上——**母号导入、子号导入、
+  补充子号资料三条路径都传 `req.user.id`**；dryRun 不传（只算不写）
+- **只记首次**：重导 / 补资料不覆盖已有 importedBy
+- 空 = 系统自动建档（容器同步自动拉子号 `runner.js` 不传）——UI 显示「系统」
+- 账号页新增「导入人」列（仅 `caps.usersRead` 的角色可见）+ 工具栏导入人下拉
+  （`#imported-filter`，含「系统自动建档」= `none`），抽屉账号信息区也显示
+
+**筛选契约（`listAccounts`）**：`filter.importedBy`（登录账号 id | `'none'`），
+走 `GET /api/accounts?importedBy=`。
+
+**树形视图的严格匹配坑**：`tree=1` 的历史契约是「母号命中 → 展开整组」，但导入人筛选是
+「只看这些号」的语义——`strictMatch`（有 importedBy 时）关掉整组展开，只保留命中的子号
+（母号仍会被返回作为父节点承载子号，不能丢，否则子号页没有父）。**前端 `accMatchesScope`
+在渲染层再挡一次**，否则母号页会冒出不是该导入人的母号。
+
+回归：`scripts/test-channels.js` 33/33（导入人记账、dryRun、不覆盖、导入人筛选）·
+`scripts/test-qr-queue-roles.js`（含 cid 视图与渠道本人对拍）。

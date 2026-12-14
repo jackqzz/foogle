@@ -3,6 +3,7 @@ import path from 'node:path';
 import { config, abs } from './config.js';
 import { readJson, writeJsonAtomic, createMutex, safeName, ensureDir } from './util/fsx.js';
 import { bus, logger } from './util/log.js';
+import { dayKeyOf, dayStartMs, dayKeyRange, todayKey, isDayKey, DAY_TZ_LABEL } from './util/day.js';
 import { parseProxy, maskProxy } from './proxy.js';
 import {
   USER_ROLES,
@@ -1243,6 +1244,13 @@ function makeAccount(seed = {}, defaults = {}) {
     createdAt: now,
     updatedAt: now
   };
+  /* 导入人（2026-12-14 用户裁决）：谁导入的号就记到谁的登录账号名下——
+     母号、子号两条导入路径都记，不同管理员各记各的。只记首次，重导/补资料不覆盖。
+     空串 = 系统自动建的号（母号被引用自动建号、容器同步自动建档），不计入任何人。 */
+  if (seed.importedBy) {
+    acc.importedBy = String(seed.importedBy);
+    acc.importedAt = now;
+  }
   // RT 落 agy 而非顶层字段——与 patchAccount 的 {agy:{refreshToken}} 同构
   if (refreshToken) acc.agy = { refreshToken, authorizedAt: now, state: 'unknown' };
   return acc;
@@ -1258,10 +1266,16 @@ function emptyPasswordWarn(acc) {
  * 批量导入（极度容错）。
  * @param {string} text
  * @param {object} defaults 默认密码/代理等
- * @param {{dryRun?:boolean}} opts
+ * @param {{dryRun?:boolean, mastersOnly?:boolean, importedBy?:string}} opts
+ *   importedBy = 执行导入的登录账号 id（2026-12-14 用户裁决），只记首次、不覆盖；
+ *   空串（默认）= 系统自动建档。
  */
 export async function importAccounts(text, defaults = {}, opts = {}) {
   const dryRun = Boolean(opts && opts.dryRun);
+  /* importedBy（2026-12-14 用户裁决）：导入人 = 执行导入的登录账号 id。
+     母号/子号两条导入路径都要记——不同管理员各记各的，账号页可按导入人筛。
+     系统自动建档（容器同步、被引用自动建母号）不传，留空 = 非人导。 */
+  const importedBy = String((opts && opts.importedBy) || '').slice(0, 64);
   /* mastersOnly：外层母号列表导入专用。钻取层级纪律——外层只许产母号，
      行内结构里的子号行（缩进/段属/parentEmail）一律跳过并明示，
      子号必须进对应母号的子号页导入（2026-12-03 用户裁决） */
@@ -1362,7 +1376,7 @@ export async function importAccounts(text, defaults = {}, opts = {}) {
     for (const am of autoMasters) {
       const id = idForEmail(am.email);
       if (work.accounts[id]) continue;
-      work.accounts[id] = makeAccount({ email: am.email, role: 'master', capacity: cap }, {});
+      work.accounts[id] = makeAccount({ email: am.email, role: 'master', capacity: cap, importedBy }, {});
       result.items.push({ line: am.line, email: am.email, role: 'master', parentEmail: '', action: 'added' });
       result.added++;
     }
@@ -1534,7 +1548,8 @@ export async function importAccounts(text, defaults = {}, opts = {}) {
           role: effRole,
           parentId: effParentId,
           parentEmail: effParentEmail,
-          capacity: cap
+          capacity: cap,
+          importedBy
         },
         defaults
       );
@@ -1555,7 +1570,7 @@ export async function importAccounts(text, defaults = {}, opts = {}) {
       const pid = idForEmail(accFinal.parentEmail);
       if (work.accounts[pid] || autoSeen2.has(pid)) continue;
       autoSeen2.add(pid);
-      work.accounts[pid] = makeAccount({ email: accFinal.parentEmail, role: 'master', capacity: cap }, {});
+      work.accounts[pid] = makeAccount({ email: accFinal.parentEmail, role: 'master', capacity: cap, importedBy }, {});
       result.items.push({ line: r.line, email: accFinal.parentEmail, role: 'master', parentEmail: '', action: 'added' });
       result.added++;
     }
@@ -1682,6 +1697,11 @@ export function listAccounts(filter = {}) {
   if (filter.parentId !== undefined && filter.parentId !== null && filter.parentId !== '') {
     arr = arr.filter((a) => a.parentId === filter.parentId);
   }
+  /* 导入人过滤（2026-12-14）：按执行导入的登录账号筛；'none' = 系统自动建档（无人导入） */
+  if (filter.importedBy) {
+    const want = String(filter.importedBy);
+    arr = arr.filter((a) => (want === 'none' ? !a.importedBy : a.importedBy === want));
+  }
   return arr.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
@@ -1792,7 +1812,10 @@ export async function recordQrScan(owner, { accountId = '', email = '', result =
     d.qrStats = d.qrStats || { counts: {}, log: [] };
     d.qrStats.counts = d.qrStats.counts || {};
     d.qrStats.log = Array.isArray(d.qrStats.log) ? d.qrStats.log : [];
-    if (result === 'confirmed') d.qrStats.counts[who] = (d.qrStats.counts[who] || 0) + 1;
+    if (result === 'confirmed') {
+      d.qrStats.counts[who] = (d.qrStats.counts[who] || 0) + 1;
+      bumpDailyScan(d, who, Date.now());
+    }
     d.qrStats.log.push({
       owner: who, accountId, email, at: Date.now(),
       result: String(result || 'confirmed'),
@@ -2035,10 +2058,117 @@ export function channelSessionVisible(session, acc, cid) {
   return String(session?.owner || '') === k;
 }
 
+/** 今天 00:00（UTC+8）的毫秒。刻意不用 setHours——那走服务器本地时区，
+ *  部署到 UTC 机器上「今日」会整体偏 8 小时（见 src/util/day.js 头注释）。 */
 function startOfToday() {
-  const t = new Date();
-  t.setHours(0, 0, 0, 0);
-  return t.getTime();
+  return dayStartMs(todayKey());
+}
+
+/* ---------------- 扫码按日账本（2026-12-14） ----------------
+ * 为什么单独存：qrSessions 有 500 条上限，rolling 裁掉后按日统计就成了「最近 500 条
+ * 里每天的条数」，越久越失真。db.qrDaily 是不裁剪的累计计数器。
+ *
+ * 形状：{ 'YYYY-MM-DD': { <owner>: n } }   —— 日期一律 UTC+8 日历日
+ * 与 qrStats / qrSessions 一样**不进迁移**（懒初始化）：老库缺键时读侧返回空，
+ * 不能因为读一次就迁移落盘（踩「dryRun 不写库」契约）。
+ *
+ * 口径与 channelStatsOf 完全一致：owner 精确等于渠道账号 id、且复核通过（confirmed）。
+ * 旧数据（本功能上线前）没有按日账本，只能从 qrSessions 现存明细回填——
+ * 那是唯一可取的历史来源，500 条上限之外的部分无法恢复。
+ */
+const QR_DAILY_CAP_DAYS = 800; // 约两年多；按日聚合后每天一个整数，体积可忽略
+
+function qrDailyMap(d) {
+  if (!d.qrDaily || typeof d.qrDaily !== 'object' || Array.isArray(d.qrDaily)) d.qrDaily = {};
+  return d.qrDaily;
+}
+
+/** 记一次扫码（同步改 d，由调用方 persist）。day 缺省=当前 UTC+8 日。 */
+function bumpDailyScan(d, owner, ts = Date.now()) {
+  const who = String(owner || '').slice(0, 64) || '未认领';
+  const day = dayKeyOf(ts);
+  const m = qrDailyMap(d);
+  const bucket = (m[day] = m[day] && typeof m[day] === 'object' ? m[day] : {});
+  bucket[who] = (Number(bucket[who]) || 0) + 1;
+  /* 只保留最近 N 天，防无限增长（按 key 排序即按日期排序，定长零填充格式） */
+  const keys = Object.keys(m).sort();
+  if (keys.length > QR_DAILY_CAP_DAYS) {
+    for (const k of keys.slice(0, keys.length - QR_DAILY_CAP_DAYS)) delete m[k];
+  }
+  return bucket[who];
+}
+
+/** 读一侧的按日账本（不回填、不写入，纯读）。
+ *  db.qrDaily 缺失时**只从 qrSessions 现算**，不落盘——保证「读不写库」。 */
+function qrDailyOf(d) {
+  const stored = d.qrDaily && typeof d.qrDaily === 'object' && !Array.isArray(d.qrDaily) ? d.qrDaily : null;
+  if (stored) return stored;
+  /* 无账本（功能上线前的老库）：从现存 qrSessions 聚合一份临时视图 */
+  const out = {};
+  for (const s of qrSessionsArr(d)) {
+    if (s.status !== 'confirmed' || closeOnlyCredit(s)) continue;
+    const at = Number(s.resolvedAt || s.createdAt || 0);
+    if (!at) continue;
+    const day = dayKeyOf(at);
+    const who = String(s.owner || '').slice(0, 64) || '未认领';
+    (out[day] = out[day] || {})[who] = (Number(out[day][who]) || 0) + 1;
+  }
+  return out;
+}
+
+/** 渠道扫码按日统计（渠道页「按日期范围查询」的数据源）。
+ *  @param {{from?:string,to?:string}} 范围含两端，UTC+8 日历日；缺省=今天
+ *  @returns {{tz:string, from:string, to:string, days:Array<{day,total,byChannel:Array<{id,email,count}>}>, channels:Array<{id,email,total}>, total:number, grandTotal:number}}
+ */
+export function channelScanDaily({ from = '', to = '' } = {}) {
+  const d = db();
+  const today = todayKey();
+  let toKey = isDayKey(to) ? String(to) : today;
+  let fromKey = isDayKey(from) ? String(from) : toKey;
+  if (fromKey > toKey) [fromKey, toKey] = [toKey, fromKey];
+
+  const dayKeys = dayKeyRange(fromKey, toKey);
+  const daily = qrDailyOf(d);
+
+  /* 渠道账号 id → 邮箱（byChannel 里给可读名字；旧 db.channels key 不再展示） */
+  const users = Object.values(usersMap(d)).filter((u) => u.role === 'channel');
+  const nameOf = new Map(users.map((u) => [u.id, u.email || '']));
+
+  const perChannel = new Map(); // id → 区间内合计
+  const days = dayKeys.map((day) => {
+    const bucket = daily[day] || {};
+    let dayTotal = 0;
+    const byChannel = [];
+    for (const [id, n] of Object.entries(bucket)) {
+      const c = Number(n) || 0;
+      if (!c) continue;
+      dayTotal += c;
+      perChannel.set(id, (perChannel.get(id) || 0) + c);
+      byChannel.push({ id, email: nameOf.get(id) || '', count: c });
+    }
+    byChannel.sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+    return { day, total: dayTotal, byChannel };
+  });
+
+  const channels = [...perChannel.entries()]
+    .map(([id, total]) => ({ id, email: nameOf.get(id) || '', total }))
+    .sort((a, b) => b.total - a.total || a.id.localeCompare(b.id));
+
+  return {
+    tz: DAY_TZ_LABEL,
+    /* 今日的 UTC+8 日键：前端「今天/近N天」快捷按钮据此算，绝不用浏览器本地时区
+       （操作员在 UTC 或美西时，本地「今天」和账本口径差一天）。 */
+    today,
+    from: fromKey,
+    to: toKey,
+    days,
+    channels,
+    total: channels.reduce((n, c) => n + c.total, 0),
+    grandTotal: Object.values(daily).reduce(
+      (n, b) => n + Object.values(b).reduce((m, v) => m + (Number(v) || 0), 0),
+      0
+    )
+  };
 }
 
 /** 按渠道账号聚合扫码会话：total / today / lastAt + accounts（名下账号数）。
@@ -2599,6 +2729,9 @@ export async function qrSessionResolve(accountId, { result, via = '', detail = '
       d.qrStats.counts = d.qrStats.counts || {};
       const who = s.owner || '未认领';
       d.qrStats.counts[who] = (d.qrStats.counts[who] || 0) + 1;
+      /* 按日账本（2026-12-14）：qrSessions 只留 500 条会被裁，历史按日统计必须另存。
+         只在 confirmed 终局记一次——qrSessionResolve 本身幂等（已终态不再写）。 */
+      bumpDailyScan(d, who, Date.now());
     }
     persist(d);
     return s;

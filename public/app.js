@@ -36,6 +36,8 @@ const state = {
   viewExternal: false,
   externalAccounts: [],
   kind: 'masters',  /* 2026-12-07 两页拆分：masters=母号页 / children=子号页，同一份表格机械按角色过滤 */
+  /* 导入人筛选（2026-12-14）：按登录账号 id 筛，'none' = 系统自动建档 */
+  importedFilter: '',
   standaloneOpen: true,
   roleAware: false,
   serverTree: false,
@@ -325,6 +327,15 @@ function isAccountVisible(acc) {
   return true;
 }
 
+/* 导入人筛选命中判定（2026-12-14）：服务端为保住树结构会把「承载命中子号的母号」也返回
+   （不然子号没有父节点，子号页就丢了），但母号页不该因此冒出不是该导入人的母号
+   ——这里在渲染层把它挡掉。 */
+function accMatchesScope(acc) {
+  if (!acc || !state.importedFilter) return true;
+  const by = String(acc.importedBy || '');
+  return state.importedFilter === 'none' ? !by : by === state.importedFilter;
+}
+
 function slotsOf(acc, children) {
   const s = acc?.slots || {};
   const fallbackUsed = Array.isArray(children) ? children.length : 0;
@@ -461,8 +472,10 @@ function pruneSelection() {
 
 /* ------------------------------- 渲染：表头 / 行 ------------------------------- */
 function colKeys() {
-  if (!state.roleAware) return ['check', 'account', 'status', 'proxy', 'fp', 'stat', 'actions'];
-  return ['check', 'account', 'status', 'proxy', 'fp', 'last', 'actions'];
+  /* 导入人列需要用户列表把 id 翻成邮箱——只有能读账号列表的角色才加这列 */
+  const importer = state.caps?.usersRead ? ['importer'] : [];
+  if (!state.roleAware) return ['check', 'account', 'status', 'proxy', 'fp', 'stat', ...importer, 'actions'];
+  return ['check', 'account', 'status', 'proxy', 'fp', 'last', ...importer, 'actions'];
 }
 
 const COL_LABEL = {
@@ -472,6 +485,7 @@ const COL_LABEL = {
   fp: '指纹',
   stat: '统计',
   last: '最近动作',
+  importer: '导入人',
   actions: '操作'
 };
 
@@ -591,6 +605,22 @@ function lastCell(acc) {
     <div class="tree-line"><span class="mono" style="font-size:11px">${esc(act)}</span>${okMark}</div>
     <div class="detail">${esc(fmtTime(h?.ts))} · 登录 ${st.loginOk || 0}/${(st.loginOk || 0) + (st.loginFail || 0)}</div>
   </td>`;
+}
+/** 导入人（2026-12-14 用户裁决）：执行导入的登录账号——不同管理员导入的母号/子号各记各的。
+ *  空 = 系统自动建档（容器同步自动拉子号、被引用自动建母号），显示为「系统」。
+ *  只对能读账号列表的角色渲染这一列（colKeys 决定），普通渠道看不到别的人。 */
+function importerText(acc) {
+  if (!acc?.importedBy) return '系统';
+  const u = (state.userCache?.users || []).find((x) => x.id === acc.importedBy);
+  return u?.email || acc.importedBy;
+}
+
+function importerCell(acc) {
+  const txt = importerText(acc);
+  const tip = acc.importedBy
+    ? `导入人：${txt}${acc.importedAt ? ` · ${fmtTime(acc.importedAt)}` : ''}（点下方的「导入人」筛选可只看这个人导入的号）`
+    : '系统自动建档（容器同步自动拉取 / 被母号引用自动建号），非人工导入';
+  return `<td><span class="imp-cell${acc.importedBy ? '' : ' dim'}" title="${esc(tip)}">${esc(txt)}</span></td>`;
 }
 
 /** agy.unlock / shell / requestProbe 收敛为同一份解锁态；任何来源证明已解锁时，不再显示云验证中间态。 */
@@ -823,6 +853,7 @@ function cellsFor(acc, desc) {
       if (k === 'fp') return `<td>${fingerprintCell(acc.fingerprint)}</td>`;
       if (k === 'stat') return statCell(acc);
       if (k === 'last') return lastCell(acc);
+      if (k === 'importer') return importerCell(acc);
       if (k === 'actions')
         return `<td class="c-actions"><div class="actions">${actionButtons(acc, kind === 'master', desc.group)}</div></td>`;
       return '<td></td>';
@@ -849,7 +880,7 @@ function buildRows() {
   for (const g of tree) {
     const inTree = (state.accounts || []).some((a) => a.id === g.master.id);
     if (wantMaster) {
-      if (inTree && isAccountVisible(g.master)) out.push({ kind: 'master', acc: g.master, group: g });
+      if (inTree && isAccountVisible(g.master) && accMatchesScope(g.master)) out.push({ kind: 'master', acc: g.master, group: g });
     } else {
       for (const c of g.children || []) {
         if ((state.accounts || []).some((a) => a.id === c.id) && isAccountVisible(c)) out.push({ kind: 'child', acc: c, group: g });
@@ -1057,7 +1088,9 @@ function renderRows() {
     const g = drillGroup();
     const allKidsLen = g ? (g.children || []).length : 0;
     const msg =
-      state.filter || state.q
+      state.importedFilter
+        ? `导入人「${state.importedFilter === 'none' ? '系统自动建档' : channelUserName(state.importedFilter)}」名下没有账号——点筛选条上的 × 可看全部`
+        : state.filter || state.q
         ? '没有匹配的账号'
         : g && state.hideDead && allKidsLen > 0
           ? `该母号下的 ${allKidsLen} 个子号均为死号/跳人机，已被过滤隐藏（点上方「隐藏死号/人机」可查看）`
@@ -1153,6 +1186,40 @@ function syncHideNoSubBtn() {
   btn.textContent = `${state.hideNoSub ? '✓ ' : ''}隐藏无订阅/封禁母号${suffix}`;
 }
 
+/* 归属筛选条（2026-12-14）：渠道页点行 / 导入人下拉选中后，在账号页显示一枚
+   「只看 xxx × 」chip——不做成隐形的后台过滤，否则用户看不出列表为什么变短了。 */
+function channelUserName(id) {
+  if (id === 'pool') return '公共池（未归属）';
+  const u = (state.userCache?.users || []).find((x) => x.id === id);
+  return u?.email || id;
+}
+
+function syncScopeChip() {
+  const el = $('#scope-chip');
+  if (!el) return;
+  const parts = [];
+  if (state.importedFilter) {
+    parts.push(`导入人：${state.importedFilter === 'none' ? '系统自动建档' : channelUserName(state.importedFilter)}`);
+  }
+  if (!parts.length) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  el.hidden = false;
+  el.innerHTML = `<span class="filter-chip-txt">${esc(parts.join(' · '))}</span><button class="filter-chip-x" type="button" data-clear-scope="1" title="清除归属筛选" aria-label="清除筛选">×</button>`;
+}
+
+/** 清除导入人筛选并重拉列表 */
+function clearScopeFilters() {
+  state.importedFilter = '';
+  const sel = $('#imported-filter');
+  if (sel) sel.value = '';
+  state.selected.clear();
+  syncScopeChip();
+  loadAccounts();
+}
+
 function renderAll() {
   if (state.hideNoSub && state.masterView) {
     const curG = findGroup(state.masterView);
@@ -1166,6 +1233,7 @@ function renderAll() {
   syncHideDeadBtn();
   syncBatchDeadBtn();
   syncBatchCtx();
+  syncScopeChip();
   renderRows();
   renderJobs();
   const n = state.selected.size;
@@ -1220,6 +1288,7 @@ async function loadAccounts() {
   if (state.filter) params.set('status', state.filter);
   if (state.q) params.set('q', state.q);
   if (state.viewExternal) params.set('external', '1');
+  if (state.importedFilter) params.set('importedBy', state.importedFilter);
 
   let data = null;
   try {
@@ -2108,7 +2177,9 @@ function drawerAccountInfo(acc) {
       ? `${acc.poolContainerName}（会话在池容器执行）`
       : '未入池（走母号容器）') : '',
     kvRow('时区', acc.timezone || ''),
-    kvRow('指纹语言', acc.locale || '')
+    kvRow('指纹语言', acc.locale || ''),
+    /* 导入人（2026-12-14）：谁导入的号——系统自动建档的显示「系统」 */
+    state.caps?.usersRead ? kvRow('导入人', importerText(acc) + (acc.importedAt ? ` · ${fmtTime(acc.importedAt)}` : '')) : ''
   ].filter(Boolean).join('');
   return `<div class="drawer-sec"><div class="drawer-sec-title">账号信息</div>${rows}</div>`;
 }
@@ -2894,33 +2965,54 @@ async function doImport() {
   }
 }
 
+/** 导入人下拉：列出所有登录账号 + 「系统自动建档」。
+ *  只有能读账号列表的角色才有这一列（channel 角色看不到别人的号）。 */
+function fillImportedFilter() {
+  const sel = $('#imported-filter');
+  if (!sel || !state.caps?.usersRead) return;
+  const users = (state.userCache?.users || []).slice();
+  users.sort((a, b) => String(a.email || '').localeCompare(String(b.email || '')));
+  sel.innerHTML =
+    '<option value="">全部导入人</option>' +
+    users.map((u) => `<option value="${esc(u.id)}">${esc(u.email || u.id)}</option>`).join('') +
+    '<option value="none">系统自动建档</option>';
+  sel.value = state.importedFilter || '';
+}
+
 /* ------------------------------- 事件绑定 ------------------------------- */
 function bind() {
   $('#btn-refresh').onclick = () => loadAccounts();
 
   /* ---------------- 右侧导航：页面切换 ---------------- */
-  $$('.nav-btn').forEach((b) => {
-    b.onclick = () => {
-      const target = b.dataset.page;
-      $$('.nav-btn').forEach((x) => x.classList.toggle('active', x === b));
-      $$('.page').forEach((pg) => (pg.hidden = pg.id !== `page-${target}`));
-      if (target === 'proxies') loadPool();
-      if (target === 'channels') loadChannels();
-      if (target === 'users') loadUsers();
-      if (target === 'settings' || target === 'automation') loadConfig();
-      if (target === 'accounts') {
-        /* 两页拆分：母号/子号共用表格机械，按 data-kind 切角色过滤。
-           跨页必清空选择——批量作用域铁律的保险丝（可见行定义随页变） */
-        const kind = b.dataset.kind === 'children' ? 'children' : 'masters';
-        if (kind !== state.kind) {
-          state.kind = kind;
-          state.selected.clear();
-          state.masterView = null;
-        }
-        applyKindChrome();
-        scheduleRefresh(100);
+  /* 页面切换的唯一入口（导航按钮与「渠道行跳账号页」共用）——两侧都走这里才能保证
+     页头/批量栏的显隐（applyKindChrome）、选择清空、数据加载行为一致。 */
+  function showPage(target, { kind = '' } = {}) {
+    $$('.nav-btn').forEach((x) => {
+      const same = x.dataset.page === target && (!kind || x.dataset.kind === kind);
+      x.classList.toggle('active', same);
+    });
+    $$('.page').forEach((pg) => (pg.hidden = pg.id !== `page-${target}`));
+    if (target === 'proxies') loadPool();
+    if (target === 'channels') loadChannelPage();
+    if (target === 'users') loadUsers();
+    if (target === 'settings' || target === 'automation') loadConfig();
+    if (target === 'accounts') {
+      /* 两页拆分：母号/子号共用表格机械，按 data-kind 切角色过滤。
+         跨页必清空选择——批量作用域铁律的保险丝（可见行定义随页变） */
+      const k = kind === 'children' ? 'children' : kind === 'masters' ? 'masters' : state.kind;
+      if (k !== state.kind) {
+        state.kind = k;
+        state.selected.clear();
+        state.masterView = null;
       }
-    };
+      applyKindChrome();
+      scheduleRefresh(100);
+    }
+  }
+  state.showPage = showPage;
+
+  $$('.nav-btn').forEach((b) => {
+    b.onclick = () => showPage(b.dataset.page, { kind: b.dataset.kind || '' });
   });
 
   /* 页头/批量栏按 kind 变形：标题、导入按钮文案、划分母号按钮显隐 */
@@ -3398,7 +3490,8 @@ function bind() {
   const channelQ = $('#channel-q');
 
   function channelLink(id) {
-    return `${location.origin}/qrs`;
+    /* cid 视图：管理员点渠道 ID 打开的是该渠道本人的扫码台（?cid=<渠道账号id>） */
+    return `${location.origin}/qrs?cid=${encodeURIComponent(id || '')}`;
   }
 
   function renderChannels() {
@@ -3426,11 +3519,13 @@ function bind() {
   }
 
   function channelRowHtml(c) {
+    /* 点渠道 ID = 打开「该渠道本人登录后看到的扫码台」（/qrs?cid=<id>，2026-12-14 用户裁决）。
+       管理员看到的数据与该渠道本人登录完全一致；「看全部渠道 →」可回到全量。 */
     const link = channelLink(c.id);
     return `<tr data-cuid="${esc(c.id)}">
       <td><span class="channel-note">${esc(c.email || '')}</span></td>
       <td><div class="channel-id">
-        <a class="channel-key" href="${esc(link)}" target="_blank" title="点击打开扫码台（需以该渠道账号登录）">${esc(c.id)}</a>
+        <a class="channel-key" href="${esc(link)}" target="_blank" title="打开该渠道的扫码台（管理员代看，与该渠道本人登录所见一致）">${esc(c.id)}</a>
         <button class="btn mini channel-copy-btn channel-copy-icon" data-ckey-copy="${esc(c.id)}" title="复制渠道账号 ID" aria-label="复制渠道账号 ID">⧉</button>
       </div></td>
       <td><span class="channel-accts" title="归属到本渠道的 Google 账号数">${Number(c.accounts || 0)}</span></td>
@@ -3449,7 +3544,88 @@ function bind() {
     }
   }
 
-  $('#btn-channel-refresh')?.addEventListener('click', loadChannels);
+  /* ---------------- 扫码日报（按日 / UTC+8，2026-12-14） ----------------
+   * 日界由服务端按 UTC+8 计算（src/util/day.js），前端不做任何时区换算——
+   * <input type="date"> 给的就是 'YYYY-MM-DD'，原样当参数传。
+   * 「今天/近N天」快捷按钮也**必须以服务端返回的 today 为基准**：用浏览器 new Date()
+   * 算的话，操作员在北京之外（UTC/美西）时本地「今天」和账本日界差一天，
+   * 快捷按钮会查到空区间。today 未知（尚未拉过一次）时才退回本地日期。
+   * 渠道角色只会拿到自己那一行（服务端过滤），前端无需额外处理。 */
+  let scanTodayKey = '';
+  function dayShift(days) {
+    /* 纯字符串日键算术，不碰 Date 本地时区：anchored on UTC+8 的 today */
+    const base = scanTodayKey || new Date().toISOString().slice(0, 10);
+    const [y, m, d] = base.split('-').map(Number);
+    const t = new Date(Date.UTC(y, m - 1, d + days));
+    return t.toISOString().slice(0, 10);
+  }
+
+  function renderScanDaily(r) {
+    const sum = $('#scan-summary');
+    if (sum) {
+      const span = r.from === r.to ? r.from : `${r.from} ~ ${r.to}`;
+      sum.textContent = `${span}（${r.tz || 'UTC+8'}）：${r.total || 0} 次扫码 · 覆盖 ${(r.channels || []).length} 个渠道 · 历史累计 ${r.grandTotal || 0}`;
+    }
+    const tb = $('#scan-rows');
+    if (!tb) return;
+    const days = r.days || [];
+    /* 倒序展示（最近的在上面）——查询区间本身是升序数组 */
+    const rows = [...days].reverse();
+    tb.innerHTML = rows.length
+      ? rows
+          .map((d) => {
+            const parts = (d.byChannel || []).map(
+              (c) => `${esc(c.email || c.id)} <b style="color:var(--txt)">${c.count}</b>`
+            );
+            return `<tr>
+              <td><span class="dim" style="font-family:var(--mono)">${esc(d.day)}</span></td>
+              <td><span class="channel-accts">${Number(d.total || 0)}</span></td>
+              <td><span class="dim" style="font-size:12px">${parts.length ? parts.join('<span style="opacity:.35"> · </span>') : '—'}</span></td>
+            </tr>`;
+          })
+          .join('')
+      : '<tr><td colspan="3" class="dim" style="text-align:center;padding:24px">该区间没有扫码记录</td></tr>';
+  }
+
+  async function loadScanDaily(from, to) {
+    const qs = new URLSearchParams();
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    try {
+      const r = await api(`/api/channels/scans?${qs.toString()}`);
+      /* 服务端给的 today 是 UTC+8 日键——快捷按钮的基准（见上方 dayShift 注释） */
+      if (r.today) scanTodayKey = r.today;
+      if ($('#scan-from')) $('#scan-from').value = r.from || '';
+      if ($('#scan-to')) $('#scan-to').value = r.to || '';
+      renderScanDaily(r);
+    } catch (e) {
+      toast(`日报加载失败：${e.message}`, 'error');
+    }
+  }
+
+  $('#btn-scan-query')?.addEventListener('click', () => {
+    const from = $('#scan-from')?.value || '';
+    const to = $('#scan-to')?.value || '';
+    if (from && to && from > to) return toast('开始日期不能晚于结束日期', 'warn');
+    loadScanDaily(from, to);
+  });
+  $('#btn-scan-today')?.addEventListener('click', () => loadScanDaily(dayShift(0), dayShift(0)));
+  $('#btn-scan-7d')?.addEventListener('click', () => loadScanDaily(dayShift(-6), dayShift(0)));
+  $('#btn-scan-30d')?.addEventListener('click', () => loadScanDaily(dayShift(-29), dayShift(0)));
+  /* 进渠道页：渠道表 + 今天的日报一起拉。
+     注意：nav 的 onclick 在 bind() 里先注册，触发时这里早已执行完（const 已初始化），
+     但为了避免「定义在绑定之后」的阅读困惑，这里仍是函数声明式的最外层 const，
+     且刷新按钮与导航共用同一入口。 */
+  const loadChannelPage = () => {
+    loadChannels();
+    const f = $('#scan-from')?.value || '';
+    const t = $('#scan-to')?.value || '';
+    /* 首次进入（输入框还空）发空参数：服务端按 UTC+8 缺省成今天，并把 today 日键
+       回填进来（scanTodayKey），快捷按钮此后才有正确基准。已选过范围则保留用户选择。 */
+    loadScanDaily(f, t);
+  };
+
+  $('#btn-channel-refresh')?.addEventListener('click', loadChannelPage);
   channelQ?.addEventListener('input', () => renderChannels());
 
   document.addEventListener('click', async (ev) => {
@@ -3825,6 +4001,17 @@ function bind() {
     state.filter = e.target.value;
     loadAccounts();
   };
+  /* 导入人下拉（2026-12-14）：只看「谁导入的号」——管理员各记各的，母号/子号都能筛 */
+  $('#imported-filter')?.addEventListener('change', (e) => {
+    state.importedFilter = e.target.value || '';
+    state.selected.clear();
+    syncScopeChip();
+    loadAccounts();
+  });
+  /* 归属筛选条上的 × ：清掉渠道/导入人筛选（两者一起清，避免残留互相叠加） */
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-clear-scope]')) clearScopeFilters();
+  });
 
   /* 隐藏无订阅母号切换（默认开启） */
   state.hideNoSub = safeStore.get('foogle-hide-nosub', '1') !== '0';
@@ -4584,13 +4771,14 @@ async function boot() {
   applyCaps();
   bind();
   resetImportSteps({ keepText: false });
-  /* 预载用户列表：账号行的「渠道归属」徽章要用它把 channelUserId 翻成邮箱 */
+  /* 预载用户列表：账号行的「渠道归属」/「导入人」徽章要用它把 id 翻成邮箱 */
   if (state.caps?.usersRead) {
     try {
       const ur = await api('/api/users');
       state.userCache = { users: ur.users || [], roles: ur.roles || [], me: state.me };
     } catch { /* 读不到就显示 id */ }
   }
+  fillImportedFilter();
   renderAll();
   try {
     const cfg = await api('/api/config');

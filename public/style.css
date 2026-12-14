@@ -825,6 +825,20 @@ tr.px-checked td { background: var(--acc-bg); }
 .channel-grid th:nth-child(3) { width: 12%; }
 .channel-grid th:nth-child(4) { width: 12%; }
 .channel-grid th:nth-child(5) { width: 16%; }
+/* 导入人单元格（账号页新列）：邮箱可能很长，截断 + tooltip 给全量 */
+.imp-cell { font-size: 11.5px; color: var(--txt-2); display: block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 归属筛选条（账号页工具栏）：显示当前锁定的渠道/导入人，可一键清除 */
+.filter-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; padding: 2px 4px 2px 9px; border-radius: 999px;
+  background: var(--acc-bg); color: var(--acc); border: 1px solid rgba(88,166,255,.35);
+  white-space: nowrap;
+}
+.filter-chip-x {
+  border: 0; background: transparent; color: inherit; cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 0 4px; border-radius: 999px;
+}
+.filter-chip-x:hover { background: rgba(88,166,255,.2); }
 /* 渠道 ID 单元格：一行内 「ID 链接 + 复制⧉ + 复制渠道链接」。
    ID 按内容宽，空间不够时才收缩折字符；按钮不压缩。 */
 .channel-id { display: flex; align-items: center; gap: 6px; min-width: 0; }

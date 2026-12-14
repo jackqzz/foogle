@@ -8,6 +8,11 @@ const source = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8'
 const start = source.indexOf("if (method === 'GET' && p === '/api/qr-queue')");
 const end = source.indexOf('const mQrClaim =', start);
 assert.ok(start > 0 && end > start);
+/* viewAsChannel 也取自真实源码（cid 视图的作用域规则），不在这里重写一份 */
+const vsStart = source.indexOf('function viewAsChannel(req, url) {');
+const vsEnd = source.indexOf('\n}\n', vsStart);
+assert.ok(vsStart > 0 && vsEnd > vsStart, '找不到 viewAsChannel');
+const VIEW_AS = source.slice(vsStart, vsEnd + 2);
 
 const VM = {
   /* 供 slice 内代码使用的最小环境；req.user 由各用例注入 */
@@ -18,12 +23,14 @@ const VM = {
     qrStatsSnapshot: () => ({ counts: {} }), qrSessionList: () => [],
     channelUserCanSeeAccount: () => true, channelUserSessionVisible: () => true,
     channelUserStats: () => ({}),
+    /* viewAsChannel 依赖的 getUser：各用例按需覆盖 */
+    getUser: () => null,
     QR_REFRESH_LIMIT: 3, res: {},
     sendJson: (_, status, body) => { assert.equal(status, 200); return body; },
     ...extra
   })
 };
-const run = (ctx) => runInNewContext(`(async () => {${source.slice(start, end)}})()`, ctx);
+const run = (ctx) => runInNewContext(`(async () => {${VIEW_AS}\n${source.slice(start, end)}})()`, ctx);
 
 /* ---------- 基础：母号不展示；队列/候选/记录只含非母号 ---------- */
 {
@@ -99,6 +106,77 @@ const run = (ctx) => runInNewContext(`(async () => {${source.slice(start, end)}}
   assert.equal(data.scope, ME, '渠道账号看本渠道');
   assert.equal(data.me.id, ME);
   console.log('QR queue channel scope checks passed');
+}
+
+/* ---------- cid 视图（2026-12-14 用户裁决）：管理员带 ?cid= 看到的就是该渠道本人所见的页面 ----------
+ * 需求：「点击渠道 ID 时，现在是统计所有渠道的数据，应该是显示这个渠道的数据，通常需要通过
+ * url 带 cid=xxx 来过滤」——cid 的作用域必须与渠道本人登录完全一致（同一套可见性规则）。 */
+{
+  const CH = 'ChanAcct00000009';
+  const OTHER = 'ChanAcct00000008';
+  const accounts = [
+    { id: 'mine', role: 'child', email: 'mine@x', channelUserId: CH, agy: { refreshToken: true, shell: { state: '' } } },
+    { id: 'others', role: 'child', email: 'others@x', channelUserId: OTHER, agy: { refreshToken: true, shell: { state: '' } } },
+    { id: 'pool', role: 'child', email: 'pool@x', agy: { refreshToken: true, shell: { state: '' } } }
+  ];
+  const base = {
+    listAccounts: () => accounts, getAccount: (id) => accounts.find((a) => a.id === id),
+    runner: { jobList: () => [], qrQueueList: () => [] },
+    getUser: (id) => (id === CH ? { id: CH, email: 'chan9@x.test', role: 'channel' } : null),
+    /* 与 store.js 同语义：非渠道身份（null）= 全可见 */
+    channelUserCanSeeAccount: (acc, u) => {
+      if (!u || u.role !== 'channel') return true;
+      const bound = String(acc?.channelUserId || '');
+      return !bound || bound === u.id;
+    },
+    channelUserSessionVisible: () => false,
+    channelUserStats: () => ({ [CH]: { total: 3, today: 1, accounts: 2 } })
+  };
+  const asAdmin = (search) => run(VM.vmBase({
+    ...base,
+    req: { user: { id: 'SUPERUSER0000000', email: 'root@x', role: 'super' } },
+    url: new URL('http://offline.test/api/qr-queue' + search)
+  }));
+  const asChannel = run(VM.vmBase({
+    ...base,
+    req: { user: { id: CH, email: 'chan9@x.test', role: 'channel' } },
+    url: new URL('http://offline.test/api/qr-queue')
+  }));
+
+  const all = await asAdmin('');
+  assert.equal(all.scope, null, '不带 cid 的管理员看全量');
+  assert.equal(all.viewAs, null);
+  assert.deepEqual(Array.from(all.candidates, (a) => a.id).sort(), ['mine', 'others', 'pool']);
+
+  const cid = await asAdmin('?cid=' + CH);
+  const self = await asChannel;
+  assert.equal(cid.scope, CH, 'cid 视图收窄到该渠道');
+  assert.equal(cid.viewAs, CH, '管理员代看要标出来（页面给「看全部渠道」）');
+  assert.equal(cid.channel.email, 'chan9@x.test', '渠道徽章用该渠道的邮箱，不是管理员自己');
+  assert.equal(cid.me.id, 'SUPERUSER0000000', 'me 仍是当前登录账号');
+  /* 关键不变量：cid 视图 == 渠道本人登录所见 */
+  assert.deepEqual(
+    Array.from(cid.candidates, (a) => a.id).sort(),
+    Array.from(self.candidates, (a) => a.id).sort(),
+    'cid 视图的候选集必须与渠道本人一致'
+  );
+  assert.deepEqual(Array.from(cid.candidates, (a) => a.id).sort(), ['mine', 'pool']);
+  assert.deepEqual(JSON.parse(JSON.stringify(cid.stats)), JSON.parse(JSON.stringify(self.stats)));
+  assert.equal(self.viewAs, null, '渠道本人不需要「看全部渠道」');
+
+  /* 无效 cid / 非渠道账号 → 退回全量，不静默当成某渠道 */
+  const bad = await asAdmin('?cid=NOPE');
+  assert.equal(bad.scope, null);
+  assert.deepEqual(Array.from(bad.candidates, (a) => a.id).sort(), ['mine', 'others', 'pool']);
+
+  /* 渠道角色带别人的 cid 无效（防越权：只能看自己） */
+  const chOther = await run(VM.vmBase({
+    ...base,
+    req: { user: { id: CH, email: 'chan9@x.test', role: 'channel' } },
+    url: new URL('http://offline.test/api/qr-queue?cid=' + OTHER)
+  }));
+  assert.equal(chOther.scope, CH, '渠道角色带别人的 cid 仍只看自己');
+  console.log('QR queue cid view checks passed');
 }
 
 /* ---------- 归属字段随账号一起透出 ---------- */

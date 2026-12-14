@@ -17,6 +17,8 @@ import {
   channelUserCanSeeAccount,
   channelUserSessionVisible,
   channelUserStats,
+  listAccounts,
+  importAccounts,
   createUser,
   setUserPassword,
   setUserRole,
@@ -355,8 +357,63 @@ await checkAsync('删渠道账号：名下 Google 账号解绑回公共池', asy
   assert.strictEqual(d.accounts.a1.channelBoundAt, 0);
 });
 
-/* ---------- 可见性判定 ---------- */
-const chUser = (id) => ({ id, role: 'channel' });
+/* ---------- 导入人记账 + 按渠道/导入人筛选（2026-12-14 用户裁决） ----------
+ * 需求原文：「子账户、母账号导入的数据，和管理员账号关联记账」——
+ * 指菜单「母号」「子号」的导入操作：谁（哪个管理员/渠道）导入的号就记到谁名下。 */
+await checkAsync('导入人：母号导入记到自己名下，子号导入同样记（两条路径都记）', async () => {
+  useDb();
+  const adm = await createUser({ email: 'imp@x.com', role: 'admin' });
+  const who = adm.user.id;
+  // 母号导入（mastersOnly=true）
+  await importAccounts('m1@x.com----p\nm2@x.com----p', {}, { importedBy: who, mastersOnly: true });
+  // 子号导入（defaults.role=child）
+  await importAccounts('c1@x.com----p|c1|角色=子|母号=m1@x.com', {}, { importedBy: who });
+  const d = readDb();
+  const get = (em) => Object.values(d.accounts).find((a) => a.email === em);
+  assert.ok(get('m1@x.com').importedBy === who, '母号应记导入人');
+  assert.ok(get('c1@x.com').importedBy === who, '子号应记导入人');
+  assert.ok(get('m1@x.com').importedAt > 0, '应记导入时间');
+});
+
+await checkAsync('导入人：重导/补充不覆盖首次导入人', async () => {
+  useDb();
+  const a = await createUser({ email: 'a@x.com', role: 'admin' });
+  const b = await createUser({ email: 'b@x.com', role: 'admin' });
+  await importAccounts('m@x.com----p', {}, { importedBy: a.user.id });
+  await importAccounts('m@x.com----p2', {}, { importedBy: b.user.id });
+  const acc = Object.values(readDb().accounts).find((x) => x.email === 'm@x.com');
+  assert.strictEqual(acc.importedBy, a.user.id, '重导不该改导入人');
+});
+
+await checkAsync('导入人：dryRun 不写导入人', async () => {
+  useDb();
+  const a = await createUser({ email: 'a@x.com', role: 'admin' });
+  await importAccounts('m@x.com----p', {}, { importedBy: a.user.id, dryRun: true });
+  assert.ok(!readDb().accounts || !Object.keys(readDb().accounts).length, 'dryRun 不该落库');
+});
+
+await checkAsync('导入人：系统自动建档（容器同步）留空', async () => {
+  useDb();
+  await importAccounts('auto@x.com----p', {}, {});
+  const acc = Object.values(readDb().accounts).find((x) => x.email === 'auto@x.com');
+  assert.ok(!acc.importedBy, '没人导入 → 无导入人');
+});
+
+check('筛选：listAccounts 按 importedBy 筛（含 none 系统自动建档）', () => {
+  useDb({
+    accounts: {
+      a1: { id: 'a1', email: 'a1@x.com', importedBy: 'U1' },
+      a2: { id: 'a2', email: 'a2@x.com', importedBy: 'U2' },
+      a3: { id: 'a3', email: 'a3@x.com' }
+    }
+  });
+  assert.deepStrictEqual(listAccounts({ importedBy: 'U1' }).map((a) => a.id), ['a1']);
+  assert.deepStrictEqual(listAccounts({ importedBy: 'U2' }).map((a) => a.id), ['a2']);
+  assert.deepStrictEqual(listAccounts({ importedBy: 'none' }).map((a) => a.id), ['a3']);
+  assert.strictEqual(listAccounts({}).length, 3);
+});
+
+/* ---------- 可见性判定 ---------- */const chUser = (id) => ({ id, role: 'channel' });
 
 check('可见性：非渠道角色（超管/管理员）全可见', () => {
   assert.ok(channelUserCanSeeAccount({ id: 'a1', channelUserId: 'OTHER' }, { id: 'S', role: 'super' }));

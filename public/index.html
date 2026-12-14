@@ -49,6 +49,11 @@
                 </select>
                 <button class="btn sm filter-toggle is-on" id="btn-hide-nosub" type="button" aria-pressed="true" title="默认启用：隐藏无订阅、封反重力或已标死的母号；点击切换显示全部母号">✓ 隐藏无订阅/封禁母号</button>
                 <button class="btn sm filter-toggle is-on" id="btn-hide-dead" type="button" aria-pressed="true" title="默认启用：隐藏死号与跳人机的子号；点击切换显示全部">✓ 隐藏死号/人机</button>
+                <select id="imported-filter" class="input" style="max-width:190px" title="按导入人筛选：谁导入的号">
+                  <option value="">全部导入人</option>
+                </select>
+                <!-- 归属筛选条（2026-12-14）：渠道页点行 / 导入人筛选后显示，点 × 清除 -->
+                <span class="filter-chip" id="scope-chip" hidden></span>
               </div>
               <div class="spacer"></div>
               <div class="tb-batch">
@@ -208,6 +213,37 @@
                     </tr>
                   </thead>
                   <tbody id="channel-rows"></tbody>
+                </table>
+              </div>
+
+              <!-- 按日扫码统计（UTC+8）：日期范围查询 + 逐日明细 -->
+              <div class="cfg-section-head" style="margin-top:18px">
+                <span>扫码日报</span>
+                <span class="hint">按日累计，日界固定 UTC+8（与服务器时区无关）；只统计复核通过的扫码</span>
+              </div>
+              <div class="pool-toolbar">
+                <label class="hint" style="display:flex;align-items:center;gap:6px">从
+                  <input id="scan-from" class="input" type="date" style="width:150px" />
+                </label>
+                <label class="hint" style="display:flex;align-items:center;gap:6px">到
+                  <input id="scan-to" class="input" type="date" style="width:150px" />
+                </label>
+                <button class="btn ghost sm" id="btn-scan-query" type="button">查询</button>
+                <button class="btn ghost sm" id="btn-scan-today" type="button">今天</button>
+                <button class="btn ghost sm" id="btn-scan-7d" type="button">近 7 天</button>
+                <button class="btn ghost sm" id="btn-scan-30d" type="button">近 30 天</button>
+                <span class="hint" id="scan-summary">—</span>
+              </div>
+              <div class="table-wrap card-table">
+                <table class="grid channel-grid">
+                  <thead>
+                    <tr>
+                      <th>日期</th>
+                      <th>扫码数</th>
+                      <th>按渠道拆分</th>
+                    </tr>
+                  </thead>
+                  <tbody id="scan-rows"></tbody>
                 </table>
               </div>
             </div>
