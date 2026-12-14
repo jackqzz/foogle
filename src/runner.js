@@ -2800,6 +2800,16 @@ export class Runner {
       // 记录用户实际看见的进度。语言切换、排版换行都不代表完成。
       const showsProgress = text => /\bunlocking\b/i.test(text) ||
         /正在解[锁鎖](?:访问|訪問|存取)[权權]限/.test(text.replace(/[\s\u200b-\u200d]/g, ''));
+      /* Google 明确拒收页 = 终局判负（2026-12-14 实证）：扫码后跳「请尝试换部设备
+         或换个电话号码进行验证」+「用于验证的次数过多」+「换部设备试试」——
+         这不是「未核实」，是本码作废：设备/号码验证额度耗尽，重扫同码没意义。 */
+      const showsReject = (raw) => {
+        const text = String(raw || '').replace(/[\s\u200b-\u200d]/g, '');
+        return /换[部台]设备|换个电话号码|换部设备试试|用于验证的次数[过太]多|验证次数[过太]多/.test(text)
+          || /try (a |another )?different (device|phone)|used for verification too many|too many verification attempts/i.test(text);
+      };
+      const rejectFail = () => finishFailed('qr_failed',
+        '验证被拒：Google 提示扫码设备/电话号码用于验证的次数过多——本码作废，需换设备或换手机号重扫', 'scan_rejected');
       // 观察到页面变化不代表扫码成功。
       const waitForManual = async () => {
         /* 无倒计时、无自动换新——手动「换一张」打 refreshRequested 旗标立即响应，
@@ -2820,6 +2830,7 @@ export class Runner {
              evaluate 耗时；tick 900ms（2026-12-14 换码提速，原 1500）。 */
           if (sh.refreshRequested) return 'refresh_now';
           const ct = await pageText(curCh).catch(() => '');
+          if (showsReject(ct)) return 'scan_rejected';
           if (showsProgress(ct)) return 'scan_unlocking';
           await sleep(900);
         }
@@ -2828,6 +2839,8 @@ export class Runner {
       const interrupted = () => finishFailed('qr_failed', '验证页面已关闭，扫码中断，未计入成功次数', 'scan_closed');
       const confirmScanned = async (origin) => {
         if (origin === 'scan_closed' || pageClosed()) return interrupted();
+        /* 等待期已捕到拒收页——文本实证在前，直通判负不再走复核 */
+        if (origin === 'scan_rejected') return rejectFail();
         const who = origin === 'manual_checking' ? '人工确认扫码' : `扫码信号(${origin === 'scan_unlocking' ? '解锁进度' : '验证页跳转'})`;
         /* 复核态即刻落库——/qrc 卡片与 /qr/:id 页靠 manual_checking 给出「系统正在复核」反馈；
            否则自动信号复核的窗口里扫码侧仍是陈旧「等待扫码」（2026-12-14 反馈断点修复）。 */
@@ -2864,6 +2877,7 @@ export class Runner {
             if (pageClosed()) return interrupted();
             const text = await pageText(curCh).catch(() => '');
             if (pageClosed()) return interrupted();
+            if (showsReject(text)) return rejectFail();
             if (showsProgress(text)) { unlocking = true; break; }
             const u = curCh.url() || '';
             /* 跳走不等于完成——目标很可能就是 unlocking 页本身，记下「动过」继续等文案 */
@@ -2909,6 +2923,7 @@ export class Runner {
               const navOff = u && navBase && u !== navBase && !u.startsWith('about:');
               const text = (await pageText(curCh).catch(() => '')).trim();
               if (pageClosed()) return lostProgress();
+              if (showsReject(text)) return rejectFail();
               if (!text || showsProgress(text)) {
                 changedReads = 0;
                 if (navOff) navBase = u; // unlocking 中的内部跳页——更新基准继续等
@@ -2972,7 +2987,7 @@ export class Runner {
         }
         if (manualState === 'browser_closed') return interrupted();
         /* 确认信号（人工/自动）一律先复核再判——unlocking/跳页/关tab/手动点击同路径 */
-        if (['manual_checking', 'scan_nav', 'scan_closed', 'scan_unlocking'].includes(manualState)) {
+        if (['manual_checking', 'scan_nav', 'scan_closed', 'scan_unlocking', 'scan_rejected'].includes(manualState)) {
           const verdict = await confirmScanned(manualState);
           if (verdict === 'aborted' || verdict === 'retry') continue;
           if (verdict === 'pending_review') {

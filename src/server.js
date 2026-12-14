@@ -1767,7 +1767,7 @@ function renderAccs(list){
 }
 var sessList=[];
 var smarks={pending:['◌','#8b949e','待扫'],claimed:['✋','#58a6ff','认领'],verifying:['⏳','#d29922','复核'],confirmed:['✓','#3fb950','通过'],unverified:['?','#d29922','未核实'],rejected:['↻','#d29922','判负'],aborted:['⊘','#f85149','终止'],failed:['✗','#f85149','失败'],expired:['⌛','#6e7681','过期']};
-var vias={manual_checking:'人工确认',scan_unlocking:'解锁进度',scan_closed:'验证页关闭',scan_nav:'验证页跳转',manual:'人工'};
+var vias={manual_checking:'人工确认',scan_unlocking:'解锁进度',scan_closed:'验证页关闭',scan_nav:'验证页跳转',scan_rejected:'设备/号码验证超限',manual:'人工'};
 function render(items,sessions){
   sessList=sessions||[];
   var g=document.getElementById('grid');g.innerHTML='';
