@@ -2212,12 +2212,17 @@ export class Runner {
        需重跑授权恢复；与 banned/clean 区分——这是凭证层失效不是封号 */
     const rtDead = Boolean(tok?.rtRevoked) || isRtRevokedError(`${tok?.detail || ''} ${r.error || ''} ${r.detail || ''} ${un.detail || ''}`);
     const verifyFail = /verify your account|validation_required|further action is required|verify=/i.test(`${r.error || ''} ${r.detail || ''}`);
-    const verified = Boolean(r.ok) || (un.state === 'unlocked' && !verifyFail);
+    /* 「no valid license」403 = 许可分层滞后信号，不是验证门（2026-12-14 用户裁决：
+       m776bemz 实证——门已过的号卡在 license 授予，判解锁由后续探测收敛） */
+    const licenseFail = /valid license|license of this product|没有.*许可/i.test(`${r.error || ''} ${r.detail || ''} ${un.detail || ''}`);
+    const verified = Boolean(r.ok) || (un.state === 'unlocked' && !verifyFail) || (licenseFail && !verifyFail);
     const unEff = r.ok
       ? { ...un, state: 'unlocked', detail: un.detail || 'generateContent 成功（视为已解锁）' }
       : verifyFail
         ? { ...un, state: 'eligible', detail: `请求仍要求验证: ${r.error || r.detail}` }
-        : un;
+        : licenseFail
+          ? { ...un, state: 'unlocked', detail: `许可 403 判解锁（license 授予滞后，非验证门）: ${(r.error || r.detail || '').slice(0, 140)}` }
+          : un;
     await patchAccount(account.id, {
       agy: {
         ...prev,
@@ -2284,6 +2289,13 @@ export class Runner {
       const detail = `无需解锁：${first.detail} | 解锁=${first.unlock || 'unknown'}: ${first.unlockDetail || ''}`;
       await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
       return { ok: true, state: first.state || 'clean', detail, probe: first, keepOpen: false };
+    }
+    /* 探测判 unlock=unlocked（许可 403 等滞后信号已计入）——请求没通但门已过，
+       不送验证链直接按解锁收场 */
+    if (first?.unlock === 'unlocked') {
+      const detail = `已解锁（${first.unlockDetail || '探测端证据'}），残留请求错误 ${first.detail || ''}`.slice(0, 220);
+      await addHistory(account.id, { action: 'gcpunlock', ok: true, detail });
+      return { ok: true, state: 'clean', detail, probe: first, keepOpen: false };
     }
     const evidence = `${first?.detail || ''} ${first?.probe?.error || ''}`.toLowerCase();
     const shellState = getAccount(account.id)?.agy?.shell?.state || '';
