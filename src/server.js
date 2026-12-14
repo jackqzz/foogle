@@ -575,7 +575,7 @@ function channelAllowed(method, p) {
  *  渠道页点渠道 ID → /qrs?cid=<渠道账号id>：管理员看到的页面必须与该渠道本人登录后**完全一致**
  *  （同一套作用域规则、同一份数据）。cid 只对超管/管理员生效——渠道角色永远只能看自己，
  *  带了别人的 cid 也无效（防越权）。返回 channel 用户对象或 null。
- *  cid 不存在 / 不是渠道角色 → 返回 null（退回全量，并在响应里标 cidInvalid 供页面提示）。 */
+ *  cid 不存在 / 不是渠道角色 → 返回 null（退回全量，扫码台按响应的 scope 提示）。 */
 function viewAsChannel(req, url) {
   if (!req.user) return null;
   if (req.user.role === 'channel') return req.user;
@@ -1763,9 +1763,8 @@ const server = http.createServer(async (req, res) => {
     if (mQrView && method === 'GET') {
       const acc = getAccount(mQrView[1]);
       /* 单码页也支持 cid（管理员从渠道视图点进某张码时，动作仍记在该渠道名下） */
-      const viewCid = req.user.role === 'channel' ? '' : String(new URL(req.url, 'http://x').searchParams.get('cid') || '').trim();
-      const viewCidUser = viewCid ? getUser(viewCid) : null;
-      const cidQ = viewCidUser && viewCidUser.role === 'channel' ? `?cid=${encodeURIComponent(viewCid)}` : '';
+      const channel = req.user.role === 'channel' ? null : viewAsChannel(req, url);
+      const cidQ = channel ? `?cid=${encodeURIComponent(channel.id)}` : '';
       if (!acc) {
         res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
         return res.end('<meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:60px">账号不存在</body>');
@@ -3215,22 +3214,8 @@ setInterval(renewMine,30000); poll();
     if (method === 'GET' && p === '/api/channels/scans') {
       const from = String(url.searchParams.get('from') || '').trim();
       const to = String(url.searchParams.get('to') || '').trim();
-      const r = channelScanDaily({ from, to });
-      if (req.user.role === 'channel') {
-        const mine = r.channels.filter((c) => c.id === req.user.id);
-        return sendJson(res, 200, {
-          ok: true,
-          ...r,
-          days: r.days.map((d) => ({
-            ...d,
-            byChannel: d.byChannel.filter((c) => c.id === req.user.id),
-            total: d.byChannel.filter((c) => c.id === req.user.id).reduce((n, c) => n + c.count, 0)
-          })),
-          channels: mine,
-          total: mine.reduce((n, c) => n + c.total, 0)
-        });
-      }
-      return sendJson(res, 200, { ok: true, ...r });
+      const channelUserId = req.user.role === 'channel' ? req.user.id : '';
+      return sendJson(res, 200, { ok: true, ...channelScanDaily({ from, to, channelUserId }) });
     }
 
     /* ---------------- 账号推送（2026-12-14）：凭证推到外部号池 ---------------- */

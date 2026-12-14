@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Copy, Plus, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -7,13 +7,8 @@ import { clock, useCopy } from '../accounts/account-display';
 import { api, deferLoginRedirect, errorMessage } from '../api';
 import { Badge, Button, Dialog, Empty, Loading, Notice, PageHeader, Panel, RefreshButton, useFeedback } from '../ui';
 import type { Tone } from '../ui';
-import type { ChannelStats } from './channels';
-import { useSession } from './session';
-import type { SessionCaps, SystemUser, UserRole } from './session';
-
-type RoleOption = { id: UserRole; label: string };
-type UserRow = SystemUser & Partial<ChannelStats>;
-type UsersResponse = { users: UserRow[]; roles: RoleOption[] };
+import { useSession, useUsers } from './session';
+import type { RoleOption, SessionCaps, SystemUser, UserRole, UserRow } from './session';
 type UserAction = { kind: 'create' } | { kind: 'reset'; user: UserRow; self: boolean } | { kind: 'role' | 'delete'; user: UserRow };
 
 const createCapability: Record<UserRole, keyof SessionCaps> = {
@@ -170,9 +165,7 @@ export function UsersPage() {
   const caps = session.data?.caps;
   const me = session.data?.user;
   const canRead = caps?.usersRead === true;
-  const query = useQuery({
-    queryKey: ['users'], queryFn: ({ signal }) => api<UsersResponse>('/api/users', { signal }), enabled: canRead,
-  });
+  const query = useUsers(canRead);
   const client = useQueryClient();
   const copy = useCopy();
   const [params, setParams] = useSearchParams();

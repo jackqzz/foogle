@@ -199,6 +199,19 @@ try {
   await imported.getByRole('link', { name: 'master.beta@example.test' }).waitFor();
   const importedAccount = (await readAccounts()).find(account => account.email === email);
   assert.equal(importedAccount.parentEmail, 'master.beta@example.test');
+  assert.equal(importedAccount.importedBy, fixture.user.id);
+  const importerFilter = page.getByRole('combobox', { name: '导入人' });
+  await importerFilter.selectOption({ label: fixtureCredentials.email });
+  await page.waitForURL(url => url.searchParams.get('importedBy') === fixture.user.id);
+  assert.equal(await page.locator('tbody tr').count(), 1);
+  await imported.getByRole('cell', { name: fixtureCredentials.email, exact: true }).waitFor();
+  await imported.getByRole('button', { name: '详情', exact: true }).click();
+  const detail = page.getByRole('dialog', { name: email, exact: true });
+  await detail.getByText(fixtureCredentials.email, { exact: true }).waitFor();
+  await detail.getByRole('button', { name: '关闭', exact: true }).first().click();
+  await detail.waitFor({ state: 'hidden' });
+  await importerFilter.selectOption('');
+  await page.waitForURL(url => !url.searchParams.has('importedBy'));
 
   await imported.getByRole('checkbox').check();
   const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/batch' && req.method() === 'POST');
@@ -431,8 +444,44 @@ try {
   await demoPage.getByRole('row', { name: /operator@example\.test/ }).waitFor();
   await demoNav.getByRole('link', { name: '渠道', exact: true }).click();
   await demoPage.getByLabel('搜索渠道').fill('east');
-  await demoPage.getByRole('row', { name: /channel\.east@example\.test/ }).waitFor();
-  assert.equal(await demoPage.locator('tbody tr').count(), 1);
+  const channelTable = demoPage.getByRole('table', { name: '渠道账号' });
+  const eastRow = channelTable.getByRole('row', { name: /channel\.east@example\.test/ });
+  await eastRow.waitFor();
+  assert.equal(await channelTable.locator('tbody tr').count(), 1);
+  const [reportResponse] = await Promise.all([
+    demoPage.waitForResponse(response => new URL(response.url()).pathname === '/api/channels/scans'
+      && new URL(response.url()).searchParams.has('from')),
+    demoPage.getByRole('button', { name: '近 7 天', exact: true }).click(),
+  ]);
+  assert.equal(reportResponse.ok(), true);
+  const daily = await reportResponse.json();
+  assert.equal(daily.to, daily.today);
+  assert.equal(daily.days.length, 7);
+  await demoPage.getByRole('table', { name: '扫码日报' }).getByRole('row', { name: new RegExp(daily.from) }).waitFor();
+
+  const [channelPage] = await Promise.all([
+    demoPage.waitForEvent('popup'), eastRow.getByRole('link').click(),
+  ]);
+  channelPage.on('pageerror', error => errors.push(error.message));
+  const cid = new URL(channelPage.url()).searchParams.get('cid');
+  assert.ok(cid);
+  await channelPage.getByText('渠道视图：channel.east@example.test', { exact: true }).waitFor();
+  assert.equal(await channelPage.getByRole('link', { name: 'child.faye@example.test' }).count(), 0);
+  const card = channelPage.getByRole('article').filter({ hasText: 'child.vera@example.test' });
+  assert.equal(new URL(await card.getByRole('link', { name: 'child.vera@example.test' }).getAttribute('href'), demo.baseUrl).searchParams.get('cid'), cid);
+  const [claimResponse] = await Promise.all([
+    channelPage.waitForResponse(response => new URL(response.url()).pathname.endsWith('/qr-claim')),
+    card.getByRole('button', { name: '认领并显示二维码' }).click(),
+  ]);
+  assert.equal((await claimResponse.json()).owner, cid);
+  const delegatedImage = card.getByRole('img');
+  await delegatedImage.waitFor();
+  assert.equal(new URL(await delegatedImage.getAttribute('src'), demo.baseUrl).searchParams.get('cid'), cid);
+  await card.getByRole('button', { name: '释放', exact: true }).click();
+  await card.getByRole('button', { name: '认领并显示二维码' }).waitFor();
+  await channelPage.getByRole('link', { name: '看全部渠道' }).click();
+  await channelPage.getByRole('link', { name: 'child.faye@example.test' }).waitFor();
+  await channelPage.close();
   assert.equal(await demoPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   assert.deepEqual(errors, []);
   console.log('演示浏览器通过。付款观察、批次筛选、系统账号和渠道页面。');

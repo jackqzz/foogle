@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
+import type { ChannelStats } from './channels';
 
 export type UserRole = 'super' | 'admin' | 'channel';
 
@@ -37,5 +38,17 @@ export function useSession() {
     queryKey: ['session'],
     queryFn: ({ signal }) => api<Session>('/api/auth/me', { signal }),
     staleTime: 30_000,
+  });
+}
+
+export type RoleOption = { id: UserRole; label: string };
+export type UserRow = SystemUser & Partial<ChannelStats>;
+type UsersResponse = { users: UserRow[]; roles: RoleOption[] };
+
+export function useUsers(enabled: boolean) {
+  return useQuery({
+    queryKey: ['users'],
+    queryFn: ({ signal }) => api<UsersResponse>('/api/users', { signal }),
+    enabled,
   });
 }

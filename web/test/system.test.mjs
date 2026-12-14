@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
+import { dayKeyOf } from '../../src/util/day.js';
 import { channelCredentials, startFixtureServer } from './fixture-server.mjs';
 
 const adminCredentials = { email: 'staff@example.test', password: 'fixture-staff-password' };
@@ -168,4 +169,21 @@ test('channel statistics are scoped to the signed-in channel even when a differe
 
   const queue = await json(first.request, '/api/qr-queue');
   assert.deepEqual(queue.channel, { id: first.user.id, email: channelCredentials.email, total: 2, today: 1, accounts: 1 });
+
+  const delegated = await json(admin.request, `/api/qr-queue?cid=${first.user.id}`);
+  for (const key of ['items', 'candidates', 'sessions', 'stats', 'channel', 'scope']) {
+    assert.deepEqual(delegated[key], queue[key], key);
+  }
+  assert.equal(delegated.viewAs, first.user.id);
+  assert.equal((await request(admin.request, `/api/accounts/${alex.id}/qr-status?cid=${first.user.id}`)).status, 403);
+
+  const range = `/api/channels/scans?from=${dayKeyOf(previousDay)}&to=${dayKeyOf(today)}`;
+  const report = await json(admin.request, range);
+  assert.equal(report.tz, 'UTC+8');
+  assert.equal(report.total, 3);
+  const ownReport = await json(first.request, `${range}&cid=${second.user.id}`);
+  assert.deepEqual(ownReport.days.map(day => day.total), [1, 0, 1]);
+  assert.deepEqual(ownReport.channels.map(channel => channel.id), [first.user.id]);
+  assert.equal(ownReport.total, 2);
+  assert.equal(ownReport.grandTotal, 2);
 });

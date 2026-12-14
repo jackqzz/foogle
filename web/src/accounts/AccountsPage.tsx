@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, errorMessage } from '../api';
 import { PushDialog } from '../resources/PushDialog';
 import { useChannels } from '../system/channels';
+import { useSession, useUsers } from '../system/session';
 import { Badge, Button, Empty, Loading, Notice, PageHeader, Panel, RefreshButton } from '../ui';
 import { AccountDrawer } from './AccountDrawer';
 import { AssignMasterDialog, ImportDialog, TextExportDialog } from './AccountDialogs';
@@ -52,11 +53,12 @@ function accountChannel(account: Account | undefined, names: ReadonlyMap<string,
   return id && (names.get(id) || id);
 }
 
-function AccountRow({ account, parent, childCount, channel, checked, onChecked, onDetails, onDead, operations }: {
+function AccountRow({ account, parent, childCount, channel, importer, checked, onChecked, onDetails, onDead, operations }: {
   account: Account;
   parent?: Account;
   childCount: number;
   channel?: string;
+  importer?: string;
   checked: boolean;
   onChecked: (checked: boolean) => void;
   onDetails: () => void;
@@ -124,6 +126,7 @@ function AccountRow({ account, parent, childCount, channel, checked, onChecked, 
         {(fingerprint?.timezone || fingerprint?.locale) && <span className="muted">{[fingerprint.timezone, fingerprint.locale].filter(Boolean).join(' · ')}</span>}
       </div>
     </td>
+    {importer && <td className="min-w-24 text-xs wrap-anywhere">{importer}</td>}
     <td><LatestActivity account={account} /></td>
     <td>
       <div className="actions max-w-60 gap-1">
@@ -137,9 +140,10 @@ function AccountRow({ account, parent, childCount, channel, checked, onChecked, 
   </tr>;
 }
 
-function AccountsTable({ rows, kind, index, channelNames, picked, hideDead, operations, onChecked, onAll, onDetails, onDead }: {
+function AccountsTable({ rows, kind, index, channelNames, importerNames, picked, hideDead, operations, onChecked, onAll, onDetails, onDead }: {
   rows: Account[]; kind: AccountKind; index: AccountIndex; picked: ReadonlySet<string>; hideDead: boolean; operations: AccountOperations;
   channelNames: ReadonlyMap<string, string>;
+  importerNames?: ReadonlyMap<string, string>;
   onChecked: (id: string, checked: boolean) => void; onAll: (checked: boolean) => void;
   onDetails: (id: string) => void; onDead: (account: Account) => void;
 }) {
@@ -158,13 +162,15 @@ function AccountsTable({ rows, kind, index, channelNames, picked, hideDead, oper
         <th scope="col" className="w-10"><input ref={all} type="checkbox" aria-label="选择全部可见账号" checked={rows.length > 0 && picked.size === rows.length} disabled={!rows.length} onChange={event => onAll(event.target.checked)} /></th>
         <th scope="col">账号</th><th scope="col">运行状态</th>
         <th scope="col">{kind === 'masters' ? '订阅与家庭' : '归属与邀请'}</th>
-        <th scope="col">代理与指纹</th><th scope="col">最近操作</th><th scope="col">操作</th>
+        <th scope="col">代理与指纹</th>{importerNames && <th scope="col">导入人</th>}
+        <th scope="col">最近操作</th><th scope="col">操作</th>
       </tr>
     </thead>
     <tbody>
       {rows.map(account => <AccountRow key={account.id} account={account}
         parent={account.parentId ? index.byId.get(account.parentId) : undefined}
         channel={accountChannel(account, channelNames)}
+        importer={importerNames && (account.importedBy ? importerNames.get(account.importedBy) || account.importedBy : '系统')}
         childCount={counts.get(account.id) ?? 0} checked={picked.has(account.id)} operations={operations}
         onChecked={checked => onChecked(account.id, checked)} onDetails={() => onDetails(account.id)} onDead={() => onDead(account)} />)}
     </tbody>
@@ -186,9 +192,21 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
   const channels = useChannels();
   const channelNames = useMemo(() => new Map(channels.data?.channels.map(channel => [channel.id, channel.email])), [channels.data]);
   const index = useMemo(() => buildAccountIndex(snapshot.data), [snapshot.data]);
+  const canReadImporters = useSession().data?.caps?.usersRead === true;
+  const users = useUsers(canReadImporters);
+  const importerNames = useMemo(() => {
+    if (!canReadImporters) return undefined;
+    const names = new Map(users.data?.users.map(user => [user.id, user.email]));
+    for (const { importedBy } of index.accounts) {
+      if (importedBy && !names.has(importedBy)) names.set(importedBy, importedBy);
+    }
+    return names;
+  }, [canReadImporters, users.data, index]);
   const filter = useMemo(() => readAccountFilters(params), [params]);
-  const rows = useMemo(() => visibleAccounts(index, kind, { ...filter, search, hideDead, hideNoSub }),
-    [index, kind, filter, search, hideDead, hideNoSub]);
+  const rows = useMemo(() => visibleAccounts(index, kind, {
+    ...filter, importedBy: canReadImporters ? filter.importedBy : undefined, search, hideDead, hideNoSub,
+  }), [index, kind, canReadImporters, filter, search, hideDead, hideNoSub]);
+  const importers = importerNames ? [...importerNames].sort(([, a], [, b]) => a.localeCompare(b)) : [];
   const picked = selectedRows(rows, selected);
   const pickedIds = picked.map(account => account.id);
   const pickedSet = new Set(pickedIds);
@@ -348,6 +366,13 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
             <option value="">全部状态</option>
             {Object.entries(accountStatusFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
+          {importerNames && <select className="field w-auto max-w-full" aria-label="导入人"
+            value={filter.importedBy || ''} onChange={event => setParam('importedBy', event.target.value)}>
+            <option value="">全部导入人</option><option value="none">系统自动建档</option>
+            {filter.importedBy && filter.importedBy !== 'none' && !importerNames.has(filter.importedBy)
+              && <option value={filter.importedBy}>{filter.importedBy}</option>}
+            {importers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>}
           <Button className="text-xs" aria-pressed={hideNoSub} onClick={() => setHideNoSub(!hideNoSub)}>隐藏无订阅／封禁母号</Button>
           {childPage && <Button className="text-xs" aria-pressed={filterHidesDead} onClick={() => {
             if (filter.showDead) setParam('showDead', undefined, true);
@@ -382,13 +407,13 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
 
       {snapshot.error && <div className="p-3"><Notice tone="danger">{errorMessage(snapshot.error)}</Notice></div>}
       {snapshot.isPending ? <Loading>正在读取账号…</Loading> : rows.length ? <AccountsTable rows={rows} kind={kind}
-        index={index} channelNames={channelNames} picked={pickedSet} operations={operations} hideDead={filterHidesDead}
+        index={index} channelNames={channelNames} importerNames={importerNames} picked={pickedSet} operations={operations} hideDead={filterHidesDead}
         onChecked={check} onAll={checked => setSelected(new Set(checked ? rows.map(account => account.id) : []))}
         onDetails={id => setParam('account', id)} onDead={account => markDead([account.id], !isMarkedDead(account), account.id)} />
         : !snapshot.error && <Empty>{index.accounts.length ? '没有符合当前筛选条件的账号' : '暂无账号'}</Empty>}
     </Panel>
     {detailId && <AccountDrawer key={detailId} id={detailId} fallback={index.byId.get(detailId)} index={index} operations={operations}
-      channelNames={channelNames}
+      channelNames={channelNames} importerNames={importerNames}
       hideDead={filterHidesDead} onClose={() => setParam('account', undefined, true)}
       onRemove={remove} onDead={markDead} />}
     {dialog?.view === 'import' && <ImportDialog kind={dialog.kind}

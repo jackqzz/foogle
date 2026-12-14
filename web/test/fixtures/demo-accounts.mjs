@@ -226,22 +226,22 @@ function otherIdentity([key, label, status, inviteState = 'none', shell], role, 
   return { ...accountIdentity(key, role), label, status, inviteState, shell, parentKey };
 }
 
-async function importGroup(accounts, defaults) {
+async function importGroup(accounts, defaults, importedBy) {
   const text = accounts.map(account => `${account.email}----demo-placeholder----recovery@${domain}----${totpExample}`).join('\n');
-  assert.equal((await importAccounts(text, defaults)).added, accounts.length);
+  assert.equal((await importAccounts(text, defaults, { importedBy })).added, accounts.length);
 }
 
-export async function seedDemoAccounts(now) {
+export async function seedDemoAccounts(now, { admin, operator }) {
   const masters = masterRows.map(([key, label, status, family, payments, subscription]) => ({
     ...accountIdentity(key, 'master'), label, status, family, payments, subscription
   }));
   const children = [];
   const standalone = standaloneRows.map(row => otherIdentity(row, 'standalone'));
-  await importGroup(masters, { role: 'master' });
+  await importGroup(masters, { role: 'master' }, admin.id);
   for (const [parentKey, rows] of Object.entries(childGroups)) {
     const group = rows.map(row => otherIdentity(row, 'child', parentKey));
     const parentEmail = masters.find(master => master.key === parentKey)?.email || '';
-    await importGroup(group, { role: 'child', parentEmail });
+    await importGroup(group, { role: 'child', parentEmail }, operator.id);
     children.push(...group);
   }
   await importGroup(standalone, { role: 'standalone' });

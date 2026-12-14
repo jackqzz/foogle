@@ -470,7 +470,9 @@ function AntigravityPanel({ account, operations }: { account: Account; operation
   </DrawerSection>;
 }
 
-function AccountInfo({ account, parent, channelNames }: { account: Account; parent?: Account; channelNames: ReadonlyMap<string, string> }) {
+function AccountInfo({ account, parent, channelNames, importerNames }: {
+  account: Account; parent?: Account; channelNames: ReadonlyMap<string, string>; importerNames?: ReadonlyMap<string, string>;
+}) {
   const copy = useCopy();
   const channelId = account.channelUserId || account.channelId;
 
@@ -491,6 +493,10 @@ function AccountInfo({ account, parent, channelNames }: { account: Account; pare
       {(channelId || account.role !== 'master') && <Info label="归属渠道">
         {channelId ? channelNames.get(channelId) || channelId : '未绑定'}
       </Info>}
+      {importerNames && <Info label="导入人">
+        {account.importedBy ? importerNames.get(account.importedBy) || account.importedBy : '系统'}
+      </Info>}
+      {importerNames && Boolean(account.importedAt) && <Info label="导入时间">{clock(account.importedAt)}</Info>}
       <Info label="角色">{roleLabels[account.role]}</Info>
       <Info label="所属母号">{account.parentId ? parent?.email || account.parentEmail : ''}</Info>
       {account.role !== 'master' && <Info label="池容器"><PoolAccountLink account={account} /></Info>}
@@ -555,9 +561,10 @@ function AccountTechnicalInfo({ account, profileBytes }: { account: Account; pro
   </>;
 }
 
-export function AccountDrawer({ id, fallback, index, onClose, hideDead, channelNames, ...handlers }: DrawerHandlers & {
+export function AccountDrawer({ id, fallback, index, onClose, hideDead, channelNames, importerNames, ...handlers }: DrawerHandlers & {
   id: string; fallback?: Account; index: AccountIndex; onClose: () => void; hideDead: boolean;
   channelNames: ReadonlyMap<string, string>;
+  importerNames?: ReadonlyMap<string, string>;
 }) {
   const details = useQuery({
     queryKey: ['account', id],
@@ -583,7 +590,7 @@ export function AccountDrawer({ id, fallback, index, onClose, hideDead, channelN
       <ScreenPanel account={account} operations={handlers.operations} onDead={handlers.onDead} />
       {account.role === 'master' && <MasterInspection account={account} index={index} hideDead={hideDead} {...handlers} />}
       <AntigravityPanel account={account} operations={handlers.operations} />
-      <AccountInfo account={account} parent={parent} channelNames={channelNames} />
+      <AccountInfo account={account} parent={parent} channelNames={channelNames} importerNames={importerNames} />
       <AccountTechnicalInfo account={account} profileBytes={details.data?.profileBytes} />
     </>}
   </Dialog>;

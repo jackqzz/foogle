@@ -2117,10 +2117,10 @@ function qrDailyOf(d) {
 }
 
 /** 渠道扫码按日统计（渠道页「按日期范围查询」的数据源）。
- *  @param {{from?:string,to?:string}} 范围含两端，UTC+8 日历日；缺省=今天
+ *  @param {{from?:string,to?:string,channelUserId?:string}} 范围含两端，UTC+8 日历日；缺省=今天
  *  @returns {{tz:string, from:string, to:string, days:Array<{day,total,byChannel:Array<{id,email,count}>}>, channels:Array<{id,email,total}>, total:number, grandTotal:number}}
  */
-export function channelScanDaily({ from = '', to = '' } = {}) {
+export function channelScanDaily({ from = '', to = '', channelUserId = '' } = {}) {
   const d = db();
   const today = todayKey();
   let toKey = isDayKey(to) ? String(to) : today;
@@ -2140,6 +2140,7 @@ export function channelScanDaily({ from = '', to = '' } = {}) {
     let dayTotal = 0;
     const byChannel = [];
     for (const [id, n] of Object.entries(bucket)) {
+      if (channelUserId && channelUserId !== id) continue;
       const c = Number(n) || 0;
       if (!c) continue;
       dayTotal += c;
@@ -2165,7 +2166,9 @@ export function channelScanDaily({ from = '', to = '' } = {}) {
     channels,
     total: channels.reduce((n, c) => n + c.total, 0),
     grandTotal: Object.values(daily).reduce(
-      (n, b) => n + Object.values(b).reduce((m, v) => m + (Number(v) || 0), 0),
+      (n, bucket) => n + (channelUserId
+        ? Number(bucket[channelUserId]) || 0
+        : Object.values(bucket).reduce((sum, count) => sum + (Number(count) || 0), 0)),
       0
     )
   };

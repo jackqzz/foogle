@@ -120,6 +120,8 @@ export interface Account {
   label?: string
   channelUserId?: string
   channelId?: string
+  importedBy?: string
+  importedAt?: number
   deleted?: boolean
   external?: boolean
   status?: string
@@ -268,6 +270,7 @@ export interface AccountFilters {
   status?: AccountStatusFilter
   parentId?: string
   poolId?: string
+  importedBy?: string
   role?: 'child' | 'standalone'
   deadOnly?: boolean
   showDead?: boolean
@@ -282,6 +285,7 @@ export function readAccountFilters(params: URLSearchParams): Omit<AccountFilters
     status: status && Object.hasOwn(accountStatusFilters, status) ? status as AccountStatusFilter : undefined,
     parentId: params.get('parent') || undefined,
     poolId: params.get('pool') || undefined,
+    importedBy: params.get('importedBy') || undefined,
     role: role === 'child' || role === 'standalone' ? role : undefined,
     deadOnly: params.get('health') === 'dead',
     showDead: params.get('showDead') === '1'
@@ -297,7 +301,7 @@ function matchesStatus(account: Account, status?: AccountStatusFilter): boolean 
 }
 
 export function visibleAccounts(index: AccountIndex, kind: AccountKind, filters: AccountFilters): Account[] {
-  const { status, parentId, poolId, role, deadOnly, hideDead, hideNoSub, showDead } = filters
+  const { status, parentId, poolId, importedBy, role, deadOnly, hideDead, hideNoSub, showDead } = filters
   const search = filters.search?.trim().toLowerCase()
   const includeUnsubscribed = status === 'agy_banned' || status === 'dead' || deadOnly
   const includeVerification = showDead || deadOnly || (status && verificationStatuses.has(status)) || status === 'agy_banned'
@@ -308,6 +312,7 @@ export function visibleAccounts(index: AccountIndex, kind: AccountKind, filters:
     if (!isMasters && role && account.role !== role) return false
     if (parentId && account.parentId !== parentId) return false
     if (poolId && account.poolContainerId !== poolId) return false
+    if (importedBy && (importedBy === 'none' ? Boolean(account.importedBy) : account.importedBy !== importedBy)) return false
     if (deadOnly && !isMarkedDead(account)) return false
 
     const parent = account.parentId ? index.byId.get(account.parentId) : undefined

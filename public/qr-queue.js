@@ -3,7 +3,9 @@ const actionFeedback = document.querySelector('#action-feedback');
 const refreshButton = document.querySelector('#refresh-queue');
 const unlockAllButton = document.querySelector('#unlock-all');
 const logoutButton = document.querySelector('#logout');
-const focus = new URLSearchParams(location.search).get('focus') || location.hash.slice(1);
+const params = new URLSearchParams(location.search);
+const focus = params.get('focus') || location.hash.slice(1);
+const requestedChannel = params.get('cid')?.trim() || '';
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 
 const actions = {
@@ -68,9 +70,14 @@ async function readJson(url, options) {
   return data;
 }
 
+function withChannelScope(path) {
+  if (!requestedChannel) return path;
+  return path + (path.includes('?') ? '&' : '?') + 'cid=' + encodeURIComponent(requestedChannel);
+}
+
 function sendAction(id, kind) {
   const body = kind === 'done' || kind === 'fail' ? { action: kind } : {};
-  return readJson(`/api/accounts/${encodeURIComponent(id)}/${actions[kind].endpoint}`, {
+  return readJson(withChannelScope(`/api/accounts/${encodeURIComponent(id)}/${actions[kind].endpoint}`), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body)
@@ -84,8 +91,13 @@ function renderOperator() {
   const count = channel?.total ?? Number(queue.stats?.[user.id] || 0);
   const today = document.querySelector('#operator-today');
   const accounts = document.querySelector('#operator-accounts');
-  document.querySelector('#active-operator').textContent = [user.email, roleLabels[user.role]].filter(Boolean).join(' · ');
-  document.querySelector('#operator-scope').hidden = !queue.scope;
+  const scope = document.querySelector('#operator-scope');
+  const identity = channel ? [channel.email, roleLabels.channel] : [user.email, roleLabels[user.role]];
+  document.querySelector('#active-operator').textContent = identity.filter(Boolean).join(' · ');
+  scope.hidden = !queue.scope;
+  scope.textContent = queue.viewAs ? `渠道视图：${channel.email}` : '本渠道视图';
+  document.querySelector('#all-channels').hidden = !queue.viewAs;
+  setNotice(document.querySelector('#scope-feedback'), requestedChannel && !queue.scope ? '渠道 ID 无效，当前显示全部渠道。' : '');
   document.querySelector('#operator-count').textContent = `${count} 次扫码完成`;
   today.hidden = !channel;
   today.textContent = channel ? `今日扫码 ${channel.today} 次` : '';
@@ -162,8 +174,8 @@ function renderCard(item) {
   card.id = `qr-${item.id}`;
   card.dataset.focus = String(item.id === focus);
   const title = element('h3');
-  const details = externalLink('', item.email || item.id, `/qr/${encodeURIComponent(item.id)}`);
-  details.title = '在管理后台查看详情';
+  const details = externalLink('', item.email || item.id, withChannelScope(`/qr/${encodeURIComponent(item.id)}`));
+  details.title = '查看单码页';
   title.append(details);
   const header = element('header', 'card-title');
   const meta = element('div', 'card-meta');
@@ -188,7 +200,7 @@ function renderCard(item) {
     stageMessage(stage, item.refreshRequested ? '正在换新二维码…' : '正在生成二维码…', '', true);
   } else if (item.claimedByMe) {
     const params = new URLSearchParams({ t: item.mtime });
-    const source = `/api/accounts/${encodeURIComponent(item.id)}/qr.png?${params}`;
+    const source = withChannelScope(`/api/accounts/${encodeURIComponent(item.id)}/qr.png?${params}`);
     const currentImage = document.getElementById(card.id)?.querySelector('img');
     const image = currentImage?.getAttribute('src') === source ? currentImage : element('img');
     image.alt = `${item.email || item.id} 的验证二维码`;
@@ -299,7 +311,7 @@ async function loadQueue({ interactive = false, replace = false } = {}) {
   clearTimeout(pollTimer);
   if (interactive) setButton(refreshButton, { label: '刷新中…', busy: true });
   try {
-    const next = await readJson('/api/qr-queue', { signal: request.signal });
+    const next = await readJson(withChannelScope('/api/qr-queue'), { signal: request.signal });
     if (reading !== request) return;
     queue = next;
     setNotice(queueFeedback, '');
@@ -370,7 +382,7 @@ importForm?.addEventListener('submit', async event => {
   if (!text) return;
   setButton(button, { label: '导入中…', busy: true });
   try {
-    const data = await readJson('/api/accounts/import', {
+    const data = await readJson(withChannelScope('/api/accounts/import'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text, defaults: { role: 'standalone' }, mastersOnly: false })

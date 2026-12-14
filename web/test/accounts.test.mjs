@@ -63,6 +63,16 @@ test('a strict status filter cannot expose a related row with a different status
   assert.deepEqual(ids(visibleAccounts(index, 'masters', { ...preferred, status: 'pending' })), []);
 });
 
+test('the importer filter checks each account independently of its family', () => {
+  const indexed = buildAccountIndex({ tree: [
+    { ...master, importedBy: 'operator-a', children: [{ ...activeChild, importedBy: 'operator-b' }, deadChild] }
+  ] });
+  const filter = readAccountFilters(new URLSearchParams('importedBy=operator-b'));
+  assert.deepEqual(ids(visibleAccounts(indexed, 'masters', { ...preferred, ...filter })), []);
+  assert.deepEqual(ids(visibleAccounts(indexed, 'children', { ...preferred, ...filter })), ['c1']);
+  assert.deepEqual(ids(visibleAccounts(indexed, 'children', { ...preferred, hideDead: false, importedBy: 'none' })), ['c2']);
+});
+
 test('local search matches case-insensitive parent emails without carrying over unrelated rows', () => {
   assert.deepEqual(ids(visibleAccounts(index, 'children', { ...preferred, search: 'EMPTY@EXAMPLE.TEST' })), ['c4']);
   assert.deepEqual(ids(visibleAccounts(index, 'children', { ...preferred, search: '待处理组' })), ['b1']);
