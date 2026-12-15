@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { config } from './config.js';
 import { logger } from './util/log.js';
 import { sleep } from './util/fsx.js';
+import { QrDelivery } from './qr-delivery.js';
 import { getAccount, setStatus, patchAccount, addHistory, bumpStat, listAccounts, sessionKeyOf, importAccounts, idForEmail } from './store.js';
 import { getPoolContainer, effectiveProxyOf, deadReasonOf, removeAccountsEx, poolOccupancy, qrSessionOpen, qrSessionVerifying, qrSessionResolve } from './store.js';
 import { poolPseudoAccount, assignChildToPool, markPoolFull } from './pool.js';
@@ -2582,22 +2583,36 @@ export class Runner {
    * 比 modacintro RPC 链可靠——实测验证）→ smsbower UK 号码收码提交 → 回壳复核。
    * 验证门点了 Verify 会开新 tab 落在 challenge/iap/qrcode。
    */
+  qrDeliveries = new Map();
+
+  qrDeliveryInfo(id) {
+    const delivery = this.qrDeliveries.get(id);
+    return delivery && !delivery.finished ? {startedAt:delivery.startedAt, retrying:!!delivery.retrying} : null;
+  }
+
   async doShellUnlock(account) {
     /* 门禁已回滚（2026-12-11）：RT 协议复核实证死路（消费号无 GCP 项目，
        公开 API 恒定 403）——授权前置失去依据，恢复任意时刻可跑 */
-    const { session, opened } = await this.ensureSession(account, 'shellunlock');
+    const beginDelivery = startedAt => {
+      const wait = new QrDelivery(startedAt, () => logger.dim(`[${account.id}] 出码等待 60 秒，重试读取当前结果`));
+      this.qrDeliveries.set(account.id, wait);
+      return wait;
+    };
+    let delivery = beginDelivery();
+    let session, opened;
     const keepAlive = true;
     let gateTab = null;
     try {
+      ({session, opened} = await delivery.guard(this.ensureSession(account, 'shellunlock')));
       /* 进场清扫（2026-12-14 tab 治理）：上次跑挂/重启遗留的 QR 挑战 tab 全是死页，
          留着只会让窗口越攒越多——无主且过宽限期的一律关掉。 */
-      await this.sweepStaleChallengeTabs(session.context, { keep: [session.page] });
+      await delivery.guard(this.sweepStaleChallengeTabs(session.context, { keep: [session.page] }));
       const target = this.resolveSessionTarget(account);
       let url = 'https://shell.cloud.google.com/?hl=en';
       if (target.container) {
         // scanless 槽位取证（废扫描）
         const { verifyContainerAccount } = await import('./google/container-identity.js');
-        const proof = await verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null);
+        const proof = await delivery.guard(verifyContainerAccount(session.context, account.email.trim().toLowerCase()).catch(() => null));
         if (!proof?.ok || !Number.isSafeInteger(proof.authuser)) {
           return { ok: false, detail: '不在容器会话（scanless 单导航复核），无法以本号身份访问', keepOpen: keepAlive };
         }
@@ -2613,12 +2628,12 @@ export class Runner {
          移动 UA 直发 SMS/selection 跳过 QR（本次事故根因），桌面 UA 才发 QR */
       /* 池容器并行（2026-12-10）：同池多号并发 shellunlock 各拿独立 gate tab——
          workPage 在窗口已开时会回落到共享 session.page，多号同导航互踩。 */
-      const page = target.container
+      const page = await delivery.guard(target.container
         ? await session.context.newPage().catch(() => session.page)
-        : await this.workPage(session, !opened);
+        : this.workPage(session, !opened));
       gateTab = target.container && page !== session.page ? page : null;
-      await session.context.__mobileUaApply?.(page)?.catch?.(() => {});
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+      await delivery.guard(session.context.__mobileUaApply?.(page)?.catch?.(() => {}));
+      await delivery.guard(page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {}));
       /* ToS/provisioning 阶段文案噪声大，等终态门出现。
          关键：welcome/ToS 页（I agree…Start Cloud Shell）与 provisioning（Cloud Shell is loading）
          都会被 classifyCloudShellPage 判成 clean——验证门只在 Start→provisioning 之后才出现，
@@ -2629,10 +2644,13 @@ export class Runner {
         let pushedStart = false;
         for (let i = 0; i < 14; i++) {
           await sleep(5000);
+          delivery.check();
           const txt = await pageText(pg).catch(() => '');
+          delivery.check();
           // 1) Verify 门（最高优先，晚出现）
           const vb = pg.locator('button:has-text("Verify"), [role="button"]:has-text("Verify"), a:has-text("Verify")').first();
           if (await vb.isVisible({ timeout: 1200 }).catch(() => false)) {
+            delivery.check();
             const pages = new Set(session.context.pages());
             const tls = new Set(session.context.pages().map((p) => p.url().match(/[?&]TL=([^&]+)/)?.[1]).filter(Boolean));
             await vb.click().catch(() => {});
@@ -2648,6 +2666,7 @@ export class Runner {
             /* ToS 复选框未勾时 Start 是 disabled——盲点无效且永远不会推进。
                顺序：勾同意框（原生 input 或 material 组件）→ 回读勾选态 → 等 Start 点亮 → 点击。
                pushedStart 只在真正点出去时才置真，否则 loop 会把 disabled 点击当成功。 */
+            delivery.check();
             const agree = await pg.evaluate(() => {
               const boxes = [...document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')].filter((el) => el.getClientRects().length);
               const isOn = (el) => el.checked === true || el.getAttribute('aria-checked') === 'true' || el.classList.contains('mat-checkbox-checked') || el.closest('.mat-checkbox-checked');
@@ -2665,6 +2684,7 @@ export class Runner {
             await sleep(900);
             const enabled = await startBtn.isEnabled({ timeout: 3500 }).catch(() => false);
             if (agree.checked && enabled) {
+              delivery.check();
               await startBtn.click().catch(() => {});
               pushedStart = true;
               logger.dim('  已勾选同意并点 Start Cloud Shell，等 provisioning/终态');
@@ -2681,7 +2701,7 @@ export class Runner {
         }
         return { state: 'unknown', detail: '未出现 Verify 门也未判定干净（provisioning 超时）' };
       };
-      const drv = await driveGateToVerify(page);
+      const drv = await delivery.guard(driveGateToVerify(page));
       if (!drv.go) {
         if (drv.state === 'disabled') {
           await this.markShellState(account, 'disabled', 'Google 云服务 TOS 禁用');
@@ -2701,7 +2721,7 @@ export class Runner {
          consent SPA 化后 rid 无公开提取面，自动化追不上。QR 页出现即停手，
          用户手动扫码完成验证，浏览器保持常开。 */
       logger.step('  Verify 已点，等挑战 tab…');
-      const chPage = await waitChallengeTab(session.context, { excludePages: gatePages, preTls: gateTls, timeoutMs: 30000 });
+      const chPage = await delivery.guard(waitChallengeTab(session.context, { excludePages: gatePages, preTls: gateTls, timeoutMs: 30000 }));
       if (!chPage) return { ok: false, state: 'unknown', detail: 'Verify 后未出现验证挑战页', keepOpen: keepAlive };
       this.claimChallenge(session.context, chPage, account.id);
       /* QR 保鲜循环：截图存证 + 每 ~3min 重走 verify 拿新 QR。
@@ -2718,12 +2738,12 @@ export class Runner {
          img→data: 或页内 fetch 原图；拿不到原图就元素截图，最后才退回整页截图。
          payload（g.co/verify 链接）顺带返回——手机打不开图时直接开链接等效扫码。 */
       const shot = async (pg) => {
-        /* 先删旧图：换新期间 qr-status 报 hasQr=false，/qr 页翻成转圈加载，
-           不留着旧码让人误扫。 */
-        fs.unlink(qrPath, () => {});
+        // Read into memory. A timed-out read must never publish a late file.
+        const current = delivery;
         let grab = null;
         /* 450ms×30 ≈ 原 15s 预算不变、粒度加倍（2026-12-14 换码提速） */
         for (let i = 0; i < 30; i++) {
+          current.check();
           grab = await pg.evaluate(async () => {
             const els = [...document.querySelectorAll('img, canvas')]
               .filter((el) => (el.clientWidth || el.width || 0) >= 80 && (el.clientHeight || el.height || 0) >= 80)
@@ -2770,14 +2790,23 @@ export class Runner {
           if (grab) break;
           await sleep(450);
         }
-        if (grab?.data) {
-          fs.writeFileSync(qrPath, Buffer.from(grab.data.split(',')[1] || '', 'base64'));
-        } else {
+        current.check();
+        let bytes;
+        if (grab?.data) bytes = Buffer.from(grab.data.split(',')[1] || '', 'base64');
+        else if (grab?.element) {
           const el = await pg.$('[data-foogle-qr="1"]').catch(() => null);
-          if (el) await el.screenshot({ path: qrPath }).catch((e) => logger.dim(`  QR 元素截图失败: ${e.message}`));
-          else await pg.screenshot({ path: qrPath }).catch((e) => logger.dim(`  QR 截图失败: ${e.message}`));
+          if (el) bytes = await el.screenshot().catch(() => null);
         }
-        return { qrUrl: grab?.payload || '', mime: grab?.mime || 'image/png' };
+        return bytes?.length ? {bytes, qrUrl: grab?.payload || '', mime: grab?.mime || 'image/png'} : null;
+      };
+      const receiveImage = async pg => {
+        fs.rmSync(qrPath, {force:true});
+        const image = await delivery.receive(() => shot(pg));
+        delivery.check();
+        if (pg.isClosed()) throw Object.assign(new Error('验证页面已关闭'), {code:'QR_CANCELLED'});
+        fs.writeFileSync(qrPath, image.bytes);
+        delivery.finish();
+        return image;
       };
       const gatePage = page;
       let curCh = chPage;
@@ -2829,22 +2858,22 @@ export class Runner {
          ① 先关旧挑战页 ② gate 页重导航回 shell 首页（等效关旧 gate 开新 gate，tab 数不增）
          ③ 重走 provisioning→Verify→挑战页完整流程。终态直出 clean/disabled。 */
       const regenQr = async (reason) => {
-        await closeChallenge();
-        await this.sweepStaleChallengeTabs(session.context, { keep: [session.page, gatePage] });
-        await gatePage.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-        const drv = await driveGateToVerify(gatePage);
+        await delivery.guard(closeChallenge());
+        await delivery.guard(this.sweepStaleChallengeTabs(session.context, { keep: [session.page, gatePage] }));
+        await delivery.guard(gatePage.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {}));
+        const drv = await delivery.guard(driveGateToVerify(gatePage));
         if (!drv.go) {
           if (drv.state === 'clean') return { ok: false, state: 'clean', error: drv.detail };
           if (drv.state === 'disabled') return { ok: false, state: 'disabled', error: 'Google 云服务 TOS 禁用' };
           return { ok: false, error: `重拉未出 Verify 门：${drv.detail || drv.state}` };
         }
-        const fresh = await waitChallengeTab(session.context, { excludePages: drv.pages, preTls: drv.tls, timeoutMs: 20000 });
+        const fresh = await delivery.guard(waitChallengeTab(session.context, { excludePages: drv.pages, preTls: drv.tls, timeoutMs: 20000 }));
         if (!fresh) return { ok: false, error: '未拿到新的验证挑战页' };
         curCh = fresh;
         this.claimChallenge(session.context, fresh, account.id);
         refreshCount += 1;
-        await curCh.bringToFront().catch(() => {});
-        const freshQr = await shot(curCh);
+        await delivery.guard(curCh.bringToFront().catch(() => {}));
+        const freshQr = await receiveImage(curCh);
         /* Verify 一次点击产 2 个新页（2026-12-14 用户实证）：QR 挑战页 + shell.console
            中间页。drv.pages=点击前全量快照：除 fresh/gate 外按 opener 血缘收本次
            点击开出的其余新生 tab；并发 job 的新 tab opener 是它家页，不误伤。 */
@@ -3020,8 +3049,8 @@ export class Runner {
         return 'pending_review';
       };
 
-      await chPage.bringToFront().catch(() => {});
-      const firstQr = await shot(chPage);
+      await delivery.guard(chPage.bringToFront().catch(() => {}));
+      const firstQr = await receiveImage(chPage);
       /* 首次 Verify 点击同样会产 shell.console 中间页（2026-12-14 用户实证）：
          gatePages=点击前全量快照，除 chPage 外的新生 tab 按 opener 血缘收掉。 */
       for (const p of session.context.pages()) {
@@ -3073,19 +3102,24 @@ export class Runner {
         /* 手动「换一张」（refresh_now）：全量重拉——regenQr 关旧挑战页 + gate 重导航
            + 重走 Verify 门，clean/disabled 终态它自己检出。先删旧图——/qr 页立刻
            翻成转圈加载，不留旧码让人误扫。 */
-        fs.unlink(qrPath, () => {});
+        fs.rmSync(qrPath, {force:true});
         if (refreshCount >= QR_REFRESH_LIMIT) {
           return finishFailed('qr_failed', `QR 已换新 ${QR_REFRESH_LIMIT} 次仍未确认扫码，已自动结束`);
         }
         try {
+          const requested = getAccount(account.id)?.agy?.shell;
+          if (!requested?.refreshRequested || requested.state !== 'manual_qr') continue;
+          delivery = beginDelivery(requested.refreshStartedAt);
+          delivery.check();
           const r = await regenQr('');
           if (!r.ok) {
             if (r.aborted) return { ok: false, state: 'qr_failed', detail: r.error, keepOpen: keepAlive, manual: true };
             if (r.state === 'clean') return finishClean('换新重拉：验证门未再出现（已解锁）');
             if (r.state === 'disabled') return finishFailed('disabled', '换新重拉检出 TOS 禁用');
-            return finishFailed('qr_failed', `${r.error}，已自动结束`);
+            throw Object.assign(new Error(r.error), {code:'QR_NO_IMAGE'});
           }
         } catch (e) {
+          if (e.code?.startsWith('QR_')) throw e;
           const msg = String(e.message || e);
           const closed = /Target page, context or browser has been closed|has been closed|Target closed/i.test(msg);
           return finishFailed('qr_failed', closed
@@ -3127,8 +3161,23 @@ export class Runner {
       await addHistory(account.id, { action: 'shellunlock', ok: st2 === 'clean', detail: `sms 通过 → 壳态 ${st2}` });
       return { ok: st2 === 'clean', state: st2, detail: st2 === 'clean' ? '解锁成功（SMS 验证通过）' : `SMS 已过但壳态=${st2}`, keepOpen: keepAlive };
     } catch (e) {
+      if (['QR_TIMEOUT','QR_NO_IMAGE','QR_CANCELLED'].includes(e.code)) {
+        const cancelled = e.code === 'QR_CANCELLED';
+        const detail = cancelled ? '出码已终止' : e.code === 'QR_TIMEOUT' ? '等待二维码超过 120 秒，任务已终止' : '未取得二维码图片，任务已终止';
+        const state = cancelled ? 'qr_failed' : 'qr_error';
+        const sh = getAccount(account.id)?.agy?.shell;
+        if (!['unlocking','manual_checking'].includes(sh?.state)) {
+          await qrSessionResolve(account.id,{result:cancelled?'aborted':'system_error',detail});
+          await this.markShellState(account,state,detail,'auto');
+          await addHistory(account.id,{action:'shellunlock',state,ok:false,detail});
+        }
+        return {ok:false,state,detail,keepOpen:true};
+      }
       return { ok: false, detail: String(e.message || e).slice(0, 140), keepOpen: keepAlive };
     } finally {
+      delivery.finish();
+      if (this.qrDeliveries.get(account.id) === delivery) this.qrDeliveries.delete(account.id);
+      if (session) {
       const { disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
       await disarmMobileUaRoute(session.context).catch(() => {});
       // 池容器并行用的独立 gate tab：收尾关掉防 tab 堆积（共享 session.page 不关）
@@ -3141,6 +3190,7 @@ export class Runner {
         if (!p.isClosed()) await p.close().catch(() => {});
       }
       await this.sweepStaleChallengeTabs(session.context, { keep: [session.page] });
+      }
       // 保持浏览器与子号容器常开供连续操作，仅响应显式关闭 / 全部停止
     }
   }

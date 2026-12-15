@@ -17,7 +17,7 @@ writeFileSync(process.env.GUGUGAGA_DB, JSON.stringify({version:2, seq:1, account
 const store = await import('../src/store.js');
 const source = readFileSync(new URL('../src/runner.js', import.meta.url), 'utf8');
 const from = source.indexOf('const closeChallenge = async');
-const to = source.indexOf('await chPage.bringToFront()', from);
+const to = source.indexOf('await delivery.guard(chPage.bringToFront()', from);
 assert.ok(from > 0 && to > from);
 
 async function simulate(id, origin, content, closeAt = Infinity) {

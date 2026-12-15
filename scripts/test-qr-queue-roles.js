@@ -19,7 +19,8 @@ const VM = {
   vmBase: (extra) => ({
     method: 'GET', p: '/api/qr-queue', url: new URL('http://offline.test/api/qr-queue'),
     process: { cwd: () => '/offline' }, fs: { statSync: () => ({ mtimeMs: 0 }) },
-    qrSessionEnsure: async () => {}, qrClaimLive: () => null,
+    qrSessionEnsure: async () => {}, qrClaimLive: () => null, qrSessionActive:()=>null,
+    channelScanDaily:()=>({total:0}), QR_REFRESH_INTERVAL_MS:300000,
     qrStatsSnapshot: () => ({ counts: {} }), qrSessionList: () => [],
     channelUserCanSeeAccount: () => true, channelUserSessionVisible: () => true,
     channelUserStats: () => ({}),
@@ -30,7 +31,23 @@ const VM = {
     ...extra
   })
 };
-const run = (ctx) => runInNewContext(`(async () => {${VIEW_AS}\n${source.slice(start, end)}})()`, ctx);
+const presentation=source.slice(source.indexOf('function qrPresentation('),source.indexOf('\n}\n',source.indexOf('function qrPresentation('))+2);
+const run = (ctx) => runInNewContext(`(async () => {${VIEW_AS}\n${presentation}\n${source.slice(start, end)}})()`,
+  {...ctx, runner:{qrDeliveryInfo:()=>null,...ctx.runner}});
+
+{
+  const accounts = ['fresh','old','changing','initial'].map(id=>({id,role:'child',email:id+'@example.test',
+    agy:{shell:{state:id==='initial'?'':'manual_qr',qrUrl:'hidden', refreshRequested:id==='changing'}}}));
+  const data=await run(VM.vmBase({
+    req:{user:{id:'viewer',role:'super'}}, listAccounts:()=>accounts, getAccount:id=>accounts.find(a=>a.id===id),
+    qrClaimLive:id=>({owner:id==='fresh'?'other':'viewer',at:Date.now(),sessionId:id}),
+    runner:{jobList:()=>[],qrQueueList:()=>[],qrDeliveryInfo:id=>id==='initial'?{startedAt:123}:null},
+    fs:{statSync:path=>({mtimeMs:Date.now()-(path.includes('old.png')?300000:0)})}
+  }));
+  assert.ok(!JSON.stringify(data.items).includes('hidden'),'never expose a stale or unclaimed link');
+  assert.equal(data.items.find(a=>a.id==='initial')?.deliveryStartedAt,123);
+  assert.equal(data.items.find(a=>a.id==='old').expired,true);
+}
 
 /* ---------- 基础：母号不展示；队列/候选/记录只含非母号 ---------- */
 {

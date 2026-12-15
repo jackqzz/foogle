@@ -36,7 +36,7 @@ import {
 , getPoolContainer, effectiveProxyOf, deadReasonOf, isDeadAccount, agyUnlockedOf, qrStatsSnapshot, softRemoveAccounts, restoreAccounts, markAccountsExternal,
   channelOverview,
   channelScanDaily,
-  qrSessionActive, qrSessionClaim, qrSessionRelease, qrSessionVerifying, qrSessionResolve, qrSessionList, qrSessionEnsure } from './store.js';
+  requestQrRefresh, qrSessionActive, qrSessionClaim, qrSessionRelease, qrSessionVerifying, qrSessionResolve, qrSessionList, qrSessionEnsure } from './store.js';
 import { runner, ACTIONS, QR_REFRESH_LIMIT, QR_REFRESH_INTERVAL_MS } from './runner.js';
 import {
   listUsers, getUser, getUserByEmail, countUsers, createUser, setUserRole, setUserPassword, removeUser,
@@ -470,7 +470,21 @@ function qrClaimLive(accountId) {
   const s = qrSessionActive(accountId);
   if (!s || !s.owner) return null;
   if (Date.now() - s.claimedAt > QR_CLAIM_MS) return null;
-  return { owner: s.owner, at: s.claimedAt };
+  return { owner: s.owner, at: s.claimedAt, sessionId:s.id };
+}
+
+function qrPresentation(id, sh, mtime, claim, me) {
+  const delivery = runner.qrDeliveryInfo(id);
+  const waiting = Boolean(sh.refreshRequested || delivery);
+  const expired = !waiting && sh.state === 'manual_qr' && mtime > 0 && Date.now()-mtime >= QR_REFRESH_INTERVAL_MS;
+  const mine = Boolean(claim && claim.owner === me);
+  return {
+    id, expired, sessionId:mine ? claim.sessionId : '',
+    deliveryStartedAt:delivery?.startedAt || (sh.refreshRequested ? sh.refreshStartedAt || sh.checkedAt : 0),
+    retrying:!!delivery?.retrying,
+    hasQr:!waiting && mtime > 0 && sh.state === 'manual_qr',
+    qrUrl:mine && !expired && !waiting && mtime && sh.state === 'manual_qr' ? sh.qrUrl || '' : ''
+  };
 }
 
 /* ------------------------------------------------------------------ *
@@ -1514,9 +1528,8 @@ const server = http.createServer(async (req, res) => {
       const acc = getAccount(mQrStatus[1]);
       if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
       const qrFile = `${process.cwd()}/data/qr/${acc.id}.png`;
-      let hasQr = fs.existsSync(qrFile);
       let mtime = 0;
-      try { mtime = hasQr ? fs.statSync(qrFile).mtimeMs : 0; } catch { mtime = 0; }
+      try { mtime = fs.statSync(qrFile).mtimeMs; } catch { mtime = 0; }
       let sh = acc.agy?.shell || {};
       /* 兜底清旧态：服务重启后 runner 已不在跑，但 DB/截图仍停在 manual_qr/manual_checking；
          页面若只按旧 mtime 转圈，会永远卡「换新中/复核中」。 */
@@ -1526,18 +1539,20 @@ const server = http.createServer(async (req, res) => {
         );
         const stale = !mtime || Date.now() - mtime > QR_REFRESH_INTERVAL_MS + 5000;
         if (!hasQrJob && stale) {
-          const detail = 'QR 已过期且后台任务已结束，自动标记失败';
+          const detail = '后台任务已结束，未取得最终结果';
           const prev = acc.agy || {};
-          sh = { state: 'qr_failed', detail, checkedAt: Date.now(), source: 'auto' };
+          const checking = sh.state !== 'manual_qr';
+          await qrSessionResolve(acc.id,{result:checking?'unverified':'system_error',detail});
+          sh = { state: checking?'qr_unverified':'qr_error', detail, checkedAt: Date.now(), source: 'auto' };
           await patchAccount(acc.id, { agy: { ...prev, shell: sh } });
           await addHistory(acc.id, { action: 'shellunlock', ok: false, detail });
           fs.unlink(qrFile, () => {});
-          hasQr = false;
           mtime = 0;
         }
       }
       const reqProbe = acc.agy?.requestProbe || {};
-      const me = actingUser(req, url).id;
+      const actor = actingUser(req,url);
+      const me = actor.id;
       const claim = qrClaimLive(acc.id);
       return sendJson(res, 200, {
         ok: true,
@@ -1548,9 +1563,11 @@ const server = http.createServer(async (req, res) => {
         refresh: Number(sh.refresh || 0),
         refreshLimit: QR_REFRESH_LIMIT,
         refreshRequested: Boolean(sh.refreshRequested),
-        hasQr: hasQr && mtime > 0,
+        serverTime:Date.now(),
+        ...qrPresentation(acc.id,sh,mtime,claim,me),
         mtime,
-        qrUrl: sh.qrUrl || '',
+        sessions:qrSessionList(Infinity).filter(s => s.accountId === acc.id &&
+          (actor.role !== 'channel' || channelUserSessionVisible(s,acc,actor))).slice(0,40),
         claimed: Boolean(claim),
         claimedByMe: Boolean(claim && claim.owner === me),
         claimedBy: claim ? claim.owner : '',
@@ -1599,9 +1616,8 @@ const server = http.createServer(async (req, res) => {
           state: sh.state || '',
           refresh: Number(sh.refresh || 0),
           refreshLimit: QR_REFRESH_LIMIT,
-          hasQr: mtime > 0,
+          ...qrPresentation(accountId,sh,mtime,claim,me),
           mtime,
-          qrUrl: sh.qrUrl || '',
           detail: sh.detail || '',
           unlockState: un.state || '',
           reqErr: rp.ok === true ? '' : String(rp.error || rp.detail || '').slice(0, 80),
@@ -1618,10 +1634,12 @@ const server = http.createServer(async (req, res) => {
       for (const e of runner.qrQueueList()) pushItem(e.accountId, e.at, e.email, e.shell);
       for (const a of accounts) {
         const sh = a.agy?.shell || {};
-        if (['manual_qr', 'manual_checking', 'unlocking'].includes(sh.state)) {
+        if (runner.qrDeliveryInfo(a.id) && !sh.refreshRequested && !['manual_checking','unlocking','manual_confirmed'].includes(sh.state)) {
+          pushItem(a.id, runner.qrDeliveryInfo(a.id).startedAt, a.email, {state:'generating'});
+        } else if (['manual_qr', 'manual_checking', 'unlocking'].includes(sh.state)) {
           /* 收养迁移期在飞码：老进程产码→新代码重启后 db 无 session，
              补一条让 claim/resolve 端点有账可认（幂等，有则不动） */
-          await qrSessionEnsure(a).catch(() => {});
+          if (!sh.refreshRequested && !qrSessionActive(a.id)) await qrSessionEnsure(a).catch(() => {});
           pushItem(a.id, sh.checkedAt || 0, a.email, sh);
         } else if (sh.state === 'manual_confirmed' && verifyingIds.has(a.id)) {
           pushItem(a.id, sh.checkedAt || 0, a.email, sh);
@@ -1648,6 +1666,8 @@ const server = http.createServer(async (req, res) => {
           email: a.email,
           unlock: agy.unlock?.state || '',
           shellState: sh.state || '',
+          detail: ['qr_error','qr_failed','qr_unverified','probe_failed'].includes(sh.state) ? sh.detail : '',
+          checkedAt: sh.checkedAt || 0,
           authorized: Boolean(agy.refreshToken),
           probeError: agy.requestProbe?.error || agy.requestProbe?.detail || '',
           busy: busyIds.has(a.id),
@@ -1674,7 +1694,7 @@ const server = http.createServer(async (req, res) => {
       }
       return sendJson(res, 200, {
         ok: true, items, serverTime: Date.now(), candidates,
-        stats, sessions: viewSessions, channel,
+        stats, sessions: viewSessions, channel, today:channel?.today ?? channelScanDaily().total,
         /* 页面据此显示视图标识：scope = 当前收窄到的渠道 id（null = 全量）
            viewAs = 超管/管理员借 cid 代看（页面给「看全部渠道」入口） */
         scope: channelUser ? me : null,
@@ -1730,215 +1750,23 @@ const server = http.createServer(async (req, res) => {
     const mQrView = p.match(/^\/qr\/([0-9a-f]+)$/);
     if (mQrView && method === 'GET') {
       const acc = getAccount(mQrView[1]);
-      /* 单码页也支持 cid（管理员从渠道视图点进某张码时，动作仍记在该渠道名下） */
-      const channel = req.user.role === 'channel' ? null : viewAsChannel(req, url);
-      const cidQ = channel ? `?cid=${encodeURIComponent(channel.id)}` : '';
-      if (!acc) {
-        res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end('<meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:60px">账号不存在</body>');
-      }
-      const sh = acc.agy?.shell || {};
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      return res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QR 验证 - ${acc.email}</title>
-<body style="margin:0;font-family:sans-serif;background:#0d1117;color:#e6edf3;display:flex;flex-direction:column;align-items:center;min-height:100vh;padding-top:32px">
-<h2 style="margin:0 0 6px">${acc.email}</h2>
-<div style="color:#8b949e;font-size:14px;margin-bottom:10px">GCP 验证 QR · 码失效手动「换一张」 · 最多 ${QR_REFRESH_LIMIT} 次 · 扫码成功自动复核</div>
-<div style="margin-bottom:10px"><button onclick="poll()" style="padding:4px 14px;border:1px solid #30363d;background:transparent;color:#8b949e;border-radius:6px;cursor:pointer;font-size:12px">↻ 刷新状态</button></div>
-<div id="round" style="color:#8b949e;font-size:13px;margin-bottom:8px"></div>
-<div id="cd" style="font-size:16px;font-weight:600;margin-bottom:12px;color:#8b949e"></div>
-<style>@keyframes qrspin{to{transform:rotate(360deg)}}</style>
-<img id="qr" src="" style="width:min(88vw,560px);image-rendering:pixelated;background:#fff;padding:12px;border-radius:10px;display:none">
-<div id="spin" style="display:none;width:56px;height:56px;margin:24px auto;border:5px solid #30363d;border-top-color:#58a6ff;border-radius:50%;animation:qrspin .9s linear infinite"></div>
-<div id="claimBox" style="display:none;margin:10px 0"></div>
-<div id="qrlink" style="margin-top:10px;font-size:14px"></div>
-<div id="tip" style="color:#8b949e;font-size:13px;margin-top:14px;max-width:680px;text-align:center;line-height:1.7"></div>
-<div id="actions" style="display:flex;gap:10px;margin-top:16px">
-  <button id="doneBtn" style="padding:8px 16px;border:1px solid rgba(63,185,80,.45);background:rgba(63,185,80,.14);color:#3fb950;border-radius:7px;cursor:pointer">✓ 已扫完</button>
-  <button id="reBtn" style="padding:8px 16px;border:1px solid rgba(88,166,255,.4);background:rgba(88,166,255,.12);color:#58a6ff;border-radius:7px;cursor:pointer">↻ 换一张</button>
-  <button id="failBtn" style="padding:8px 16px;border:1px solid rgba(248,81,73,.35);background:transparent;color:#f85149;border-radius:7px;cursor:pointer">✗ 终止</button>
-</div>
-<div id="probe" style="color:#8b949e;font-size:12px;margin-top:14px;max-width:720px;text-align:center;line-height:1.7"></div>
-<script>
-var accountId=${JSON.stringify(acc.id)};
-var CIDQ=${JSON.stringify(cidQ)};
-var statusUrl='/api/accounts/'+accountId+'/qr-status'+CIDQ;
-var imgUrl='/api/accounts/'+accountId+'/qr.png';
-var mine=false;
-var mtime=0;
-var shellState=${JSON.stringify(sh.state || '')};
-var refresh=${Number(sh.refresh || 0)};
-var refreshLimit=${QR_REFRESH_LIMIT};
-var reqState={ok:false,checkedAt:0,status:0,error:''};
-var finished=false;
-function el(id){return document.getElementById(id)}
-function fmtReq(r){
-  if(!r || !r.checkedAt) return '等待探测复核';
-  return '最新探测：'+(r.ok?'成功':'失败')+(r.status?' · HTTP '+r.status:'')+(r.error?' · '+r.error:'');
-}
-function setButtons(show){
-  el('actions').style.display=show?'flex':'none';
-}
-function applyState(st){
-  shellState=st.state||''; refresh=Number(st.refresh||0); reqState=st.requestProbe||reqState;
-  var ql=el('qrlink'); ql.textContent='';
-  if(shellState==='manual_qr' && st.qrUrl && st.claimedByMe){
-    var a=document.createElement('a');
-    a.href=st.qrUrl; a.target='_blank'; a.rel='noopener';
-    a.style.color='#58a6ff'; a.style.wordBreak='break-all';
-    a.textContent='扫不出？手机直接打开验证链接 →';
-    ql.appendChild(a);
-  }
-  /* 认领状态机：mine=我持有。claimedByMe→显示图+操作；他人认领→锁提示；
-     未认领→「点击认领」按钮（默认不显示二维码）。 */
-  mine=Boolean(st.claimedByMe);
-  var cb=el('claimBox'); cb.replaceChildren(); cb.style.display='none';
-  var showImg=shellState==='manual_qr' && st.hasQr && st.mtime && mine;
-  if(showImg && st.mtime!==mtime){
-    mtime=st.mtime;
-    var query=new URLSearchParams(CIDQ);
-    query.set('t',mtime);
-    el('qr').src=imgUrl+'?'+query;
-  }
-  el('qr').style.display=showImg?'block':'none';
-  if(shellState==='manual_qr' && st.hasQr && !mine){
-    cb.style.display='block';
-    if(st.claimed){
-      var claimLabel=document.createElement('span');
-      claimLabel.style.cssText='color:#8b949e;font-size:13px';
-      claimLabel.textContent='🔒 已被其他操作者认领'+(st.claimedBy?'（'+String(st.claimedBy).slice(0,12)+'）':'');
-      cb.appendChild(claimLabel);
-    }else{
-      var b=document.createElement('button');
-      b.textContent='点击认领显示二维码';
-      b.style.cssText='padding:10px 22px;border:1px dashed rgba(88,166,255,.5);background:rgba(88,166,255,.08);color:#58a6ff;border-radius:8px;cursor:pointer;font-size:15px';
-      b.onclick=function(){claimQr()};
-      cb.appendChild(b);
-    }
-  }
-  el('spin').style.display=(shellState==='manual_qr' && !st.hasQr)?'block':'none';
-  el('round').textContent=shellState==='manual_qr' ? ('已换新 '+refresh+'/'+refreshLimit) : '';
-  setButtons(shellState==='manual_qr' && mine);
-  el('cd').style.color='#8b949e';
-  if(shellState==='manual_qr'){
-    /* 码龄>5min 过期提醒：Google QR 长挂基本已失效，扫不上通常是码死了不是没扫好 */
-    var qrStale=Boolean(st.hasQr&&st.mtime&&(Date.now()-st.mtime>5*60*1000));
-    el('cd').textContent=st.hasQr?(qrStale?'等待扫码（码可能已过期）':'等待扫码'):'生成中…';
-    if(qrStale)el('cd').style.color='#d29922';
-    el('tip').textContent=qrStale?'⚠ 这张码已生成超过 5 分钟，大概率已过期——扫不上请点「换一张」换新码再扫。':(!st.hasQr?'正在生成/换新 QR，请稍候…':(mine?((st.detail&&/过期|未检测/.test(st.detail))?('⚠ '+st.detail):'扫码后页面会自动复核；码失效点「换一张」、扫完也可点「已扫完」。'):(st.claimed?'该码已被其他操作者认领。':'先认领再扫码——防止多人扫同一张码。')));
-  } else if(shellState==='unlocking'){
-    el('cd').textContent='解锁中…';
-    el('cd').style.color='#d29922';
-    el('tip').textContent=st.detail||'验证页正在完成解锁——请等待它自行跳转，不要关闭页面。';
-  } else if(shellState==='manual_checking'){
-    el('cd').textContent='系统复核中…';
-    el('tip').textContent=st.detail||'正在核实扫码结果。';
-  } else if(shellState==='manual_confirmed'){
-    el('cd').textContent='待复核';
-    el('tip').textContent='正在核实扫码结果，尚未计入成功次数。';
-  } else if(shellState==='clean'){
-    el('cd').textContent=reqState.ok?'已完成':'尚未核实';
-    el('tip').textContent=reqState.ok?'验证完成，可关闭本页。':'尚未收到通过结果。';
-  } else if(shellState==='qr_unverified'){
-    el('cd').textContent='未核实';
-    el('tip').textContent=st.detail||'未取得最终结果，请人工核对。';
-    finished=true;
-  } else if(shellState==='probe_failed'){
-    el('cd').textContent='复核未过';
-    el('tip').textContent='复核未通过，未确认扫码成功。';
-    finished=true;
-  } else if(shellState==='qr_failed'){
-    el('cd').textContent='已结束';
-    el('tip').textContent=st.detail||'QR 流程已结束。';
-    finished=true;
-  } else {
-    el('cd').textContent='--';
-    el('tip').textContent=st.detail||'暂无 QR 任务。';
-  }
-  if(shellState==='clean' && reqState.ok) finished=true;
-  el('probe').textContent=fmtReq(reqState);
-}
-/* 周期刷新（2026-12-14 v2 用户裁决）：等扫中 10s 一刷（他人认领/自动信号复核即时可见）；
-   转发态加速=换新中/复核中/已确认待探测/生成中期间 2.5s 跟刷（~180s 窗），落定回落 10s；
-   终局（clean+probe ok / qr_failed / probe_failed）停表；后台标签页跳过。 */
-var transTimer=null,transUntil=0,IDLE_MS=10000;
-function transientOn(st){return st.refreshRequested||st.state==='manual_checking'||st.state==='unlocking'||st.state==='manual_confirmed'||(st.state==='manual_qr'&&!st.hasQr);}
-function schedule(ms){if(transTimer)clearTimeout(transTimer);transTimer=setTimeout(function(){transTimer=null;poll();},ms);}
-async function poll(){
-  if(document.hidden){schedule(IDLE_MS);return;}
-  try{
-    var r=await fetch(statusUrl,{cache:'no-store'});
-    var st=await r.json();
-    if(st.ok){ applyState(st); renewMine();
-      if(transientOn(st)){
-        if(!transUntil)transUntil=Date.now()+180000;
-        if(Date.now()<transUntil){schedule(2500);return;}
-      }
-      transUntil=0;
-    }
-  }catch(e){}
-  if(!finished)schedule(IDLE_MS);
-}
-async function resolveQr(action){
-  if(shellState!=='manual_qr') return;
-  el('doneBtn').disabled=true; el('failBtn').disabled=true;
-  try{
-    await fetch('/api/accounts/'+accountId+'/qr-resolve'+CIDQ,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:action})});
-  }catch(e){}
-  poll();
-}
-async function claimQr(){
-  try{
-    var r=await fetch('/api/accounts/'+accountId+'/qr-claim'+CIDQ,{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
-    var j=await r.json();
-    if(!j.ok) el('tip').textContent=j.error||'认领失败';
-  }catch(e){}
-  poll();
-}
-/* 持有者静默续租：页面开着时每 30s 续一次，防 120s lease 过期被别人捡走（不碰界面） */
-var lastRenew=0;
-function renewMine(){
-  if(!mine||Date.now()-lastRenew<30000)return;
-  lastRenew=Date.now();
-  fetch('/api/accounts/'+accountId+'/qr-claim'+CIDQ,{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).catch(function(){});
-}
-async function refreshQr(){
-  if(shellState!=='manual_qr') return;
-  el('reBtn').disabled=true;
-  try{
-    var r=await fetch('/api/accounts/'+accountId+'/qr-refresh'+CIDQ,{method:'POST'});
-    var j=await r.json();
-    if(j.ok){ el('tip').textContent='正在换新 QR…'; }
-    else { el('tip').textContent='换新失败：'+(j.error||'未知错误'); el('reBtn').disabled=false; }
-  }catch(e){ el('reBtn').disabled=false; }
-  poll();
-}
-el('doneBtn').onclick=function(){resolveQr('done')};
-el('failBtn').onclick=function(){resolveQr('fail')};
-el('reBtn').onclick=function(){refreshQr()};
-setInterval(renewMine,30000); poll();
-</script>`);
+      if (!acc) return sendJson(res, 404, {ok:false, error:'账号不存在'});
+      return serveQrQueue(res,method);
     }
 
-    /* QR 手动换新：manual_qr 中打 refreshRequested 旗标；runner 的 waitForManual
-       每 1.5s 轮询到就立即走换新分支（无倒计时/自动换新——全靠手动触发）。仍计入 3 次上限。 */
+    // Only one reservation per claimed code, including requests from multiple tabs.
     const mQrRefresh = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr-refresh$/);
     if (mQrRefresh && method === 'POST') {
-      const acc = getAccount(mQrRefresh[1]);
-      if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
-      const sh = acc.agy?.shell || {};
-      if (sh.state !== 'manual_qr') {
-        return sendJson(res, 409, { ok: false, error: `当前状态（${sh.state || '无'}）不在扫码等待中` });
+      const id = mQrRefresh[1];
+      const body = await readBody(req);
+      if (!runner.jobList(Infinity).some(j => j.accountId === id && j.state === 'running' && ['gcpunlock','shellunlock'].includes(j.action))) {
+        return sendJson(res,409,{ok:false,error:'扫码任务已结束，请重新发起'});
       }
-      if (Number(sh.refresh || 0) >= QR_REFRESH_LIMIT) {
-        return sendJson(res, 409, { ok: false, error: `已达换新上限 ${QR_REFRESH_LIMIT} 次` });
-      }
-      const prev = acc.agy || {};
-      await patchAccount(acc.id, {
-        agy: { ...prev, shell: { ...sh, refreshRequested: true, checkedAt: Date.now() } }
-      });
-      /* 当前码会话判 expired（换新顶替）；runner regen 产新码时开新 session */
-      await qrSessionResolve(acc.id, { result: 'expired', via: 'manual', detail: '操作员点「换一张」' }).catch(() => {});
-      return sendJson(res, 200, { ok: true });
+      let mtime = 0;
+      try { mtime = fs.statSync(process.cwd()+'/data/qr/'+id+'.png').mtimeMs; } catch {}
+      const r = await requestQrRefresh(id, {owner:actingUser(req,url).id, sessionId:body.sessionId,
+        leaseMs:QR_CLAIM_MS, limit:QR_REFRESH_LIMIT, expired:mtime > 0 && Date.now()-mtime >= QR_REFRESH_INTERVAL_MS});
+      return sendJson(res,r.ok ? 200 : 409,r);
     }
 
     /* QR 人工确认生命周期（2026-12-12 改版）：
@@ -1953,10 +1781,20 @@ setInterval(renewMine,30000); poll();
       if (!['done', 'fail'].includes(action)) return sendJson(res, 400, { ok: false, error: 'action 需为 done/fail' });
       const prev = acc.agy || {};
       const sh0 = prev.shell || {};
+      const claim = qrClaimLive(acc.id);
+      if (!claim || claim.owner !== actingUser(req,url).id || body.sessionId !== claim.sessionId) {
+        return sendJson(res,409,{ok:false,error:'认领或二维码已变化，请刷新页面'});
+      }
+      if (action === 'done' && sh0.state === 'manual_qr') {
+        let mtime = 0;
+        try { mtime = fs.statSync(`${process.cwd()}/data/qr/${acc.id}.png`).mtimeMs; } catch {}
+        if (sh0.refreshRequested || !mtime || Date.now()-mtime >= QR_REFRESH_INTERVAL_MS) {
+          return sendJson(res,409,{ok:false,error:'二维码已过期或正在换新'});
+        }
+      }
       if (!['manual_qr', 'manual_checking', 'unlocking'].includes(sh0.state || '')) {
         return sendJson(res, 409, { ok: false, error: `当前状态（${sh0.state || '无'}）不在扫码等待中` });
       }
-      const fs = await import('node:fs');
       fs.unlink(`${process.cwd()}/data/qr/${acc.id}.png`, () => {});
       if (action === 'done') {
         if (!prev.refreshToken) {
@@ -1997,7 +1835,8 @@ setInterval(renewMine,30000); poll();
         return sendJson(res, 200, { ok: true, state: 'manual_checking', jobId });
       }
       const detail = '人工终止：QR 扫码验证未完成';
-      await patchAccount(acc.id, { agy: { ...prev, shell: { ...sh0, state: 'qr_failed', detail, checkedAt: Date.now(), source: 'manual' } } });
+      await patchAccount(acc.id, { agy: { ...prev, shell: { state: 'qr_failed', detail, checkedAt: Date.now(), source: 'manual' } } });
+      if (sh0.refreshRequested) runner.qrDeliveries.get(acc.id)?.cancel();
       await addHistory(acc.id, { action: 'shellunlock', ok: false, detail });
       await qrSessionResolve(acc.id, { result: 'aborted', via: 'manual', detail: '操作员点「终止」' }).catch(() => {});
       return sendJson(res, 200, { ok: true, state: 'qr_failed' });
@@ -2012,8 +1851,14 @@ setInterval(renewMine,30000); poll();
       /* 认领门控：只给当前认领者返回图片，管理员代渠道操作时按所选渠道核验。 */
       const claim = qrClaimLive(mQr[1]);
       const want = actingUser(req, url).id;
-      if (claim && want !== claim.owner) {
-        return sendJson(res, 403, { ok: false, error: '该 QR 已被其他操作者认领', claimedBy: claim.owner });
+      if (!claim || want !== claim.owner) {
+        return sendJson(res, 403, { ok: false, error: '请先认领当前二维码' });
+      }
+      const shell = getAccount(mQr[1]).agy?.shell;
+      const mtime = fs.statSync(qrFile).mtimeMs;
+      if (shell?.state !== 'manual_qr' || shell.refreshRequested || Date.now()-mtime >= QR_REFRESH_INTERVAL_MS ||
+          (url.searchParams.has('t') && Number(url.searchParams.get('t')) !== mtime)) {
+        return sendJson(res,410,{ok:false,error:'二维码已失效'});
       }
       const buf = fs.readFileSync(qrFile);
       /* 抠取产物不一定是 PNG（原图可能是 jpeg/webp）：按文件魔数嗅探真实类型，

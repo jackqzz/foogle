@@ -2563,7 +2563,7 @@ export function channelUserStats() {
  * 明细账=qrSessions 本身；qrStats.counts 继续累计 confirmed 给身份徽章。 */
 const QR_SESSION_CAP = 500;
 const QR_ACTIVE = new Set(['pending', 'claimed', 'verifying']);
-const QR_TERMINAL = new Set(['confirmed', 'rejected', 'aborted', 'failed', 'expired', 'unverified']);
+const QR_TERMINAL = new Set(['confirmed', 'rejected', 'aborted', 'failed', 'expired', 'unverified', 'replaced', 'system_error']);
 
 function qrSessionsArr(d) {
   d.qrSessions = Array.isArray(d.qrSessions) ? d.qrSessions : [];
@@ -2592,7 +2592,7 @@ function qrAdoptActive(d, accountId) {
   if (s) return s;
   const acc = d.accounts?.[accountId];
   const sh = acc?.agy?.shell || {};
-  if (!acc || !['manual_qr', 'manual_checking', 'unlocking'].includes(sh.state || '')) return null;
+  if (!acc || sh.refreshRequested || !['manual_qr', 'manual_checking', 'unlocking'].includes(sh.state || '')) return null;
   const owner = String(sh.scanOwner || '').slice(0, 64);
   s = {
     id: `qr${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
@@ -2616,16 +2616,40 @@ export async function qrSessionEnsure(acc) {
   });
 }
 
+// Keep the original claim until delivery finishes. Polling must not adopt a
+// phantom session while the old image is being replaced.
+export async function requestQrRefresh(accountId, {owner, sessionId, leaseMs, limit, expired = false}) {
+  return lock(async () => {
+    const d = db();
+    const sh = d.accounts?.[accountId]?.agy?.shell;
+    const s = qrSessionsArr(d).find(x => x.accountId === accountId && QR_ACTIVE.has(x.status));
+    if (sh?.state !== 'manual_qr' || !s || s.id !== sessionId || s.status !== 'claimed' ||
+        !owner || s.owner !== owner || Date.now() - s.claimedAt >= leaseMs) {
+      return {ok:false, error:'二维码或认领状态已变化，请刷新页面'};
+    }
+    if (sh.refreshRequested) return {ok:true, duplicate:true, startedAt:sh.refreshStartedAt};
+    if (Number(sh.refresh || 0) >= limit) return {ok:false, error:`已达换新上限 ${limit} 次`};
+    const startedAt = Date.now();
+    Object.assign(sh,{refreshRequested:true, refreshStartedAt:startedAt, checkedAt:startedAt, qrUrl:'', scanOwner:owner});
+    Object.assign(s,{refreshStartedAt:startedAt, expiredAtRefresh:expired, claimedAt:startedAt});
+    persist(d);
+    return {ok:true, startedAt};
+  });
+}
+
 export async function qrSessionOpen(acc, { refreshIdx = 0, owner = '' } = {}) {
   return lock(async () => {
     const d = db();
     const ss = qrSessionsArr(d);
     for (const s of ss) {
       if (s.accountId === acc.id && QR_ACTIVE.has(s.status)) {
-        s.status = 'expired';
-        s.verdict = 'expired';
+        s.status = s.refreshStartedAt && !s.expiredAtRefresh ? 'replaced' : 'expired';
+        s.verdict = s.status;
         s.resolvedAt = Date.now();
-        if (!s.detail) s.detail = '被新码顶替';
+        if (s.refreshStartedAt) {
+          s.via = 'manual';
+          s.detail = s.expiredAtRefresh ? '到期后换码' : '主动换码';
+        } else if (!s.detail) s.detail = '被新码顶替';
       }
     }
     /* 上轮判决继承：过了验证门又出新码 = Google 连环挑战（API 探测仍要验证），
@@ -2668,6 +2692,7 @@ export async function qrSessionClaim(accountId, owner, { leaseMs = 120_000 } = {
     if (s.owner && s.owner !== who && Date.now() - s.claimedAt < leaseMs) {
       return { ok: false, error: '该 QR 已被其他操作者认领', claimedBy: s.owner, claimAgoMs: Date.now() - s.claimedAt };
     }
+    if (s.owner !== who || !s.firstClaimedAt) s.firstClaimedAt = Date.now();
     s.owner = who;
     s.claimedAt = Date.now();
     if (s.status === 'pending') s.status = 'claimed'; // verifying 中续租不降状态
