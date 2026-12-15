@@ -29,6 +29,7 @@ async function simulate(id, origin, content, closeAt = Infinity) {
   const curCh = {isClosed:()=>closed || now >= closeAt, url:()=> 'about:blank', close:async()=>{closed=true;}};
   const ctx = {
     account, curCh, gatePage:{isClosed:()=>false}, refreshCount:0, QR_REFRESH_LIMIT:3,
+    smsTick:async()=>'',
     fs:{unlink(){}}, qrPath:'unused', logger:{step(){}}, keepAlive:true,
     getAccount:()=>account, addHistory:async (_,entry)=>records.push(entry),
     qrSessionVerifying:store.qrSessionVerifying, qrSessionResolve:store.qrSessionResolve,

@@ -105,6 +105,14 @@
     "cancelMinAgeMs": 120000,
     "fillNumberAttempts": 2
   },
+  "smsSend": {
+    "enabled": false,
+    "apiKey": "",
+    "baseUrl": "https://redeem.laoshirenvip.com/api/sms/v1",
+    "autoSend": true,
+    "pollMs": 3000,
+    "submitTimeoutMs": 120000
+  },
   "push": {
     "targets": {
       "matrixrouter": {

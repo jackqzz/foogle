@@ -25,7 +25,8 @@ const SECRET_PATHS = [
   ['auth', 'adminPassword'],
   ['adspower', 'apiKey'],
   ['roxy', 'apiKey'],
-  ['sms', 'apiKey']
+  ['sms', 'apiKey'],
+  ['smsSend', 'apiKey']
 ];
 
 /** 生成 GET /api/config 的对外视图：只把密钥叶子换成掩码，其余原样引用。 */

@@ -3066,6 +3066,19 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // 短信代发（laoshiren）余额：表单没填/掩码时用已存 key
+    if (method === 'POST' && p === '/api/smssend/balance') {
+      const body = await readBody(req).catch(() => ({}));
+      const { LaoshiSms } = await import('./google/laoshi-sms.js');
+      const cli = new LaoshiSms({
+        apiKey: unmaskField(body.apiKey) ?? config.smsSend?.apiKey ?? '',
+        baseUrl: String(body.baseUrl || '').trim() || config.smsSend?.baseUrl || undefined
+      });
+      const r = await cli.balance();
+      if (r.status !== 200) return sendJson(res, 200, { ok: false, error: r.body?.error_code || `HTTP ${r.status}`, detail: r.body?.error_message || '' });
+      return sendJson(res, 200, { ok: true, ...r.body });
+    }
+
     // 国家 / 服务目录：拉一次落盘缓存，?refresh=1 强制刷新
     // POST 版本用「表单里填的 key」去拉，避免用户还没保存就点刷新
     if (method === 'POST' && p === '/api/sms/countries') {

@@ -37,6 +37,12 @@ export type SettingsConfig = AutomationConfig & {
     maxNumbers?: number;
     autoCancelOnFail?: boolean;
   };
+  smsSend?: {
+    enabled?: boolean;
+    apiKey?: string;
+    baseUrl?: string;
+    autoSend?: boolean;
+  };
 };
 
 export type SettingsResponse = {
@@ -47,7 +53,7 @@ export type SettingsResponse = {
 export const configKey = ['config'];
 
 export function settingsFields(config: SettingsConfig) {
-  const { roxy, adspower, proxy, family, sms } = config;
+  const { roxy, adspower, proxy, family, sms, smsSend } = config;
   const { matrixrouter, bykey } = config.push?.targets ?? {};
   return {
     maxConcurrentInstances: String(config.maxConcurrentInstances ?? 3),
@@ -71,6 +77,10 @@ export function settingsFields(config: SettingsConfig) {
     smsTimeoutSeconds: String(Math.round((sms?.codeTimeoutMs || 90000) / 1000)),
     smsMaxNumbers: String(sms?.maxNumbers ?? 2),
     smsAutoCancel: sms?.autoCancelOnFail !== false,
+    smsSendEnabled: Boolean(smsSend?.enabled),
+    smsSendApiKey: smsSend?.apiKey ?? '',
+    smsSendBaseUrl: smsSend?.baseUrl ?? '',
+    smsSendAutoSend: smsSend?.autoSend !== false,
     matrixrouterEnabled: matrixrouter?.enabled !== false,
     matrixrouterBaseUrl: matrixrouter?.baseUrl ?? '',
     matrixrouterToken: matrixrouter?.token ?? '',
@@ -162,6 +172,12 @@ export function settingsPatch(baseline: SettingsFields, changes: Partial<Setting
       codeTimeoutMs: seconds === undefined ? undefined : Math.max(30, Number(seconds) || 90) * 1000,
       maxNumbers: maxNumbers === undefined ? undefined : Math.max(1, Number(maxNumbers) || 2),
       autoCancelOnFail: edit('smsAutoCancel'),
+    }),
+    smsSend: changedGroup({
+      enabled: edit('smsSendEnabled'),
+      apiKey: edit('smsSendApiKey')?.trim(),
+      baseUrl: edit('smsSendBaseUrl')?.trim(),
+      autoSend: edit('smsSendAutoSend'),
     }),
   }) ?? {};
 }
