@@ -446,8 +446,7 @@ function AntigravityPanel({ account, operations }: { account: Account; operation
       <Button disabled={busy || !hasToken || gcp?.state === 'unlocked' || isMarkedDead(account)}
         title={!hasToken ? '授权后可解锁 GCP' : gcp?.state === 'unlocked' ? 'GCP 已解锁' : undefined}
         onClick={() => void operations.queue(account.id, 'gcpunlock')}>解锁 GCP</Button>
-      <Button disabled={busy} onClick={() => void operations.queue(account.id, 'cloudcheck')}>云检测</Button>
-      <Button disabled={busy} onClick={() => void operations.queue(account.id, 'shellunlock')}>办理 Cloud Shell</Button>
+      {/* 云检测 / 办理 Cloud Shell 暂时隐藏（2026-12-15，需要时恢复 cloudcheck / shellunlock 按钮） */}
     </div>
     {agy?.detail && <p className="muted text-xs wrap-anywhere">{agy.detail}</p>}
     {gcp && <div className="grid gap-1">
