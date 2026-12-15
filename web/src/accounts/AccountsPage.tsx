@@ -192,7 +192,9 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
   const channels = useChannels();
   const channelNames = useMemo(() => new Map(channels.data?.channels.map(channel => [channel.id, channel.email])), [channels.data]);
   const index = useMemo(() => buildAccountIndex(snapshot.data), [snapshot.data]);
-  const canReadImporters = useSession().data?.caps?.usersRead === true;
+  const session = useSession();
+  const me = session.data?.user;
+  const canReadImporters = session.data?.caps?.usersRead === true;
   const users = useUsers(canReadImporters);
   const importerNames = useMemo(() => {
     if (!canReadImporters) return undefined;
@@ -203,9 +205,14 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
     return names;
   }, [canReadImporters, users.data, index]);
   const filter = useMemo(() => readAccountFilters(params), [params]);
+  /* 管理员归属软隔离：URL 未显式指定 importedBy 时默认圈到「自己名下」；
+     'all' = 显式看全部。super 无默认圈（缺席即全部）。 */
+  const importerParam = canReadImporters
+    ? (filter.importedBy || (me?.role === 'admin' ? me.id : 'all'))
+    : undefined;
   const rows = useMemo(() => visibleAccounts(index, kind, {
-    ...filter, importedBy: canReadImporters ? filter.importedBy : undefined, search, hideDead, hideNoSub,
-  }), [index, kind, canReadImporters, filter, search, hideDead, hideNoSub]);
+    ...filter, importedBy: importerParam, search, hideDead, hideNoSub,
+  }), [index, kind, importerParam, filter, search, hideDead, hideNoSub]);
   const importers = importerNames ? [...importerNames].sort(([, a], [, b]) => a.localeCompare(b)) : [];
   const picked = selectedRows(rows, selected);
   const pickedIds = picked.map(account => account.id);
@@ -367,10 +374,10 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
             {Object.entries(accountStatusFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
           {importerNames && <select className="field w-auto max-w-full" aria-label="导入人"
-            value={filter.importedBy || ''} onChange={event => setParam('importedBy', event.target.value)}>
-            <option value="">全部导入人</option><option value="none">系统自动建档</option>
-            {filter.importedBy && filter.importedBy !== 'none' && !importerNames.has(filter.importedBy)
-              && <option value={filter.importedBy}>{filter.importedBy}</option>}
+            value={importerParam || 'all'} onChange={event => setParam('importedBy', event.target.value || undefined)}>
+            <option value="all">全部导入人</option><option value="none">系统自动建档</option>
+            {importerParam && importerParam !== 'all' && importerParam !== 'none' && !importerNames.has(importerParam)
+              && <option value={importerParam}>{importerParam}</option>}
             {importers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>}
           <Button className="text-xs" aria-pressed={hideNoSub} onClick={() => setHideNoSub(!hideNoSub)}>隐藏无订阅／封禁母号</Button>

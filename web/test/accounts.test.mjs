@@ -63,13 +63,17 @@ test('a strict status filter cannot expose a related row with a different status
   assert.deepEqual(ids(visibleAccounts(index, 'masters', { ...preferred, status: 'pending' })), []);
 });
 
-test('the importer filter checks each account independently of its family', () => {
+test('the importer filter also counts children of an owned master as the importer\'s', () => {
   const indexed = buildAccountIndex({ tree: [
     { ...master, importedBy: 'operator-a', children: [{ ...activeChild, importedBy: 'operator-b' }, deadChild] }
   ] });
   const filter = readAccountFilters(new URLSearchParams('importedBy=operator-b'));
   assert.deepEqual(ids(visibleAccounts(indexed, 'masters', { ...preferred, ...filter })), []);
   assert.deepEqual(ids(visibleAccounts(indexed, 'children', { ...preferred, ...filter })), ['c1']);
+  /* operator-a 名下母号的子号（含无归属 deadChild）一并归 a——归属软隔离语义 */
+  const owned = readAccountFilters(new URLSearchParams('importedBy=operator-a'));
+  assert.deepEqual(ids(visibleAccounts(indexed, 'masters', { ...preferred, ...owned })), ['a1']);
+  assert.deepEqual(ids(visibleAccounts(indexed, 'children', { ...preferred, hideDead: false, ...owned })), ['c2', 'c1']);
   assert.deepEqual(ids(visibleAccounts(indexed, 'children', { ...preferred, hideDead: false, importedBy: 'none' })), ['c2']);
 });
 

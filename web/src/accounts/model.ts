@@ -312,7 +312,14 @@ export function visibleAccounts(index: AccountIndex, kind: AccountKind, filters:
     if (!isMasters && role && account.role !== role) return false
     if (parentId && account.parentId !== parentId) return false
     if (poolId && account.poolContainerId !== poolId) return false
-    if (importedBy && (importedBy === 'none' ? Boolean(account.importedBy) : account.importedBy !== importedBy)) return false
+    /* 归属软隔离（2026-12-14 用户裁决）：importedBy=X 命中「账号自标记=X」或
+       「其父母号标记=X」——我名下母号的子号天然归我，与谁代挂无关；'all'=不过滤 */
+    if (importedBy && importedBy !== 'all') {
+      const own = importedBy === 'none' ? !account.importedBy : account.importedBy === importedBy;
+      const viaParent = importedBy !== 'none' && account.parentId
+        && index.byId.get(account.parentId)?.importedBy === importedBy;
+      if (!own && !viaParent) return false;
+    }
     if (deadOnly && !isMarkedDead(account)) return false
 
     const parent = account.parentId ? index.byId.get(account.parentId) : undefined
