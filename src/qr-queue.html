@@ -45,24 +45,22 @@
     <div class="workspace-columns">
       <section aria-labelledby="queue-title">
         <div class="section-heading">
-          <h2 id="queue-title">待扫码队列</h2>
+          <h2 id="queue-title">扫码队列</h2>
           <span id="queue-count" class="count"></span>
         </div>
+        <nav id="queue-filters" aria-label="按当前状态筛选"></nav>
         <p id="queue-items-placeholder" class="panel empty" role="status"><span class="spinner" aria-hidden="true"></span> 正在加载队列…</p>
         <div id="queue-items" class="card-grid"></div>
       </section>
       <div class="side-panels">
-        <section class="panel" aria-labelledby="candidates-title">
+        <details class="panel candidate-list">
+          <summary>待解锁账号 <span id="candidates-count" class="count"></span></summary>
           <div class="panel-heading">
-            <div class="section-heading">
-              <h2 id="candidates-title">待解锁账号</h2>
-              <span id="candidates-count" class="count"></span>
-            </div>
             <button id="unlock-all" class="button button-secondary" type="button" hidden>全部解锁</button>
           </div>
           <p id="candidates-placeholder" class="empty" role="status">正在加载…</p>
           <ul id="candidates"></ul>
-        </section>
+        </details>
       </div>
     </div>
     <!-- QR_REPORT -->

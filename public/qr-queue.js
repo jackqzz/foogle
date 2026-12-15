@@ -6,18 +6,33 @@ const logoutButton = document.querySelector('#logout');
 const params = new URLSearchParams(location.search);
 const focus = params.get('focus') || location.hash.slice(1);
 const requestedChannel = params.get('cid')?.trim() || '';
+const singleId = location.pathname.match(/^\/qr\/([0-9a-f]+)$/)?.[1];
+const filters = document.querySelector('#queue-filters');
+const results = new Map();
+const expanded = new Set();
+let selected = 'all';
+let receivedAt = 0;
+const serverNow = () => queue?.serverTime ? queue.serverTime + Date.now() - receivedAt : Date.now();
+if (singleId) {
+  document.body.classList.add('single');
+  document.title = '扫码详情 · Foogle';
+  document.querySelector('h1').textContent = '扫码详情';
+  document.querySelector('.brand').href = withChannelScope('/qrs');
+  document.querySelector('#admin-console').hidden = true;
+}
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 
 const actions = {
   claim: { label: '认领并显示二维码', busy: '认领中…', style: 'primary', endpoint: 'qr-claim' },
   release: { label: '释放', busy: '释放中…', style: 'secondary', endpoint: 'qr-release' },
-  refresh: { label: '换一张', busy: '换新中…', style: 'secondary', endpoint: 'qr-refresh' },
+  refresh: { label: '刷新二维码', busy: '刷新中…', style: 'secondary', endpoint: 'qr-refresh' },
   done: { label: '已扫完', busy: '提交中…', style: 'success', endpoint: 'qr-resolve' },
   fail: { label: '终止', busy: '终止中…', style: 'danger', endpoint: 'qr-resolve' },
   unlock: { label: '解锁 GCP', busy: '提交中…', style: 'secondary', endpoint: 'gcpunlock' }
 };
 
 const candidateStatus = {
+  qr_error:'系统异常',
   qr_failed: 'QR 未完成', qr_unverified: '结果未核实', probe_failed: '复核失败', verify: '待验证', manual_qr: '扫码中',
   unlocking: '解锁中',
   manual_checking: '复核中', manual_confirmed: '已确认', bound_phone: '绑定原手机',
@@ -60,7 +75,9 @@ function setButton(button, { label, busy, disabled, glyph }) {
 }
 
 async function readJson(url, options) {
-  const response = await fetch(url, { cache: 'no-store', ...options });
+  const timeout = AbortSignal.timeout(12000);
+  const response = await fetch(url, { cache: 'no-store', ...options,
+    signal: options?.signal ? AbortSignal.any([options.signal,timeout]) : timeout });
   const data = await response.json().catch(() => null);
   if (response.status === 401 && data?.needLogin) {
     const next = location.pathname + location.search + location.hash;
@@ -77,6 +94,7 @@ function withChannelScope(path) {
 
 function sendAction(id, kind) {
   const body = kind === 'done' || kind === 'fail' ? { action: kind } : {};
+  if (['refresh','done','fail'].includes(kind)) body.sessionId = queue.items.find(a=>a.id===id)?.sessionId;
   return readJson(withChannelScope(`/api/accounts/${encodeURIComponent(id)}/${actions[kind].endpoint}`), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -98,9 +116,9 @@ function renderOperator() {
   scope.textContent = queue.viewAs ? `渠道视图：${channel.email}` : '本渠道视图';
   document.querySelector('#all-channels').hidden = !queue.viewAs;
   setNotice(document.querySelector('#scope-feedback'), requestedChannel && !queue.scope ? '渠道 ID 无效，当前显示全部渠道。' : '');
-  document.querySelector('#operator-count').textContent = `${count} 次扫码完成`;
-  today.hidden = !channel;
-  today.textContent = channel ? `今日扫码 ${channel.today} 次` : '';
+  document.querySelector('#operator-count').textContent = `我的累计通过 ${count} 次`;
+  today.hidden = queue.today == null;
+  today.textContent = `${channel?'':'全部渠道'}今日通过 ${queue.today} 次`;
   accounts.hidden = !channel;
   accounts.textContent = channel ? `归属账号 ${channel.accounts} 个` : '';
   document.querySelector('#admin-console').hidden = !['admin', 'super'].includes(user.role);
@@ -169,6 +187,57 @@ function stageMessage(stage, label, description, busy = false) {
   stage.append(message);
 }
 
+function phase(item, now = serverNow()) {
+  if (item.result) return item.result.status === 'confirmed' ? 'success' : 'issue';
+  if (item.state === 'unlocking') return 'unlocking';
+  if (['manual_checking','manual_confirmed'].includes(item.state)) return 'checking';
+  if (item.refreshRequested || !item.hasQr || !item.mtime) {
+    const age = now - (item.deliveryStartedAt || item.at || item.checkedAt || receivedAt);
+    if (age >= 120000) return 'timeout';
+    return item.retrying || age >= 60000 ? 'retry' : 'loading';
+  }
+  if (item.expired || now-item.mtime >= 300000) return 'expired';
+  return 'ready';
+}
+
+function clockText(item, state) {
+  if (state === 'loading' || state === 'retry') {
+    const age = serverNow() - (item.deliveryStartedAt || item.at || item.checkedAt || receivedAt);
+    const seconds = Math.floor((age-(state==='retry'?60000:0))/1000);
+    return `${state==='retry'?'重试 1/1':'已等待'} · ${Math.min(60, Math.max(0,seconds))} / 60 秒`;
+  }
+  const left = Math.max(0,Math.ceil((item.mtime+300000-serverNow())/1000));
+  return `剩余 ${String(Math.floor(left/60)).padStart(2,'0')}:${String(left%60).padStart(2,'0')}`;
+}
+
+function renderHistory(card, item) {
+  const sessions = (queue.sessions || []).filter(s=>s.accountId===item.id);
+  if (!sessions.length) return;
+  const panel = element('details','card-history');
+  panel.open = expanded.has(item.id);
+  panel.ontoggle = () => {
+    if (panel.isConnected) panel.open ? expanded.add(item.id) : expanded.delete(item.id);
+  };
+  const failures = sessions.filter(s=>['failed','rejected'].includes(s.status)).length;
+  const summary = element('summary','',`操作记录 · ${sessions.length} 张码`);
+  summary.append(element('span',failures?'failure':'muted',`失败 ${failures} 次`));
+  const list = element('ol');
+  for (const s of sessions) {
+    const events = [[s.createdAt,`生成第 ${Number(s.refreshIdx||0)+1} 张码`],
+      [s.firstClaimedAt || s.claimedAt,s.owner && `${s.owner} 认领`],
+      [s.refreshStartedAt,'请求换码'],[s.progressAt,'进入解锁'],[s.reviewAt,'开始复核'],
+      [s.resolvedAt,[qrSessionLabel[s.status],s.detail].filter(Boolean).join(' · ')]];
+    for (const [at,label] of events) {
+      if (!at || !label) continue;
+      const li = element('li');
+      li.append(element('time','',clock.format(at)),element('span','',label));
+      list.append(li);
+    }
+  }
+  panel.append(summary,list);
+  card.append(panel);
+}
+
 function renderCard(item) {
   const card = element('article', 'qr-card');
   card.id = `qr-${item.id}`;
@@ -179,31 +248,55 @@ function renderCard(item) {
   title.append(details);
   const header = element('header', 'card-title');
   const meta = element('div', 'card-meta');
-  const checking = item.state === 'manual_checking' || item.state === 'manual_confirmed';
-  const unlocking = item.state === 'unlocking';
-  const ready = Boolean(item.hasQr && item.mtime);
-  let status = item.claimedByMe ? '等待扫码' : '待认领';
-  if (unlocking) status = '解锁中';
-  else if (checking) status = '系统复核中';
-  else if (item.refreshRequested) status = '换新中';
-  else if (!ready) status = '生成中';
-  else if (item.claimed && !item.claimedByMe) status = '已被认领';
-  meta.append(element('span', 'badge badge-info', status), element('span', 'muted', `换新 ${item.refresh}/${item.refreshLimit}`));
+  const state=phase(item);
+  card.dataset.phase=state;
+  const ready = state==='ready';
+  const expired = state==='expired';
+  const waiting = ['retry','loading'].includes(state);
+  const status = {unlocking:'解锁中',checking:'复核中',expired:'已过期',loading:item.refreshRequested?'刷新中':'生成中',
+    retry:'重试中',timeout:'等待超时',issue:qrSessionLabel[item.result?.status] || '异常',success:'已通过',
+    ready:item.claimedByMe?'等待扫码':item.claimed?'已被认领':'待认领'}[state];
+  const tone = state==='success'?'success':state==='issue'||state==='timeout'?'danger':expired||state==='retry'?'warning':'info';
+  const round = item.result?.refreshIdx ?? item.refresh;
+  meta.append(element('span', `badge badge-${tone}`, status), element('span','muted',
+    item.state==='generating'?'':`第 ${Number(round||0)+1} 张码`));
   header.append(title, meta);
 
   const stage = element('div', 'qr-stage');
-  if (unlocking) {
-    stageMessage(stage, '正在解锁…', item.detail, true);
-  } else if (checking) {
-    stageMessage(stage, '正在复核扫码结果…', item.detail || '系统正在校验结果', true);
-  } else if (item.refreshRequested || !ready) {
-    stageMessage(stage, item.refreshRequested ? '正在换新二维码…' : '正在生成二维码…', '', true);
+  stage.setAttribute('aria-label', status);
+  if (item.result) {
+    const s=item.result;
+    const info=[s.owner, s.resolvedAt && clock.format(s.resolvedAt), s.resolvedAt>s.createdAt && `耗时 ${Math.round((s.resolvedAt-s.createdAt)/1000)} 秒`];
+    stageMessage(stage,state==='success'?'✓ 解锁成功':status,state==='success'?info.filter(Boolean).join(' · '):s.detail);
+    if(!singleId && state==='success') {
+      stage.firstElementChild.append(element('p','muted','5 秒后移入扫码记录'));
+    } else if(!singleId && state==='issue') {
+      const close=element('button','button button-secondary','收起结果');
+      close.onclick=()=>{results.delete(item.id);renderQueue();};
+      stage.append(close);
+    }
+  } else if (state==='timeout') {
+    stageMessage(stage,'等待超时','出码等待已结束，请刷新状态查看最终结果');
+  } else if (state==='unlocking') {
+    stageMessage(stage,'正在解锁访问权限','请保持验证页面打开',true);
+  } else if (state==='checking') {
+    stageMessage(stage,item.state==='manual_confirmed'?'正在核实最终结果':'已收到扫码信号','等待复核，请勿重复扫码',true);
+  } else if (waiting) {
+    stageMessage(stage,state==='retry'?'等待超时，正在重试读取':item.refreshRequested?'正在刷新二维码':'正在生成二维码',clockText(item,state),true);
+    stage.querySelector('p').classList.add('qr-clock');
+  } else if (expired && item.claimedByMe) {
+    const previous = document.getElementById(card.id)?.querySelector('img');
+    if (previous?.dataset.mtime === String(item.mtime)) stage.append(previous);
+    const overlay=element('div','expired-overlay');
+    overlay.append(element('strong','','已过期'),actionButton(item.id,'refresh',{disabled:item.refresh>=item.refreshLimit}));
+    stage.append(overlay);
   } else if (item.claimedByMe) {
     const params = new URLSearchParams({ t: item.mtime });
     const source = withChannelScope(`/api/accounts/${encodeURIComponent(item.id)}/qr.png?${params}`);
     const currentImage = document.getElementById(card.id)?.querySelector('img');
     const image = currentImage?.getAttribute('src') === source ? currentImage : element('img');
     image.alt = `${item.email || item.id} 的验证二维码`;
+    image.dataset.mtime = String(item.mtime);
     if (image.getAttribute('src') !== source) image.src = source;
     stage.append(image);
   } else if (item.claimed) {
@@ -213,41 +306,27 @@ function renderCard(item) {
   }
 
   card.append(header, stage);
-  if (item.state === 'manual_qr' && ready) {
-    const age = (queue?.serverTime || Date.now()) - item.mtime;
-    if (age > 300_000) card.append(element('p', 'badge badge-warning', '二维码已生成超过 5 分钟，扫不上时请换一张'));
+  if (ready) {
+    card.append(element('div','qr-clock',clockText(item,state)));
     if (/过期|未检测/.test(item.detail || '')) card.append(element('p', 'badge badge-warning', item.detail));
   }
-  if (item.unlockState && item.unlockState !== 'unlocked') {
-    const state = candidateStatus[item.unlockState] || item.unlockState;
-    card.append(element('p', 'muted', ['账号解锁态 ' + state, item.reqErr].filter(Boolean).join(' · ')));
-  }
-  if (item.claimedByMe && item.state === 'manual_qr') {
+  if (item.claimedByMe && item.state === 'manual_qr' && !item.result) {
     const footer = element('footer', 'card-footer');
     const link = qrLink(item.qrUrl);
     if (link && ready && !item.refreshRequested) footer.append(externalLink('verification-link', '打开验证链接 ↗', link));
     const controls = element('div', 'actions');
     controls.append(
-      actionButton(item.id, 'done', { disabled: item.refreshRequested || !ready }),
-      actionButton(item.id, 'refresh', { disabled: item.refresh >= item.refreshLimit, executing: item.refreshRequested }),
-      actionButton(item.id, 'fail'),
-      actionButton(item.id, 'release')
+      actionButton(item.id, 'done', { disabled: !ready }),
+      actionButton(item.id, 'refresh', { disabled: item.refresh >= item.refreshLimit || waiting || state==='timeout', executing: waiting })
     );
-    footer.append(controls);
+    const secondary = element('div','actions secondary-actions');
+    secondary.append(element('span','muted',`认领人 ${item.claimedBy || '我'}`),actionButton(item.id,'fail'));
+    if (!item.refreshRequested) secondary.append(actionButton(item.id,'release'));
+    footer.append(controls,secondary);
+    if (item.refresh>=item.refreshLimit) footer.append(element('p','muted','已达换码上限'));
     card.append(footer);
   }
-  const sessions = (queue?.sessions || []).filter(entry => entry.accountId === item.id).slice(0, 4);
-  if (sessions.length) {
-    const history = element('ul', 'card-history');
-    history.setAttribute('aria-label', '近期扫码记录');
-    for (const session of sessions) {
-      const time = session.resolvedAt || session.claimedAt || session.createdAt;
-      const text = ['第 ' + (Number(session.refreshIdx || 0) + 1) + ' 码', qrSessionLabel[session.status] || session.status,
-        session.owner, qrSessionSource[session.via] || session.via, session.detail, time && clock.format(time)];
-      history.append(element('li', '', text.filter(Boolean).join(' · ')));
-    }
-    card.append(history);
-  }
+  renderHistory(card,item);
   return card;
 }
 
@@ -257,7 +336,7 @@ function renderCandidate(account) {
   const state = account.shellState || account.unlock;
   details.append(element('h3', '', account.email || account.id));
   if (state) details.append(element('span', 'badge candidate-state', candidateStatus[state] || state));
-  if (account.probeError) details.append(element('p', 'muted', account.probeError));
+  if (account.detail) details.append(element('p', 'muted', account.detail));
   row.append(details, actionButton(account.id, 'unlock', { disabled: !account.authorized, executing: account.busy }));
   return row;
 }
@@ -273,17 +352,106 @@ function renderSection(id, list, render, emptyText) {
   document.getElementById(id).replaceChildren(fragment);
 }
 
+const categories = {all:'全部',ready:'待扫码',busy:'处理中',expired:'已过期',issue:'异常'};
+const category = state => ['loading','retry','unlocking','checking'].includes(state)?'busy':state==='timeout'?'issue':state;
+for (const key of Object.keys(categories)) {
+  const button=element('button','');
+  button.dataset.filter=key;
+  button.onclick=()=>{selected=key; filterCards();};
+  filters.append(button);
+}
+
+function filterCards() {
+  const counts={all:0};
+  for(const card of document.querySelectorAll('.qr-card')) {
+    const key=category(card.dataset.phase);
+    counts[key]=(counts[key]||0)+1;
+    counts.all++;
+    card.hidden=selected!=='all' && selected!==key && key!=='success';
+  }
+  for(const button of filters.children) {
+    const key=button.dataset.filter;
+    button.textContent=`${categories[key]} ${counts[key]||0}`;
+    button.setAttribute('aria-pressed',String(selected===key));
+  }
+  const placeholder=document.querySelector('#queue-items-placeholder');
+  if(queue && counts.all && !document.querySelector('.qr-card:not([hidden])')) {
+    placeholder.textContent='当前筛选下没有账号';
+    placeholder.hidden=false;
+  } else if(counts.all) placeholder.hidden=true;
+}
+
+function resultFor(item,sessions) {
+  const last=sessions.find(s=>s.accountId===item.id);
+  const fallback={qr_error:'system_error',qr_failed:'aborted',qr_unverified:'unverified',probe_failed:'failed',disabled:'failed'}[item.state];
+  if (last && ['confirmed','system_error','failed','unverified','aborted','rejected'].includes(last.status) &&
+      (!item.sessionId || item.sessionId===last.id) && (!fallback || (last.status!=='confirmed' && last.resolvedAt >= (item.checkedAt||0)-2000))) return last;
+  if (fallback) return {status:fallback,detail:item.detail,resolvedAt:item.checkedAt};
+  return null;
+}
+
+function acceptSnapshot(next) {
+  receivedAt=Date.now();
+  if(singleId) {
+    const {sessions=[],serverTime,...item}=next;
+    if(item.deliveryStartedAt && !item.refreshRequested && !['unlocking','manual_checking','manual_confirmed'].includes(item.state)) item.state='generating';
+    if(!['manual_qr','manual_checking','manual_confirmed','unlocking','generating'].includes(item.state)) {
+      item.result=resultFor(item,sessions) || {status:'unverified',detail:item.detail || '当前没有待扫码任务'};
+    }
+    queue={items:[item],sessions,serverTime,candidates:[]};
+    return;
+  }
+  const live=new Set(next.items.map(a=>a.id));
+  for(const [id,held] of results) {
+    if(live.has(id) || (held.result.id && !next.sessions.some(s=>s.id===held.result.id))) results.delete(id);
+  }
+  for(const old of queue?.items || []) {
+    if(live.has(old.id)) continue;
+    const candidate=next.candidates?.find(c=>c.id===old.id);
+    const result=resultFor({...old,state:candidate?.shellState,detail:candidate?.detail,checkedAt:candidate?.checkedAt},next.sessions);
+    if(!result || (old.deliveryStartedAt && result.resolvedAt<old.deliveryStartedAt)) continue;
+    const held={id:old.id,email:old.email,result};
+    results.set(old.id,held);
+    if(result.status==='confirmed') setTimeout(()=>{
+      if(results.get(old.id)===held) {results.delete(old.id);renderQueue();}
+    },5000);
+  }
+  queue=next;
+}
+
+function updateClocks() {
+  if(!queue) return;
+  for (const item of queue.items) {
+    const card=document.getElementById('qr-'+item.id);
+    if(!card) continue;
+    const state=phase(item);
+    if(card.dataset.phase!==state) {
+      card.replaceWith(renderCard(item));
+      syncActionButtons();
+      filterCards();
+      if(state==='retry'||state==='timeout') void loadQueue();
+      continue;
+    }
+    const label=card.querySelector('.qr-clock');
+    if(!label) continue;
+    label.textContent=clockText(item,state);
+    label.classList.toggle('soon',state==='ready' && item.mtime+300000-serverNow()<=60000);
+  }
+}
+
 function renderQueue() {
   const selection = document.activeElement?.dataset;
-  const items = queue?.items || [];
+  const items = [...(queue?.items || []),...results.values()];
   const candidates = queue?.candidates || [];
   document.querySelector('#last-updated').textContent = queue?.serverTime ? `更新于 ${clock.format(queue.serverTime)}` : '';
   document.querySelector('#queue-count').textContent = queue ? items.length : '';
   document.querySelector('#candidates-count').textContent = queue ? candidates.length : '';
   renderOperator();
   renderSection('queue-items', items, renderCard, '暂无待扫码的二维码');
+  filterCards();
+  updateClocks();
   renderSection('candidates', candidates, renderCandidate, '暂无待解锁账号');
-  renderQrReport(queue?.sessions || []);
+  if(!singleId) renderQrReport(queue?.sessions || []);
   syncActionButtons();
   if (selection?.action) {
     const next = [...document.querySelectorAll('button[data-action]')]
@@ -293,8 +461,8 @@ function renderQueue() {
 }
 
 function scheduleTransitionRefresh() {
-  const transitioning = queue?.items?.some(item =>
-    item.refreshRequested || ['manual_checking', 'manual_confirmed', 'unlocking'].includes(item.state) || !item.hasQr);
+  if(singleId && queue?.items[0]?.result) return;
+  const transitioning = queue?.items?.some(item => category(phase(item))==='busy');
   transitionDeadline = transitioning ? transitionDeadline || Date.now() + 120_000 : 0;
   const delay = !document.hidden && Date.now() < transitionDeadline ? 2500 : 15_000;
   pollTimer = setTimeout(() => {
@@ -311,9 +479,9 @@ async function loadQueue({ interactive = false, replace = false } = {}) {
   clearTimeout(pollTimer);
   if (interactive) setButton(refreshButton, { label: '刷新中…', busy: true });
   try {
-    const next = await readJson(withChannelScope('/api/qr-queue'), { signal: request.signal });
+    const next = await readJson(withChannelScope(singleId?`/api/accounts/${singleId}/qr-status`:'/api/qr-queue'), { signal: request.signal });
     if (reading !== request) return;
-    queue = next;
+    acceptSnapshot(next);
     setNotice(queueFeedback, '');
     renderQueue();
   } catch (error) {
@@ -323,7 +491,7 @@ async function loadQueue({ interactive = false, replace = false } = {}) {
   } finally {
     if (reading === request) {
       reading = null;
-      setButton(refreshButton, { label: '刷新队列', glyph: '↻' });
+      setButton(refreshButton, { label: singleId?'刷新状态':'刷新队列', glyph: '↻' });
       scheduleTransitionRefresh();
     }
   }
@@ -359,7 +527,7 @@ async function perform(kind, ids) {
 function renewClaims() {
   // 空闲时只续租当前身份认领的二维码。
   for (const item of queue?.items || []) {
-    if (item.claimedByMe && item.state === 'manual_qr' && !pending.has(item.id)) void sendAction(item.id, 'claim').catch(() => {});
+    if (item.claimedByMe && item.state === 'manual_qr' && !item.refreshRequested && !pending.has(item.id)) void sendAction(item.id, 'claim').catch(() => {});
   }
 }
 
@@ -400,3 +568,7 @@ refreshButton.addEventListener('click', () => void loadQueue({ interactive: true
 unlockAllButton.addEventListener('click', () => void perform('all', eligibleCandidates().map(account => account.id)));
 void loadQueue({ interactive: true });
 setInterval(renewClaims, 30_000);
+setInterval(updateClocks, 500);
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden) {updateClocks();void loadQueue();}
+});

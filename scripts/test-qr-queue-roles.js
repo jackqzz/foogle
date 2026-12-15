@@ -31,9 +31,23 @@ const VM = {
     ...extra
   })
 };
-const presentation=source.slice(source.indexOf('function qrPresentation('),source.indexOf('\n}\n',source.indexOf('function qrPresentation('))+2);
+const presentation=source.slice(source.indexOf('function qrSnapshot('),source.indexOf('\n}\n',source.indexOf('function qrPresentation('))+2);
 const run = (ctx) => runInNewContext(`(async () => {${VIEW_AS}\n${presentation}\n${source.slice(start, end)}})()`,
   {...ctx, runner:{qrDeliveryInfo:()=>null,...ctx.runner}});
+
+{
+  const at = Date.now()-3600000;
+  const a = {id:'stale',role:'child',email:'stale@example.test',agy:{refreshToken:true,shell:{state:'manual_confirmed',checkedAt:at,qrSessionId:'old'}}};
+  const session={id:'old',accountId:a.id,createdAt:at,status:'verifying',reviewAt:at};
+  const ctx=VM.vmBase({req:{user:{id:'viewer',role:'super'}},listAccounts:()=>[a],getAccount:()=>a,
+    qrSessionList:()=>[session],runner:{jobList:()=>[],qrQueueList:()=>[]}});
+  const data=await run(ctx);
+  assert.equal(data.sessions[0].status,'unverified');
+  assert.equal(data.candidates[0].shellState,'qr_unverified');
+  assert.equal(session.status,'verifying');
+  ctx.runner.jobList=()=>[{accountId:a.id,action:'gcpunlock',state:'running'}];
+  assert.equal((await run(ctx)).sessions[0].status,'verifying');
+}
 
 {
   const accounts = ['fresh','old','changing','initial'].map(id=>({id,role:'child',email:id+'@example.test',

@@ -2667,7 +2667,7 @@ export async function qrSessionOpen(acc, { refreshIdx = 0, owner = '' } = {}) {
       id: `qr${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
       accountId: acc.id, email: acc.email, refreshIdx: Number(refreshIdx) || 0,
       createdAt: Date.now(), status: who ? 'claimed' : 'pending',
-      owner: who, claimedAt: who ? Date.now() : 0, via: '', verdict: '',
+      owner: who, claimedAt: who ? Date.now() : 0, firstClaimedAt: who ? Date.now() : 0, via: '', verdict: '',
       detail: prevVerdict === 'confirmed' ? '上轮验证门已过、账号仍未解锁——Google 重新挑战，需再扫一轮' : '',
       resolvedAt: 0
     };

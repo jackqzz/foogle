@@ -473,6 +473,30 @@ function qrClaimLive(accountId) {
   return { owner: s.owner, at: s.claimedAt, sessionId:s.id };
 }
 
+// Read-only projection. A restart can leave an unfinished session on disk.
+function qrSnapshot(accounts) {
+  const busy = new Set(runner.jobList(Infinity).filter(j=>['queued','running'].includes(j.state) &&
+    ['gcpunlock','shellunlock'].includes(j.action)).map(j=>j.accountId));
+  const stale = new Map();
+  for (const a of accounts) {
+    const sh = a.agy?.shell;
+    if (!sh?.checkedAt || busy.has(a.id) || runner.qrDeliveryInfo(a.id)) continue;
+    if (!['manual_qr','manual_checking','manual_confirmed','unlocking'].includes(sh.state)) continue;
+    const checking = sh.state!=='manual_qr';
+    const ttl = checking || sh.refreshRequested ? 120000 : QR_REFRESH_INTERVAL_MS;
+    if (Date.now()-sh.checkedAt < ttl) continue;
+    stale.set(a.id,{state:checking?'qr_unverified':'qr_error', checkedAt:sh.checkedAt,
+      detail:'后台任务已结束，未取得最终结果',qrSessionId:sh.qrSessionId});
+  }
+  function session(s) {
+    const sh=stale.get(s.accountId);
+    if (!sh || (sh.qrSessionId && sh.qrSessionId!==s.id) || !['pending','claimed','verifying'].includes(s.status)) return s;
+    const status=sh.state==='qr_unverified'?'unverified':'system_error';
+    return {...s,status,verdict:status,detail:sh.detail};
+  }
+  return {busy,stale,session};
+}
+
 function qrPresentation(id, sh, mtime, claim, me) {
   const delivery = runner.qrDeliveryInfo(id);
   const waiting = Boolean(sh.refreshRequested || delivery);
@@ -1530,26 +1554,8 @@ const server = http.createServer(async (req, res) => {
       const qrFile = `${process.cwd()}/data/qr/${acc.id}.png`;
       let mtime = 0;
       try { mtime = fs.statSync(qrFile).mtimeMs; } catch { mtime = 0; }
-      let sh = acc.agy?.shell || {};
-      /* 兜底清旧态：服务重启后 runner 已不在跑，但 DB/截图仍停在 manual_qr/manual_checking；
-         页面若只按旧 mtime 转圈，会永远卡「换新中/复核中」。 */
-      if (['manual_qr', 'manual_checking', 'unlocking'].includes(sh.state)) {
-        const hasQrJob = runner.jobList(1000).some((j) =>
-          j.accountId === acc.id && ['queued', 'running'].includes(j.state) && ['gcpunlock', 'shellunlock'].includes(j.action)
-        );
-        const stale = !mtime || Date.now() - mtime > QR_REFRESH_INTERVAL_MS + 5000;
-        if (!hasQrJob && stale) {
-          const detail = '后台任务已结束，未取得最终结果';
-          const prev = acc.agy || {};
-          const checking = sh.state !== 'manual_qr';
-          await qrSessionResolve(acc.id,{result:checking?'unverified':'system_error',detail});
-          sh = { state: checking?'qr_unverified':'qr_error', detail, checkedAt: Date.now(), source: 'auto' };
-          await patchAccount(acc.id, { agy: { ...prev, shell: sh } });
-          await addHistory(acc.id, { action: 'shellunlock', ok: false, detail });
-          fs.unlink(qrFile, () => {});
-          mtime = 0;
-        }
-      }
+      const snapshot = qrSnapshot([acc]);
+      const sh = snapshot.stale.get(acc.id) || acc.agy?.shell || {};
       const reqProbe = acc.agy?.requestProbe || {};
       const actor = actingUser(req,url);
       const me = actor.id;
@@ -1567,7 +1573,7 @@ const server = http.createServer(async (req, res) => {
         ...qrPresentation(acc.id,sh,mtime,claim,me),
         mtime,
         sessions:qrSessionList(Infinity).filter(s => s.accountId === acc.id &&
-          (actor.role !== 'channel' || channelUserSessionVisible(s,acc,actor))).slice(0,40),
+          (actor.role !== 'channel' || channelUserSessionVisible(s,acc,actor))).slice(0,40).map(snapshot.session),
         claimed: Boolean(claim),
         claimedByMe: Boolean(claim && claim.owner === me),
         claimedBy: claim ? claim.owner : '',
@@ -1595,10 +1601,12 @@ const server = http.createServer(async (req, res) => {
       const me = channelUser ? channelUser.id : req.user.id;
       const accounts = listAccounts().filter(a => a.role !== 'master' && channelUserCanSeeAccount(a, channelUser));
       const visibleIds = new Set(accounts.map(a => a.id));
+      const snapshot = qrSnapshot(accounts);
+      const busyIds = snapshot.busy;
       const seen = new Set();
       const items = [];
       const pushItem = (accountId, at, email, sh) => {
-        if (!visibleIds.has(accountId) || seen.has(accountId)) return;
+        if (!visibleIds.has(accountId) || seen.has(accountId) || snapshot.stale.has(accountId)) return;
         seen.add(accountId);
         const qrFile = `${process.cwd()}/data/qr/${accountId}.png`;
         let mtime = 0;
@@ -1629,10 +1637,9 @@ const server = http.createServer(async (req, res) => {
           channelUserId: accRow?.channelUserId || ''
         });
       };
-      const qrJobs = runner.jobList(500).filter(job => ['gcpunlock', 'shellunlock'].includes(job.action));
-      const verifyingIds = new Set(qrJobs.filter(job => job.state === 'running').map(job => job.accountId));
       for (const e of runner.qrQueueList()) pushItem(e.accountId, e.at, e.email, e.shell);
       for (const a of accounts) {
+        if (snapshot.stale.has(a.id)) continue;
         const sh = a.agy?.shell || {};
         if (runner.qrDeliveryInfo(a.id) && !sh.refreshRequested && !['manual_checking','unlocking','manual_confirmed'].includes(sh.state)) {
           pushItem(a.id, runner.qrDeliveryInfo(a.id).startedAt, a.email, {state:'generating'});
@@ -1641,20 +1648,16 @@ const server = http.createServer(async (req, res) => {
              补一条让 claim/resolve 端点有账可认（幂等，有则不动） */
           if (!sh.refreshRequested && !qrSessionActive(a.id)) await qrSessionEnsure(a).catch(() => {});
           pushItem(a.id, sh.checkedAt || 0, a.email, sh);
-        } else if (sh.state === 'manual_confirmed' && verifyingIds.has(a.id)) {
+        } else if (sh.state === 'manual_confirmed' && busyIds.has(a.id)) {
           pushItem(a.id, sh.checkedAt || 0, a.email, sh);
         }
       }
       items.sort((a, b) => a.at - b.at);
       /* 待解锁候选：有 RT、未解锁、未死号、不在扫码队列的号——扫码台页面直接拉起。 */
-      const busyIds = new Set(
-        qrJobs.filter((j) => ['queued', 'running'].includes(j.state))
-          .map((j) => j.accountId)
-      );
       const candidates = [];
       for (const a of accounts) {
         const agy = a.agy || {};
-        const sh = agy.shell || {};
+        const sh = snapshot.stale.get(a.id) || agy.shell || {};
         /* 扫码队列候选（2026-12-11 用户裁决）：仅 已授权（有 RT）且未解锁 GCP 的号——
            未授权号先回控制台跑授权，队列页不显示。 */
         if (!agy.refreshToken) continue;
@@ -1694,7 +1697,7 @@ const server = http.createServer(async (req, res) => {
       }
       return sendJson(res, 200, {
         ok: true, items, serverTime: Date.now(), candidates,
-        stats, sessions: viewSessions, channel, today:channel?.today ?? channelScanDaily().total,
+        stats, sessions: viewSessions.map(snapshot.session), channel, today:channel?.today ?? channelScanDaily().total,
         /* 页面据此显示视图标识：scope = 当前收窄到的渠道 id（null = 全量）
            viewAs = 超管/管理员借 cid 代看（页面给「看全部渠道」入口） */
         scope: channelUser ? me : null,
@@ -1782,7 +1785,9 @@ const server = http.createServer(async (req, res) => {
       const prev = acc.agy || {};
       const sh0 = prev.shell || {};
       const claim = qrClaimLive(acc.id);
-      if (!claim || claim.owner !== actingUser(req,url).id || body.sessionId !== claim.sessionId) {
+      const actor = actingUser(req,url);
+      const consoleAction = actor.role !== 'channel' && !body.sessionId;
+      if (!consoleAction && (!claim || claim.owner !== actor.id || body.sessionId !== claim.sessionId)) {
         return sendJson(res,409,{ok:false,error:'认领或二维码已变化，请刷新页面'});
       }
       if (action === 'done' && sh0.state === 'manual_qr') {

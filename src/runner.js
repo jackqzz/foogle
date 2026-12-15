@@ -2474,7 +2474,7 @@ export class Runner {
         };
       }
       const retryState = retry?.state || 'unknown';
-      if (retryState === 'qr_unverified') return retry;
+      if (['qr_unverified','qr_error'].includes(retryState)) return retry;
       const detail = `复核探测 3 连败，重拉验证${retryState === 'qr_failed' ? '再弹 QR 仍未通过' : `未通过（${retryState}）`}：${retry?.detail || probeError}`;
       const prev = getAccount(account.id)?.agy || {};
       await patchAccount(account.id, {
@@ -2629,7 +2629,7 @@ export class Runner {
       /* 池容器并行（2026-12-10）：同池多号并发 shellunlock 各拿独立 gate tab——
          workPage 在窗口已开时会回落到共享 session.page，多号同导航互踩。 */
       const page = await delivery.guard(target.container
-        ? await session.context.newPage().catch(() => session.page)
+        ? session.context.newPage().catch(() => session.page)
         : this.workPage(session, !opened));
       gateTab = target.container && page !== session.page ? page : null;
       await delivery.guard(session.context.__mobileUaApply?.(page)?.catch?.(() => {}));
@@ -2712,7 +2712,7 @@ export class Runner {
           await this.markShellState(account, 'clean', 'Cloud Shell 无验证门（provisioning 后直入）');
           return { ok: true, state: 'clean', detail: drv.detail, keepOpen: keepAlive };
         }
-        return { ok: false, state: 'unknown', detail: drv.detail || 'provisioning 超时', keepOpen: keepAlive };
+        throw Object.assign(new Error('等待验证页超时'), {code:'QR_NO_IMAGE'});
       }
       const gatePages = drv.pages;
       const gateTls = drv.tls;
@@ -2722,21 +2722,15 @@ export class Runner {
          用户手动扫码完成验证，浏览器保持常开。 */
       logger.step('  Verify 已点，等挑战 tab…');
       const chPage = await delivery.guard(waitChallengeTab(session.context, { excludePages: gatePages, preTls: gateTls, timeoutMs: 30000 }));
-      if (!chPage) return { ok: false, state: 'unknown', detail: 'Verify 后未出现验证挑战页', keepOpen: keepAlive };
+      if (!chPage) throw Object.assign(new Error('验证页未出现'), {code:'QR_NO_IMAGE'});
       this.claimChallenge(session.context, chPage, account.id);
-      /* QR 保鲜循环：截图存证 + 每 ~3min 重走 verify 拿新 QR。
-         不刷新 QR 页（QR 绑定一次性挑战会话），最多换新 3 次；最后一次同样等满有效期。
-         人工在独立 /qr/:id 页确认后，状态转 manual_confirmed，由 gcpunlock 立刻复核探测。 */
+      // 出码后停止计时，仅接受操作员主动换码。
       const fs = await import('node:fs');
       const path = await import('node:path');
       const qrDir = path.join(process.cwd(), 'data', 'qr');
       fs.mkdirSync(qrDir, { recursive: true });
       const qrPath = path.join(qrDir, `${account.id}.png`);
-      /* 抠 QR 元素，不做整页截图（2026-12-11 白图事故）：挑战 tab 刚弹出时页面还在渲染，
-         整页截图抓到 984×905 纯白 PNG。先等 ≥80px 的 img/canvas 出现、优先取
-         BarcodeDetector 能解出 payload 的那张，然后直接「抠」：canvas→toDataURL /
-         img→data: 或页内 fetch 原图；拿不到原图就元素截图，最后才退回整页截图。
-         payload（g.co/verify 链接）顺带返回——手机打不开图时直接开链接等效扫码。 */
+      // 不将空白整页截图视为成功出码。
       const shot = async (pg) => {
         // Read into memory. A timed-out read must never publish a late file.
         const current = delivery;
@@ -3122,9 +3116,8 @@ export class Runner {
           if (e.code?.startsWith('QR_')) throw e;
           const msg = String(e.message || e);
           const closed = /Target page, context or browser has been closed|has been closed|Target closed/i.test(msg);
-          return finishFailed('qr_failed', closed
-            ? '浏览器或验证页面已被关闭，QR 流程结束'
-            : `QR 换新异常：${msg.slice(0, 120)}`);
+          if (closed) return finishFailed('qr_failed','浏览器或验证页面已关闭，扫码终止','scan_closed');
+          throw Object.assign(new Error('换码未完成'), {code:'QR_NO_IMAGE'});
         }
       }
 
@@ -3161,7 +3154,7 @@ export class Runner {
       await addHistory(account.id, { action: 'shellunlock', ok: st2 === 'clean', detail: `sms 通过 → 壳态 ${st2}` });
       return { ok: st2 === 'clean', state: st2, detail: st2 === 'clean' ? '解锁成功（SMS 验证通过）' : `SMS 已过但壳态=${st2}`, keepOpen: keepAlive };
     } catch (e) {
-      if (['QR_TIMEOUT','QR_NO_IMAGE','QR_CANCELLED'].includes(e.code)) {
+      if (['QR_TIMEOUT','QR_NO_IMAGE','QR_CANCELLED'].includes(e.code) || !delivery.finished) {
         const cancelled = e.code === 'QR_CANCELLED';
         const detail = cancelled ? '出码已终止' : e.code === 'QR_TIMEOUT' ? '等待二维码超过 120 秒，任务已终止' : '未取得二维码图片，任务已终止';
         const state = cancelled ? 'qr_failed' : 'qr_error';
@@ -3178,18 +3171,16 @@ export class Runner {
       delivery.finish();
       if (this.qrDeliveries.get(account.id) === delivery) this.qrDeliveries.delete(account.id);
       if (session) {
-      const { disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
-      await disarmMobileUaRoute(session.context).catch(() => {});
-      // 池容器并行用的独立 gate tab：收尾关掉防 tab 堆积（共享 session.page 不关）
-      if (gateTab && !gateTab.isClosed()) await gateTab.close().catch(() => {});
-      /* 挑战 tab 兜底（2026-12-14）：异常路径会跳过 closeChallenge——按归属表
-         关掉本号持有的一切挑战页，再清扫无主陈旧页，窗口不留孤儿 tab。 */
-      for (const [p, aid] of [...this.qrChallengeTabs]) {
-        if (aid !== account.id) continue;
-        this.qrChallengeTabs.delete(p);
-        if (!p.isClosed()) await p.close().catch(() => {});
-      }
-      await this.sweepStaleChallengeTabs(session.context, { keep: [session.page] });
+        const { disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
+        await disarmMobileUaRoute(session.context).catch(() => {});
+        // 仅关闭本任务的独立页，保留共享窗口和人工核对页。
+        if (gateTab && !gateTab.isClosed()) await gateTab.close().catch(() => {});
+        for (const [p, aid] of [...this.qrChallengeTabs]) {
+          if (aid !== account.id) continue;
+          this.qrChallengeTabs.delete(p);
+          if (!p.isClosed()) await p.close().catch(() => {});
+        }
+        await this.sweepStaleChallengeTabs(session.context, { keep: [session.page] });
       }
       // 保持浏览器与子号容器常开供连续操作，仅响应显式关闭 / 全部停止
     }

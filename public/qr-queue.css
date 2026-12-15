@@ -81,7 +81,7 @@ button { font: inherit; cursor: pointer; }
 .notice { margin-top: 12px; padding: 9px 12px; border-radius: 7px; background: var(--accent-soft); color: var(--accent-ink); overflow-wrap: anywhere; }
 .notice-error { background: var(--danger-soft); color: var(--danger); }
 .notice-success { background: var(--success-soft); color: var(--success); }
-.workspace-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 340px); align-items: start; gap: 22px; margin-top: 24px; }
+.workspace-columns { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 22px; margin-top: 24px; }
 .side-panels { display: grid; gap: 15px; min-width: 0; }
 .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 275px), 1fr)); align-items: start; gap: 12px; }
 .workspace-columns > section > .section-heading { margin: 0 0 10px; }
@@ -110,8 +110,35 @@ button { font: inherit; cursor: pointer; }
 .list-row h3 { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .list-row .muted { overflow-wrap: anywhere; }
 .candidate-state { margin-top: 4px; }
-.card-history { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
-.card-history li { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#queue-filters {display:flex;gap:5px;flex-wrap:wrap;margin:0 0 14px}
+#queue-filters button {font-size:13px;color:var(--muted);border:0;background:transparent;border-radius:6px;padding:7px 10px;font-variant-numeric:tabular-nums}
+#queue-filters button[aria-pressed=true] {font-weight:650;background:var(--accent-soft);color:var(--accent-ink)}
+.qr-stage {position:relative;overflow:hidden;min-height:244px;overflow-wrap:anywhere;font-weight:600}
+.qr-stage .muted {margin-top:7px;font-weight:400}
+.qr-clock {font-variant-numeric:tabular-nums;text-align:center;font-size:13px;color:var(--muted)}
+.qr-clock.soon {color:var(--warning);font-weight:650}
+.qr-card[data-phase=expired] .qr-stage:has(.expired-overlay) {background:repeating-conic-gradient(#b5bbc9 0 25%,#fff 0 50%) 0 0 / 19px 19px}
+.qr-card[data-phase=expired] img {filter:blur(7px);pointer-events:none;user-select:none}
+.expired-overlay {position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;backdrop-filter:blur(3px);background:#13223eba;color:white;font-size:21px}
+.expired-overlay .button {background:#fff;color:#1945a8;min-height:42px;min-width:126px}
+.qr-card[data-phase=success] .qr-stage {background:var(--success-soft);color:var(--success);font-size:19px}
+.qr-card[data-phase=issue] .qr-stage {background:var(--warning-soft);color:var(--warning);align-content:center;gap:14px}
+.card-footer .actions:not(.secondary-actions) .button {flex:1;min-height:38px}
+.secondary-actions .muted {margin-right:auto;overflow-wrap:anywhere;flex:1}
+.secondary-actions .button {background:none;border:0;padding:3px 5px;min-height:30px;font-weight:500}
+.secondary-actions [data-action=fail],.failure {color:var(--danger)}
+.card-history {font-size:12px;color:var(--muted);border-top:1px solid var(--line)}
+.card-history summary,.candidate-list summary {cursor:pointer;padding-top:10px;font-weight:600}
+.card-history summary span {float:right;font-weight:400}
+.card-history ol {padding:0;margin:8px 0 0;max-height:220px;overflow:auto;list-style:none}
+.card-history li {display:grid;grid-template-columns:auto 1fr;gap:10px;line-height:1.6;padding:3px 0;overflow-wrap:anywhere}
+.card-history time {font-variant-numeric:tabular-nums}
+.candidate-list summary {padding:13px 15px}
+.candidate-list .panel-heading {padding-top:0}
+.single :is(.operator-panel,.side-panels,#queue-filters,#done,.workspace-columns .section-heading,.qr-import) {display:none}
+.single .workspace {max-width:620px}
+.single .qr-stage img {width:min(100%,390px)}
+.single .qr-stage {min-height:min(414px,76vw)}
 .qr-import { margin-top: 12px; padding: 12px; }
 .qr-import summary { cursor: pointer; }
 .qr-import form { display: grid; justify-items: start; gap: 8px; margin-top: 10px; }

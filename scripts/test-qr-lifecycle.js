@@ -69,3 +69,31 @@ test('stopping or completing cancels timers, retry re-reads the same output once
   assert.equal(reads,2);
   assert.doesNotThrow(()=>wait.check());
 });
+
+test('a stalled first image read cannot replace the retry image',async t=>{
+  const {QrDelivery}=await import('../src/qr-delivery.js');
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const delivery=new QrDelivery();
+  let reads=0,late;
+  const image=delivery.receive(()=>++reads===1?new Promise(resolve=>{late=resolve;}):'second');
+  t.mock.timers.tick(60000);
+  assert.equal(await image,'second');
+  delivery.finish();
+  late('first');
+  assert.equal(await image,'second');
+  assert.equal(reads,2);
+});
+
+test('initial delivery deadline releases the runner even when setup is blocked',async t=>{
+  const {Runner}=await import('../src/runner.js');
+  const runner=new Runner();
+  runner.ensureSession=()=>new Promise(()=>{});
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const result=runner.doShellUnlock(account);
+  t.mock.timers.tick(60000);
+  assert.equal(runner.qrDeliveryInfo(account.id).retrying,true);
+  t.mock.timers.tick(60000);
+  assert.equal((await result).state,'qr_error');
+  assert.equal(runner.qrDeliveryInfo(account.id),null);
+  assert.equal(store.getAccount(account.id).agy.shell.state,'qr_error');
+});

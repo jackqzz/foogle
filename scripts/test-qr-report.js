@@ -68,7 +68,7 @@ try {
   assert.equal(await noPass.count(), 1, 'allow filtering accounts with no successful scan and no active session');
   await noPass.click();
   assert.equal(await page.locator('#done details:visible').count(), 1);
-  await page.getByRole('button', { name: /全部/ }).click();
+  await page.locator('#done').getByRole('button', { name: /全部/ }).click();
   assert.equal(await page.locator('#done img').count(), 0);
   for (const width of [1280, 901, 390, 320]) {
     await page.setViewportSize({width, height:900});
@@ -87,6 +87,10 @@ try {
   await updateSessions([{ ...sessions[0], status: 'verifying', progressAt: Date.now() }]);
   await page.getByRole('button',{name:/进行中/}).click();
   assert.equal(await rows.locator('summary .qr-state').textContent(),'解锁中');
+  await updateSessions([{...sessions[0],status:'system_error'}, {...sessions[0],id:'swap',status:'replaced',resolvedAt:base}]);
+  await page.locator('#done nav').getByText(/系统异常/).click();
+  assert.equal(await rows.locator('summary .qr-state').innerText(),'系统异常');
+  assert.equal(await rows.locator('summary .qr-failures').innerText(),'0');
   await updateSessions([]);
   assert.equal(await rows.count(), 0);
   assert.deepEqual(errors, []);
