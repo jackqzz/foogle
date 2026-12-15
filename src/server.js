@@ -50,7 +50,7 @@ import {
 import { fingerprintFor, fingerprintSummary, chromeMajor } from './fingerprint.js';
 import { parseProxy, checkProxy, checkProxyGeo, maskProxy } from './proxy.js';
 import { describe as describeTotp, secretFromUri } from './totp.js';
-import { sameGoogleAccount } from './util/gmail.js';
+import { sameGoogleAccount, canonGoogleEmail } from './util/gmail.js';
 import { isWebConsolePage, serveWebConsole, webConsoleRedirect } from './web-console.js';
 import {
   liveSessions,
@@ -3505,14 +3505,27 @@ async function autoAssignSweep() {
         logger.dim(`自动拉子号：母号 ${m.email} 成员同步失败（${String(sync.detail || '').slice(0, 60)}），本轮跳过`);
         continue;
       }
-      const free = 5 - (sync.memberCount || 0) - (sync.invitations || []).length;
-      if (free < 1) { skipped++; continue; } // 席位=成员+待处理邀请，邀请本身占位
-      // 3) 挑子号：活的（存量判定不重查）+ 不在本母号家庭 + 未挂到别的活母号 + 已过 GCP 解锁
+      /* 席位占用（2026-12-15 用户裁决）：Google 侧成员+待处理邀请之外，
+         本母号名下「存活的」已归属子号（parentId=m.id 且非死号）同样占席——
+         拉进来活着就占坑，入组没成/额度空不空都不影响。否则「拉进但接受链断掉
+         的子号不占 Google 席位 → 每轮 free≥1 → 同一批反复重拉重邀」。卡住的
+         子号不再自动补位/重邀，由人工处置（标死即释放席位并走自动清理）。 */
+      const seatKeys = new Set(
+        [...(sync.members || []), ...(sync.invitations || [])]
+          .map((r) => canonGoogleEmail(r.email || '')).filter(Boolean)
+      );
+      for (const c of listAccounts({})) {
+        if (c.role === 'master' || c.parentId !== m.id || deadReasonOf(c)) continue;
+        seatKeys.add(canonGoogleEmail(c.email));
+      }
+      const free = 5 - seatKeys.size;
+      if (free < 1) { skipped++; continue; }
+      // 3) 挑子号：活的（存量判定不重查）+ 未进任何家庭 + 无归属（任何活母号名下都不再重拉）+ 已过 GCP 解锁
       const memberEmails = (sync.members || []).map((r) => String(r.email || '').toLowerCase()).filter(Boolean);
       const candidates = listAccounts({}).filter((c) => {
         if (c.role === 'master' || deadReasonOf(c)) return false;
         if (c.inviteState === 'joined') return false; // 已进家庭（任何母号）不拉
-        if (c.parentId && c.parentId !== m.id && getAccount(c.parentId)) return false; // 挂别的活母号=有主，不抢
+        if (c.parentId && getAccount(c.parentId)) return false; // 有活母号归属=已占席，不重拉（含本母号的卡链子号）
         if (memberEmails.some((em) => sameGoogleAccount(em, c.email))) return false;
         return agyUnlockedOf(c); // 与拉子号弹窗同闸
       });
