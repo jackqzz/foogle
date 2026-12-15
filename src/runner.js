@@ -521,10 +521,18 @@ export class Runner {
     context.on('page', (p) => { try { context.__qrBirth.set(p, Date.now()); } catch { /* 忽略 */ } });
   }
   claimChallenge(context, page, accountId) {
-    if (!page) return;
+    if (!page || page.isClosed() || !accountId || this.qrChallengeTabs.has(page)) {
+      throw Object.assign(new Error('验证页已关闭或已有归属，已停止读取'), {code:'QR_TAB_CONFLICT'});
+    }
     this.trackChallengeBirths(context);
-    this.qrChallengeTabs.set(page, accountId || '');
+    this.qrChallengeTabs.set(page, accountId);
     page.once('close', () => this.qrChallengeTabs.delete(page));
+  }
+  async closeOwnedChallenge(page, accountId) {
+    if (!accountId || this.qrChallengeTabs.get(page) !== accountId) return;
+    if (!page.isClosed()) await page.close().catch(() => {});
+    // 关页失败仍保留归属，避免被其他任务接管。
+    if (page.isClosed()) this.qrChallengeTabs.delete(page);
   }
   async sweepStaleChallengeTabs(context, { keep = [], preExisting = null, openers = null } = {}) {
     try {
@@ -554,7 +562,9 @@ export class Runner {
       /* 二次确认：并发 job 可能刚点 Verify 开出 tab 尚未认领——等一拍再判 */
       await sleep(1800);
       const stale = await hit();
-      for (const p of stale) await p.close().catch(() => {});
+      for (const p of stale) {
+        if (!this.qrChallengeTabs.has(p)) await p.close().catch(() => {});
+      }
       if (stale.length) logger.dim(`  清扫遗留 QR 挑战 tab ×${stale.length}`);
     } catch { /* 清扫失败不阻塞主流程 */ }
   }
@@ -2601,13 +2611,12 @@ export class Runner {
     let delivery = beginDelivery();
     let session, opened;
     const keepAlive = true;
-    let gateTab = null;
+    let gateTab = null, target;
     try {
       ({session, opened} = await delivery.guard(this.ensureSession(account, 'shellunlock')));
-      /* 进场清扫（2026-12-14 tab 治理）：上次跑挂/重启遗留的 QR 挑战 tab 全是死页，
-         留着只会让窗口越攒越多——无主且过宽限期的一律关掉。 */
-      await delivery.guard(this.sweepStaleChallengeTabs(session.context, { keep: [session.page] }));
-      const target = this.resolveSessionTarget(account);
+      target = this.resolveSessionTarget(account);
+      // 共享窗口中不能凭页面年龄判断归属，只允许独立窗口清理旧页。
+      if (!target.container) await delivery.guard(this.sweepStaleChallengeTabs(session.context, { keep: [session.page] }));
       let url = 'https://shell.cloud.google.com/?hl=en';
       if (target.container) {
         // scanless 槽位取证（废扫描）
@@ -2629,7 +2638,7 @@ export class Runner {
       /* 池容器并行（2026-12-10）：同池多号并发 shellunlock 各拿独立 gate tab——
          workPage 在窗口已开时会回落到共享 session.page，多号同导航互踩。 */
       const page = await delivery.guard(target.container
-        ? session.context.newPage().catch(() => session.page)
+        ? session.context.newPage()
         : this.workPage(session, !opened));
       gateTab = target.container && page !== session.page ? page : null;
       await delivery.guard(session.context.__mobileUaApply?.(page)?.catch?.(() => {}));
@@ -2721,7 +2730,7 @@ export class Runner {
          consent SPA 化后 rid 无公开提取面，自动化追不上。QR 页出现即停手，
          用户手动扫码完成验证，浏览器保持常开。 */
       logger.step('  Verify 已点，等挑战 tab…');
-      const chPage = await delivery.guard(waitChallengeTab(session.context, { excludePages: gatePages, preTls: gateTls, timeoutMs: 30000 }));
+      const chPage = await delivery.guard(waitChallengeTab(session.context, { excludePages: gatePages, preTls: gateTls, gate:gateTab, timeoutMs: 30000 }));
       if (!chPage) throw Object.assign(new Error('验证页未出现'), {code:'QR_NO_IMAGE'});
       this.claimChallenge(session.context, chPage, account.id);
       // 出码后停止计时，仅接受操作员主动换码。
@@ -2806,18 +2815,15 @@ export class Runner {
       let curCh = chPage;
       let refreshCount = 0;
       const setManualQr = async (detail, extra = {}) => {
-        /* markShellState 重建 shell 对象会丢 scanOwner——扫码归属是认领者写进库里的，
-           换新 QR 不能把它冲掉（复核通过时靠它记 qrStats）。 */
-        const prevSh = getAccount(account.id)?.agy?.shell || {};
+        // 新会话在库锁内读取有效认领，不能沿用换码前的旧归属。
         await this.markShellState(account, 'manual_qr', detail, 'auto', {
           refresh: refreshCount,
           refreshLimit: QR_REFRESH_LIMIT,
-          ...(prevSh.scanOwner ? { scanOwner: prevSh.scanOwner } : {}),
           ...extra
         }).catch(() => {});
         // 产码即开新扫码会话（ScanSession）+ 入队：扫码台页面据 /api/qr-queue 消费。
         // 认领人随码继承——确认无效回炉/换新后操作员不用重新认领（2026-12-14 v2）。
-        await qrSessionOpen(account, { refreshIdx: refreshCount, owner: prevSh.scanOwner }).catch(() => {});
+        await qrSessionOpen(account, {refreshIdx:refreshCount});
         this.qrPush(account.id);
         /* 人工等待不占并发槽：manual_qr 是等人扫码的空等态（可挂数小时），
            进此态即释放并发配额——busy/容器锁保留（会话占用未解除，同账号
@@ -2826,8 +2832,7 @@ export class Runner {
         this.releaseSlot(account.id);
       };
       const closeChallenge = async () => {
-        if (curCh && !curCh.isClosed()) await curCh.close().catch(() => {});
-        if (curCh) this.qrChallengeTabs.delete(curCh);
+        await this.closeOwnedChallenge(curCh, account.id);
       };
       const finishClean = async (detail) => {
         logger.step(`  [${account.email}] ${detail}`);
@@ -2853,7 +2858,7 @@ export class Runner {
          ③ 重走 provisioning→Verify→挑战页完整流程。终态直出 clean/disabled。 */
       const regenQr = async (reason) => {
         await delivery.guard(closeChallenge());
-        await delivery.guard(this.sweepStaleChallengeTabs(session.context, { keep: [session.page, gatePage] }));
+        if (!target.container) await delivery.guard(this.sweepStaleChallengeTabs(session.context, { keep: [session.page, gatePage] }));
         await delivery.guard(gatePage.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {}));
         const drv = await delivery.guard(driveGateToVerify(gatePage));
         if (!drv.go) {
@@ -2861,7 +2866,7 @@ export class Runner {
           if (drv.state === 'disabled') return { ok: false, state: 'disabled', error: 'Google 云服务 TOS 禁用' };
           return { ok: false, error: `重拉未出 Verify 门：${drv.detail || drv.state}` };
         }
-        const fresh = await delivery.guard(waitChallengeTab(session.context, { excludePages: drv.pages, preTls: drv.tls, timeoutMs: 20000 }));
+        const fresh = await delivery.guard(waitChallengeTab(session.context, { excludePages: drv.pages, preTls: drv.tls, gate:gateTab, timeoutMs: 20000 }));
         if (!fresh) return { ok: false, error: '未拿到新的验证挑战页' };
         curCh = fresh;
         this.claimChallenge(session.context, fresh, account.id);
@@ -2874,9 +2879,9 @@ export class Runner {
         for (const p of session.context.pages()) {
           if (p === curCh || p === gatePage || p.isClosed() || drv.pages.has(p)) continue;
           const op = await p.opener().catch(() => null);
-          if (op === gatePage || op === curCh) await p.close().catch(() => {});
+          if ((op === gatePage || op === curCh) && !this.qrChallengeTabs.has(p)) await p.close().catch(() => {});
         }
-        await this.sweepStaleChallengeTabs(session.context, { keep: [session.page, gatePage, curCh] });
+        if (!target.container) await this.sweepStaleChallengeTabs(session.context, { keep: [session.page, gatePage, curCh] });
         /* 重拉途中被外部终止（操作员「终止」/stale 清扫已改终态）→ 别用 manual_qr
            复活它，刚拉的新挑战页一起收掉退出 */
         const curSt = getAccount(account.id)?.agy?.shell?.state || '';
@@ -2949,7 +2954,7 @@ export class Runner {
           const result = await qrSessionResolve(account.id, { sessionId: pending.id, result: 'unverified', detail, via });
           if (!result) return 'aborted';
           // 交给用户核对，保留其页面。claimChallenge 的 close 监听负责释放记录。
-          if (curCh && !curCh.isClosed()) this.qrChallengeTabs.set(curCh, null);
+          if (curCh && !curCh.isClosed() && this.qrChallengeTabs.get(curCh) === account.id) this.qrChallengeTabs.set(curCh, null);
           await this.markShellState(account, 'qr_unverified', detail, 'auto', { qrSessionId: pending.id });
           await addHistory(account.id, { action: 'shellunlock', state:'qr_unverified', ok:false, detail });
           fs.unlink(qrPath, () => {});
@@ -3050,7 +3055,7 @@ export class Runner {
       for (const p of session.context.pages()) {
         if (p === chPage || p.isClosed() || gatePages.has(p)) continue;
         const op = await p.opener().catch(() => null);
-        if (op === page || op === chPage) await p.close().catch(() => {});
+        if ((op === page || op === chPage) && !this.qrChallengeTabs.has(p)) await p.close().catch(() => {});
       }
       logger.warn(`  [${account.email}] QR 已抠取，独立页 /qr/${account.id} 可扫；无自动换新，码失效手动「换一张」（上限 ${QR_REFRESH_LIMIT} 次）${firstQr.qrUrl ? '（payload 已存）' : ''}`);
       /* 未决确认捎带：兜底 gcpunlock 重拉 QR 时，操作员可能已点过「已扫完」
@@ -3156,7 +3161,7 @@ export class Runner {
     } catch (e) {
       if (['QR_TIMEOUT','QR_NO_IMAGE','QR_CANCELLED'].includes(e.code) || !delivery.finished) {
         const cancelled = e.code === 'QR_CANCELLED';
-        const detail = cancelled ? '出码已终止' : e.code === 'QR_TIMEOUT' ? '等待二维码超过 120 秒，任务已终止' : '未取得二维码图片，任务已终止';
+        const detail = cancelled ? '出码已终止' : e.code === 'QR_TAB_CONFLICT' ? e.message : e.code === 'QR_TIMEOUT' ? '等待二维码超过 120 秒，任务已终止' : '未取得二维码图片，任务已终止';
         const state = cancelled ? 'qr_failed' : 'qr_error';
         const sh = getAccount(account.id)?.agy?.shell;
         if (!['unlocking','manual_checking'].includes(sh?.state)) {
@@ -3174,13 +3179,12 @@ export class Runner {
         const { disarmMobileUaRoute } = await import('./google/qr-downgrade.js');
         await disarmMobileUaRoute(session.context).catch(() => {});
         // 仅关闭本任务的独立页，保留共享窗口和人工核对页。
-        if (gateTab && !gateTab.isClosed()) await gateTab.close().catch(() => {});
+        if (gateTab && !gateTab.isClosed() && !this.qrChallengeTabs.has(gateTab)) await gateTab.close().catch(() => {});
         for (const [p, aid] of [...this.qrChallengeTabs]) {
           if (aid !== account.id) continue;
-          this.qrChallengeTabs.delete(p);
-          if (!p.isClosed()) await p.close().catch(() => {});
+          await this.closeOwnedChallenge(p, account.id);
         }
-        await this.sweepStaleChallengeTabs(session.context, { keep: [session.page] });
+        if (target && !target.container) await this.sweepStaleChallengeTabs(session.context, { keep: [session.page] });
       }
       // 保持浏览器与子号容器常开供连续操作，仅响应显式关闭 / 全部停止
     }

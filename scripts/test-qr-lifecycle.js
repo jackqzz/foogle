@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,6 +9,45 @@ const account = {id:'abc', role:'child', email:'abc@example.test', agy:{ shell:{
 process.env.GUGUGAGA_DB = join(mkdtempSync(join(tmpdir(),'qr-lifecycle-')), 'db.json');
 writeFileSync(process.env.GUGUGAGA_DB,JSON.stringify({version:2,seq:1,accounts:{abc:account},proxies:{},poolContainers:{}}));
 const store = await import('../src/store.js');
+
+function tab(parent) {
+  const page = new EventEmitter();
+  page.opener = async () => parent;
+  page.url = () => 'https://offline.test/challenge/iap';
+  page.isClosed = () => !!page.closed;
+  page.close = async () => { page.closed = true; page.emit('close'); };
+  return page;
+}
+
+test('an active tab cannot be reassigned to a second account', async () => {
+  const {Runner}=await import('../src/runner.js');
+  const runner=new Runner(), context=new EventEmitter(), page=tab();
+  runner.claimChallenge(context,page,'a');
+  assert.throws(()=>runner.claimChallenge(context,page,'b'),{code:'QR_TAB_CONFLICT'});
+  assert.equal(runner.qrChallengeTabs.get(page),'a');
+  runner.qrChallengeTabs.set(page,null);
+  assert.throws(()=>runner.claimChallenge(context,page,'b'),{code:'QR_TAB_CONFLICT'});
+});
+
+test('concurrent jobs in one window cannot read or close each other’s tab', async () => {
+  const {Runner}=await import('../src/runner.js');
+  const {waitChallengeTab}=await import('../src/container-workbench.js');
+  const runner=new Runner(), context=new EventEmitter();
+  const a=tab(), b=tab(), pageA=tab(a), pageB=tab(tab(b));
+  const unknown=tab();
+  context.pages=()=>[unknown,pageA,pageB];
+  const read=gate=>waitChallengeTab(context,{excludePages:new Set([a,b]),gate,timeoutMs:100});
+  const [first,second]=await Promise.all([read(a),read(b)]);
+  assert.ok(first===pageA && second===pageB,'only pages opened by this task are eligible');
+  runner.claimChallenge(context,first,'a');
+  runner.claimChallenge(context,second,'b');
+  await runner.closeOwnedChallenge(second,'a');
+  await runner.closeOwnedChallenge(first,'a');
+  assert.ok(first.isClosed());
+  assert.equal(second.isClosed(),false);
+  assert.equal(unknown.isClosed(),false);
+  assert.equal(runner.qrChallengeTabs.get(second),'b');
+});
 
 test('one refresh reservation, no duplicate adoption or late renewal of old code',async()=>{
   const s=await store.qrSessionOpen(account,{owner:'Alice'});

@@ -35,7 +35,7 @@ import {
   sessionKeyOf
 , getPoolContainer, effectiveProxyOf, deadReasonOf, isDeadAccount, agyUnlockedOf, qrStatsSnapshot, softRemoveAccounts, restoreAccounts, markAccountsExternal,
   channelOverview,
-  channelScanDaily,
+  channelScanDaily, liveQrLease, QR_CLAIM_MS,
   requestQrRefresh, qrSessionActive, qrSessionClaim, qrSessionRelease, qrSessionVerifying, qrSessionResolve, qrSessionList, qrSessionEnsure } from './store.js';
 import { runner, ACTIONS, QR_REFRESH_LIMIT, QR_REFRESH_INTERVAL_MS } from './runner.js';
 import {
@@ -461,16 +461,13 @@ function normalizeImportResult(result, wantDryRun) {
   return out;
 }
 
-/* QR 认领锁（扫码台防竞争，2026-12-10 用户裁决）：QR 默认盖着不显示，
-   操作员点击认领后才对其可见；认领 lease 120s，持有者轮询续租；
-   账号离开 manual_qr 即失效。防止多人同时扫同一张码白扫。 */
-const QR_CLAIM_MS = 120_000;
-/* 认领归属 = 扫码会话实体（qrSessions，重启不丢）。租约语义不变：claimedAt 超 lease 视为无人持码。 */
-function qrClaimLive(accountId) {
-  const s = qrSessionActive(accountId);
-  if (!s || !s.owner) return null;
-  if (Date.now() - s.claimedAt > QR_CLAIM_MS) return null;
-  return { owner: s.owner, at: s.claimedAt, sessionId:s.id };
+// 账号可先认领。只有当前扫码会话与临时认领对应时，才允许查看图片和操作该码。
+function qrClaimLive(accountId, account) {
+  const lease = liveQrLease(account || getAccount(accountId));
+  if (!lease) return null;
+  const s = account ? null : qrSessionActive(accountId);
+  const match = s?.claimId === lease.id && s.owner === lease.owner;
+  return {owner:lease.owner, at:lease.at, claimId:lease.id, sessionId:match ? s.id : ''};
 }
 
 // Read-only projection. A restart can leave an unfinished session on disk.
@@ -503,11 +500,11 @@ function qrPresentation(id, sh, mtime, claim, me) {
   const expired = !waiting && sh.state === 'manual_qr' && mtime > 0 && Date.now()-mtime >= QR_REFRESH_INTERVAL_MS;
   const mine = Boolean(claim && claim.owner === me);
   return {
-    id, expired, sessionId:mine ? claim.sessionId : '',
+    id, expired, sessionId:mine ? claim.sessionId : '', claimId:mine ? claim.claimId : '',
     deliveryStartedAt:delivery?.startedAt || (sh.refreshRequested ? sh.refreshStartedAt || sh.checkedAt : 0),
     retrying:!!delivery?.retrying,
     hasQr:!waiting && mtime > 0 && sh.state === 'manual_qr',
-    qrUrl:mine && !expired && !waiting && mtime && sh.state === 'manual_qr' ? sh.qrUrl || '' : ''
+    qrUrl:mine && claim.sessionId && !expired && !waiting && mtime && sh.state === 'manual_qr' ? sh.qrUrl || '' : ''
   };
 }
 
@@ -1599,7 +1596,7 @@ const server = http.createServer(async (req, res) => {
       const channelUser = viewAsChannel(req, url);
       /* 生效身份：cid 视图下按该渠道记账（谁扫的算渠道的），渠道本人登录也是自己 */
       const me = channelUser ? channelUser.id : req.user.id;
-      const accounts = listAccounts().filter(a => a.role !== 'master' && channelUserCanSeeAccount(a, channelUser));
+      const accounts = listAccounts().filter(a => a.role !== 'master' && a.screen?.state!=='dead' && a.status!=='dead' && channelUserCanSeeAccount(a, channelUser));
       const visibleIds = new Set(accounts.map(a => a.id));
       const snapshot = qrSnapshot(accounts);
       const busyIds = snapshot.busy;
@@ -1664,9 +1661,12 @@ const server = http.createServer(async (req, res) => {
         if (agy.unlock?.state === 'unlocked' || agy.requestProbe?.ok === true) continue;
         if (a.screen?.state === 'dead' || a.status === 'dead') continue;
         if (seen.has(a.id)) continue;
+        const claim=qrClaimLive(a.id,a);
         candidates.push({
           id: a.id,
           email: a.email,
+          claimed:!!claim, claimedByMe:claim?.owner===me,
+          claimId:claim?.owner===me ? claim.claimId : '',
           unlock: agy.unlock?.state || '',
           shellState: sh.state || '',
           detail: ['qr_error','qr_failed','qr_unverified','probe_failed'].includes(sh.state) ? sh.detail : '',
@@ -1706,46 +1706,30 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    /* 认领/释放：manual_qr 中才允许；他人持有且未过期 → 409。
-       owner = 当前登录账号 id（2026-12-14 改制：不再信任 body.owner / localStorage）。 */
+    // 首次认领与续租分开，释放前排队的旧续租请求无权再次认领。
     const mQrClaim = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr-claim$/);
     if (mQrClaim && method === 'POST') {
+      const body=await readBody(req);
       const acc = getAccount(mQrClaim[1]);
       if (!acc) return sendJson(res, 404, { ok: false, error: '账号不存在' });
       const actor = actingUser(req, url);
-      if ((acc.agy?.shell?.state || '') !== 'manual_qr') {
-        return sendJson(res, 409, { ok: false, error: '当前不在待扫码状态' });
-      }
+      if (!['claim','renew'].includes(body.intent)) return sendJson(res,409,{ok:false,error:'请重新加载扫码台'});
       const owner = actor.id;
-      const cr = await qrSessionClaim(acc.id, owner, { leaseMs: QR_CLAIM_MS });
+      const renew=body.intent==='renew';
+      const stale=!renew && qrSnapshot([acc]).stale.get(acc.id);
+      if (stale) stale.sessionId=qrSessionActive(acc.id)?.id;
+      const cr = await qrSessionClaim(acc.id, owner, {actor,renew,claimId:body.claimId,stale});
       if (!cr.ok) {
         return sendJson(res, 409, { ok: false, error: cr.error, claimedBy: cr.claimedBy || '', claimAgoMs: cr.claimAgoMs || 0 });
       }
-      /* 认领者身份落库（shell.scanOwner）——markShellState 换新 QR 时靠它续写；
-         权威归属在 session.owner（重启不丢、按码记账） */
-      const prev = acc.agy || {};
-      const sh = prev.shell || {};
-      if (sh.state === 'manual_qr' && sh.scanOwner !== owner) {
-        await patchAccount(acc.id, { agy: { ...prev, shell: { ...sh, scanOwner: owner } } });
-      }
-      /* 操作即绑定（2026-12-14 用户裁决）：渠道账号认领二维码 → 该号记到渠道名下。
-         已绑其它渠道的号不会被抢（先到先得）；未绑定账号谁先认领归谁。 */
-      const bound = await bindAccountToChannelUser(acc.id, owner).catch(() => null);
-      return sendJson(res, 200, { ok: true, owner, leaseMs: QR_CLAIM_MS, channelUserId: bound?.channelUserId || '' });
+      return sendJson(res, 200, {ok:true,owner,leaseMs:QR_CLAIM_MS,claimId:cr.claimId});
     }
     const mQrRelease = p.match(/^\/api\/accounts\/([0-9a-f]+)\/qr-release$/);
     if (mQrRelease && method === 'POST') {
-      const acc = getAccount(mQrRelease[1]);
+      const body=await readBody(req);
       const owner = actingUser(req, url).id;
-      const rel = await qrSessionRelease(mQrRelease[1], owner);
-      if (rel.ok && acc) {
-        const prev = acc.agy || {};
-        const sh = prev.shell || {};
-        if (sh.scanOwner === owner) {
-          await patchAccount(acc.id, { agy: { ...prev, shell: { ...sh, scanOwner: '' } } });
-        }
-      }
-      return sendJson(res, 200, { ok: true });
+      const rel = await qrSessionRelease(mQrRelease[1], owner, body.claimId || '');
+      return sendJson(res, rel.ok ? 200 : 409, rel);
     }
 
     /* QR 查看页：独立 URL；列表只给链接。2026-12-12 改版：无倒计时无自动换新，
@@ -1767,7 +1751,7 @@ const server = http.createServer(async (req, res) => {
       }
       let mtime = 0;
       try { mtime = fs.statSync(process.cwd()+'/data/qr/'+id+'.png').mtimeMs; } catch {}
-      const r = await requestQrRefresh(id, {owner:actingUser(req,url).id, sessionId:body.sessionId,
+      const r = await requestQrRefresh(id, {owner:actingUser(req,url).id, sessionId:body.sessionId,claimId:body.claimId,
         leaseMs:QR_CLAIM_MS, limit:QR_REFRESH_LIMIT, expired:mtime > 0 && Date.now()-mtime >= QR_REFRESH_INTERVAL_MS});
       return sendJson(res,r.ok ? 200 : 409,r);
     }
@@ -1787,7 +1771,7 @@ const server = http.createServer(async (req, res) => {
       const claim = qrClaimLive(acc.id);
       const actor = actingUser(req,url);
       const consoleAction = actor.role !== 'channel' && !body.sessionId;
-      if (!consoleAction && (!claim || claim.owner !== actor.id || body.sessionId !== claim.sessionId)) {
+      if (!consoleAction && (!claim?.sessionId || claim.owner !== actor.id || body.sessionId !== claim.sessionId || body.claimId!==claim.claimId)) {
         return sendJson(res,409,{ok:false,error:'认领或二维码已变化，请刷新页面'});
       }
       if (action === 'done' && sh0.state === 'manual_qr') {
@@ -1821,9 +1805,6 @@ const server = http.createServer(async (req, res) => {
           agy: { ...prev, shell: { ...sh0, state: 'manual_checking', detail, checkedAt: Date.now(), source: 'manual', scanOwner: who } }
         });
         await qrSessionVerifying(acc.id, 'manual_checking').catch(() => {});
-        await qrSessionClaim(acc.id, who, { leaseMs: QR_CLAIM_MS }).catch(() => {});
-        /* 操作即绑定：渠道账号确认扫码 → 账号记到该渠道名下（未绑定才写） */
-        await bindAccountToChannelUser(acc.id, who).catch(() => null);
         /* 兜底：shellunlock 任务已不在（重启/异常）时拉新 gcpunlock 接管复核——
            它先跑探测，未通才重走 Cloud Shell+QR。有活任务时任务自己复核，别抢。 */
         let jobId = '';
@@ -1856,7 +1837,7 @@ const server = http.createServer(async (req, res) => {
       /* 认领门控：只给当前认领者返回图片，管理员代渠道操作时按所选渠道核验。 */
       const claim = qrClaimLive(mQr[1]);
       const want = actingUser(req, url).id;
-      if (!claim || want !== claim.owner) {
+      if (!claim?.sessionId || want !== claim.owner) {
         return sendJson(res, 403, { ok: false, error: '请先认领当前二维码' });
       }
       const shell = getAccount(mQr[1]).agy?.shell;
@@ -2463,15 +2444,14 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req).catch(() => ({}));
       let params = body.params || body || {};
       let targetAccountId = id;
-      /* 操作即绑定：扫码台「解锁GCP」提交时带 owner（当前 cid 身份）。
-         渠道身份操作 → 账号记到该渠道名下（未绑定才写；已绑其它渠道的不会被抢）。
-         普通控制台提交不带 owner，不触发绑定。 */
-      /* 操作即绑定：渠道账号在扫码台提交「解锁GCP」→ 账号记到该渠道名下（先到先得）。
-         一律以登录账号为准（2026-12-14 改制）；非渠道角色调用不产生绑定。
-         cid 视图下管理员代渠道提交 = 该渠道的操作，同样记账。 */
       if (action === 'gcpunlock') {
-        const actor0 = actingUser(req, url);
-        if (actor0.role === 'channel') await bindAccountToChannelUser(acc.id, actor0.id).catch(() => null);
+        const actor = actingUser(req, url);
+        const claim=qrClaimLive(id);
+        if ((actor.role==='channel' || claim) && (!claim || claim.owner!==actor.id || claim.claimId!==body.claimId)) {
+          return sendJson(res,409,{ok:false,error:'请先认领账号，或刷新队列核对认领状态'});
+        }
+        params={...params};
+        delete params.claimId;
       }
       if (action === 'family') {
         // 对单个子号直接调 family（邀请并加入）：自动重定向到所属母号并仅锁定该子号

@@ -15,6 +15,7 @@ writeFileSync(process.env.GUGUGAGA_DB, JSON.stringify({version:2, seq:1, account
     {id:'navOnly',accountId:'navOnly',status:'failed',via:'scan_nav',detail:'仅检测到页面跳转，未确认扫码成功'},
     ...Array.from({length:475},(_,i)=>({id:`archive-${i}`, status:'expired'}))], qrStats:{counts:{Alice:2}}}));
 const store = await import('../src/store.js');
+const { Runner } = await import('../src/runner.js');
 const source = readFileSync(new URL('../src/runner.js', import.meta.url), 'utf8');
 const from = source.indexOf('const closeChallenge = async');
 const to = source.indexOf('await delivery.guard(chPage.bringToFront()', from);
@@ -32,7 +33,8 @@ async function simulate(id, origin, content, closeAt = Infinity) {
     getAccount:()=>account, addHistory:async (_,entry)=>records.push(entry),
     qrSessionVerifying:store.qrSessionVerifying, qrSessionResolve:store.qrSessionResolve,
     Date:{now:()=>now}, sleep:async ms=>{now+=ms;assert.ok(now<150000);},
-    pageText:async()=>typeof content==='function'?content(now):content, origin, qrChallengeTabs:new Map(),
+    pageText:async()=>typeof content==='function'?content(now):content, origin,
+    qrChallengeTabs:new Map([[curCh,id]]), closeOwnedChallenge:Runner.prototype.closeOwnedChallenge,
     markShellState:async (_,state,detail,source,extra)=>{states.push(state);account.agy.shell={state,detail,source,...extra};},
     submit:job=>submitted.push(job)
   };

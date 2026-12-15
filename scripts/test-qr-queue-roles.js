@@ -36,6 +36,18 @@ const run = (ctx) => runInNewContext(`(async () => {${VIEW_AS}\n${presentation}\
   {...ctx, runner:{qrDeliveryInfo:()=>null,...ctx.runner}});
 
 {
+  const a={id:'idle',role:'child',email:'idle@example.test',agy:{refreshToken:true}};
+  const ctx=VM.vmBase({req:{user:{id:'viewer',role:'super'}},listAccounts:()=>[a],getAccount:()=>a,
+    qrClaimLive:()=>({owner:'viewer',claimId:'lease1',at:Date.now(),sessionId:''}),
+    runner:{jobList:()=>[],qrQueueList:()=>[]}});
+  const data=await run(ctx);
+  assert.equal(data.candidates[0].claimedByMe,true);
+  assert.equal(data.candidates[0].claimId,'lease1');
+  ctx.req.user.id='different';
+  assert.ok(!(await run(ctx)).candidates[0].claimId);
+}
+
+{
   const at = Date.now()-3600000;
   const a = {id:'stale',role:'child',email:'stale@example.test',agy:{refreshToken:true,shell:{state:'manual_confirmed',checkedAt:at,qrSessionId:'old'}}};
   const session={id:'old',accountId:a.id,createdAt:at,status:'verifying',reviewAt:at};

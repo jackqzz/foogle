@@ -19,7 +19,7 @@ try {
     page.on('pageerror',e=>errors.push(e.message));
     await page.clock.install({time:new Date(now)});
     await page.clock.pauseAt(new Date(now+1000));
-    let item=make('abc'), sessions=[history('abc','claimed')];
+    let item=make('abc'), sessions=[history('abc','claimed')], candidates=[];
     const other=[{...make('ddd'),state:'unlocking',detail:'验证中'}, {...make('eee'),state:'generating',hasQr:false,deliveryStartedAt:now-70000}];
     await page.route('**/*',route=>{
       const request=route.request();
@@ -33,7 +33,10 @@ try {
       if (pathname.endsWith('qr.png')) return route.fulfill({contentType:'image/svg+xml',body:image});
       const common={ok:true,serverTime:now,sessions};
       if (single && pathname.endsWith('qr-status')) return route.fulfill({json:{...common,...item}});
-      if (!single && pathname==='/api/qr-queue') return route.fulfill({json:{...common,items:item?[item,...other]:other,candidates:[],stats:{},today:3,me:{id:'a',email:'Alice',role:'admin'}}});
+      if (!single && pathname==='/api/qr-queue') {
+        const items=(item?[item,...other]:[...other]).sort((a,b)=>(a.at??now)-(b.at??now));
+        return route.fulfill({json:{...common,items,candidates,stats:{},today:3,me:{id:'a',email:'Alice',role:'admin'}}});
+      }
       return route.abort();
     });
     await page.goto('http://offline.test/'+(single?'qr/abc':'qrs'));
@@ -68,11 +71,25 @@ try {
     await card.getByText(/正在刷新/).first().waitFor();
     assert.equal(actions.length,1);
     assert.equal(actions[0][1].sessionId,'sabc');
-    item={...make('abc'),state:'unlocking',mtime:now-600000};
+    if (!single) {
+      const cardOrder=()=>page.locator('#queue-items .qr-card').evaluateAll(cards=>cards.map(c=>c.id));
+      assert.deepEqual(await cardOrder(),['qr-abc','qr-ddd','qr-eee']);
+      // 换新后服务端按最新出码时间把 abc 排到队尾，页面应在原位换图。
+      item={...make('abc'),at:now+1000,mtime:now,sessionId:'new-abc',refresh:2};
+      sessions=[{...history('abc','claimed'),id:item.sessionId,refreshIdx:2}];
+      await update();
+      assert.deepEqual(await cardOrder(),['qr-abc','qr-ddd','qr-eee']);
+      assert.equal(await card.locator('img').getAttribute('data-mtime'),String(now));
+      assert.match(await card.innerText(),/第 3 张码/);
+      other.splice(0,1,{...make('fff'),at:now+500});
+      await update();
+      assert.deepEqual(await cardOrder(),['qr-abc','qr-eee','qr-fff']);
+    }
+    item={...make('abc'),sessionId:item.sessionId,state:'unlocking',mtime:now-600000};
     await update();
     assert.doesNotMatch(await card.innerText(),/已过期/);
     assert.equal(await card.locator('[data-action=refresh]').count(),0);
-    sessions=[history('abc','confirmed')];
+    sessions=[{...history('abc','confirmed'),id:item.sessionId}];
     item=single?{...item,state:'clean',requestProbe:{ok:true}}:null;
     await update();
     assert.match(await card.innerText(),/解锁成功/);
@@ -88,6 +105,26 @@ try {
       assert.equal(await card.locator('.failure').count(),0);
       await card.getByText('收起结果').click();
       assert.equal(await card.count(),0);
+      const idle={id:'abc',email:'abc@example.test',authorized:true,busy:false};
+      candidates=[idle];
+      await update();
+      assert.equal(await card.count(),1);
+      assert.equal(await card.locator('img,.qr-clock,[data-action=done]').count(),0);
+      candidates=[{...idle,claimed:true,claimedByMe:true,claimId:'lease1'}];
+      await card.getByRole('button',{name:'认领账号'}).click();
+      await card.locator('[data-action=release]').waitFor();
+      assert.match(await card.innerText(),/未拉起/);
+      assert.equal(actions.at(-1)[0],'/api/accounts/abc/qr-claim');
+      candidates=[idle];
+      await card.locator('[data-action=release]').click();
+      await card.getByRole('button',{name:'认领账号'}).waitFor();
+      assert.equal(actions.at(-1)[1].claimId,'lease1');
+      const before=await page.locator('.qr-card').evaluateAll(cards=>cards.map(c=>c.id));
+      candidates=[];
+      item={...make('abc'),mtime:now};
+      await update();
+      assert.deepEqual(await page.locator('.qr-card').evaluateAll(cards=>cards.map(c=>c.id)),before);
+      assert.equal(await card.locator('img').count(),1);
     } else {
       item={...item,state:'qr_error',checkedAt:now+20000,detail:'生成失败'};
       await update();

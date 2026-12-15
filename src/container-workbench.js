@@ -186,7 +186,7 @@ async function downgradeChallengePage(ch, log) {
  * 只认新开 tab（窗口常残留上次烧死的 QR 页，抓到即误操作死 dsh）。 */
 /** 纯等待挑战 tab，不做降级（2026-12-10 人工扫码模式）：
  *  与 challengeToSms 同款新鲜判定——降级链废弃后 QR 页只等人扫。 */
-export async function waitChallengeTab(context, { excludePages, preTls, timeoutMs = 30000 } = {}) {
+export async function waitChallengeTab(context, { excludePages, preTls, gate, timeoutMs = 30000 } = {}) {
   const isCh = (p) => /challenge\/iap|uplevelingstep/.test(p.url());
   const tlOf = (p) => p.url().match(/[?&]TL=([^&]+)/)?.[1] || '';
   /* 新鲜判定：在 excludePages 之外的新 tab，或（excludePages 内的旧 tab）TL 令牌变了。
@@ -200,7 +200,21 @@ export async function waitChallengeTab(context, { excludePages, preTls, timeoutM
   const deadline = Date.now() + timeoutMs;
   /* 先查后睡 + 600ms 粒度（2026-12-14 换码提速）：tab 常秒开，先睡 1500 是白等一拍 */
   while (Date.now() < deadline && !ch) {
-    ch = context.pages().find(isFresh) || null;
+    for (const page of context.pages()) {
+      if (page.isClosed() || !isFresh(page)) continue;
+      // 共享窗口中的新页可能属于另一个账号。来源不明时禁止读取。
+      if (gate) {
+        const seen = new Set();
+        let parent = page;
+        while (parent && parent !== gate && !seen.has(parent)) {
+          seen.add(parent);
+          parent = await parent.opener().catch(() => null);
+        }
+        if (parent !== gate) continue;
+      }
+      ch = page;
+      break;
+    }
     if (!ch) await sleep(600);
   }
   return ch;

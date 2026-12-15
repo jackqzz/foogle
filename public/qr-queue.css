@@ -109,7 +109,7 @@ button { font: inherit; cursor: pointer; }
 .list-row + .list-row { border-top: 1px solid var(--line); }
 .list-row h3 { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .list-row .muted { overflow-wrap: anywhere; }
-.candidate-state { margin-top: 4px; }
+.qr-card[data-phase=idle] .qr-stage {align-content:center;gap:16px;color:var(--muted)}
 #queue-filters {display:flex;gap:5px;flex-wrap:wrap;margin:0 0 14px}
 #queue-filters button {font-size:13px;color:var(--muted);border:0;background:transparent;border-radius:6px;padding:7px 10px;font-variant-numeric:tabular-nums}
 #queue-filters button[aria-pressed=true] {font-weight:650;background:var(--accent-soft);color:var(--accent-ink)}
@@ -128,13 +128,11 @@ button { font: inherit; cursor: pointer; }
 .secondary-actions .button {background:none;border:0;padding:3px 5px;min-height:30px;font-weight:500}
 .secondary-actions [data-action=fail],.failure {color:var(--danger)}
 .card-history {font-size:12px;color:var(--muted);border-top:1px solid var(--line)}
-.card-history summary,.candidate-list summary {cursor:pointer;padding-top:10px;font-weight:600}
+.card-history summary {cursor:pointer;padding-top:10px;font-weight:600}
 .card-history summary span {float:right;font-weight:400}
 .card-history ol {padding:0;margin:8px 0 0;max-height:220px;overflow:auto;list-style:none}
 .card-history li {display:grid;grid-template-columns:auto 1fr;gap:10px;line-height:1.6;padding:3px 0;overflow-wrap:anywhere}
 .card-history time {font-variant-numeric:tabular-nums}
-.candidate-list summary {padding:13px 15px}
-.candidate-list .panel-heading {padding-top:0}
 .single :is(.operator-panel,.side-panels,#queue-filters,#done,.workspace-columns .section-heading,.qr-import) {display:none}
 .single .workspace {max-width:620px}
 .single .qr-stage img {width:min(100%,390px)}

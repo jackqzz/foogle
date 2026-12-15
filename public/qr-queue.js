@@ -24,6 +24,7 @@ const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-dig
 
 const actions = {
   claim: { label: '认领并显示二维码', busy: '认领中…', style: 'primary', endpoint: 'qr-claim' },
+  reserve: { label: '认领账号', busy: '认领中…', style: 'primary', endpoint: 'qr-claim' },
   release: { label: '释放', busy: '释放中…', style: 'secondary', endpoint: 'qr-release' },
   refresh: { label: '刷新二维码', busy: '刷新中…', style: 'secondary', endpoint: 'qr-refresh' },
   done: { label: '已扫完', busy: '提交中…', style: 'success', endpoint: 'qr-resolve' },
@@ -92,9 +93,12 @@ function withChannelScope(path) {
   return path + (path.includes('?') ? '&' : '?') + 'cid=' + encodeURIComponent(requestedChannel);
 }
 
-function sendAction(id, kind) {
+function sendAction(id, kind, renew=false) {
   const body = kind === 'done' || kind === 'fail' ? { action: kind } : {};
-  if (['refresh','done','fail'].includes(kind)) body.sessionId = queue.items.find(a=>a.id===id)?.sessionId;
+  const item=queue.items.find(a=>a.id===id);
+  if (kind==='claim' || kind==='reserve') body.intent=renew?'renew':'claim';
+  if (item?.claimId) body.claimId=item.claimId;
+  if (['refresh','done','fail'].includes(kind)) body.sessionId = item?.sessionId;
   return readJson(withChannelScope(`/api/accounts/${encodeURIComponent(id)}/${actions[kind].endpoint}`), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -136,7 +140,7 @@ function actionButton(id, kind, { disabled = false, executing = false } = {}) {
 }
 
 function eligibleCandidates() {
-  return (queue?.candidates || []).filter(account => account.authorized && !account.busy && !pending.has(account.id));
+  return (queue?.candidates || []).filter(account => account.claimedByMe && account.authorized && !account.busy && !pending.has(account.id));
 }
 
 function syncActionButtons() {
@@ -149,9 +153,9 @@ function syncActionButtons() {
     if (isRunning && action === 'unlock') label = '执行中…';
     setButton(button, { label, busy, disabled: Boolean(activeAction) || unavailable === 'true' });
   }
-  unlockAllButton.hidden = !queue?.candidates?.length;
+  unlockAllButton.hidden = singleId || (!submittingAll && eligibleCandidates().length<2);
   setButton(unlockAllButton, {
-    label: submittingAll ? '提交中…' : '全部解锁',
+    label: submittingAll ? '提交中…' : '解锁已认领账号',
     busy: submittingAll,
     disabled: eligibleCandidates().length === 0
   });
@@ -189,6 +193,7 @@ function stageMessage(stage, label, description, busy = false) {
 
 function phase(item, now = serverNow()) {
   if (item.result) return item.result.status === 'confirmed' ? 'success' : 'issue';
+  if (item.idle) return item.busy ? 'queued' : 'idle';
   if (item.state === 'unlocking') return 'unlocking';
   if (['manual_checking','manual_confirmed'].includes(item.state)) return 'checking';
   if (item.refreshRequested || !item.hasQr || !item.mtime) {
@@ -243,23 +248,24 @@ function renderCard(item) {
   card.id = `qr-${item.id}`;
   card.dataset.focus = String(item.id === focus);
   const title = element('h3');
-  const details = externalLink('', item.email || item.id, withChannelScope(`/qr/${encodeURIComponent(item.id)}`));
-  details.title = '查看单码页';
+  const details = item.idle ? element('span','',item.email || item.id) : externalLink('', item.email || item.id, withChannelScope(`/qr/${encodeURIComponent(item.id)}`));
+  if (!item.idle) details.title = '查看单码页';
   title.append(details);
   const header = element('header', 'card-title');
   const meta = element('div', 'card-meta');
   const state=phase(item);
   card.dataset.phase=state;
+  card.dataset.unclaimed=String(!item.claimed && !item.busy && ['idle','ready','expired'].includes(state));
   const ready = state==='ready';
   const expired = state==='expired';
   const waiting = ['retry','loading'].includes(state);
-  const status = {unlocking:'解锁中',checking:'复核中',expired:'已过期',loading:item.refreshRequested?'刷新中':'生成中',
+  const status = {idle:item.claimedByMe?'我已认领':item.claimed?'已被认领':'待认领',queued:'处理中',unlocking:'解锁中',checking:'复核中',expired:'已过期',loading:item.refreshRequested?'刷新中':'生成中',
     retry:'重试中',timeout:'等待超时',issue:qrSessionLabel[item.result?.status] || '异常',success:'已通过',
     ready:item.claimedByMe?'等待扫码':item.claimed?'已被认领':'待认领'}[state];
   const tone = state==='success'?'success':state==='issue'||state==='timeout'?'danger':expired||state==='retry'?'warning':'info';
   const round = item.result?.refreshIdx ?? item.refresh;
   meta.append(element('span', `badge badge-${tone}`, status), element('span','muted',
-    item.state==='generating'?'':`第 ${Number(round||0)+1} 张码`));
+    item.idle || item.state==='generating'?'':`第 ${Number(round||0)+1} 张码`));
   header.append(title, meta);
 
   const stage = element('div', 'qr-stage');
@@ -275,6 +281,10 @@ function renderCard(item) {
       close.onclick=()=>{results.delete(item.id);renderQueue();};
       stage.append(close);
     }
+  } else if (item.idle) {
+    const last=candidateStatus[item.shellState] || candidateStatus[item.unlock] || '';
+    stageMessage(stage,item.busy?'处理中':'未拉起',item.busy?'等待任务返回':item.detail || last,!!item.busy);
+    if (!item.claimed && !item.busy) stage.append(actionButton(item.id,'reserve'));
   } else if (state==='timeout') {
     stageMessage(stage,'等待超时','出码等待已结束，请刷新状态查看最终结果');
   } else if (state==='unlocking') {
@@ -306,6 +316,11 @@ function renderCard(item) {
   }
 
   card.append(header, stage);
+  if (item.idle && item.claimedByMe && !item.busy) {
+    const controls=element('footer','actions');
+    controls.append(actionButton(item.id,'unlock',{disabled:!item.authorized}),actionButton(item.id,'release'));
+    card.append(controls);
+  }
   if (ready) {
     card.append(element('div','qr-clock',clockText(item,state)));
     if (/过期|未检测/.test(item.detail || '')) card.append(element('p', 'badge badge-warning', item.detail));
@@ -330,17 +345,6 @@ function renderCard(item) {
   return card;
 }
 
-function renderCandidate(account) {
-  const row = element('li', 'list-row');
-  const details = element('div');
-  const state = account.shellState || account.unlock;
-  details.append(element('h3', '', account.email || account.id));
-  if (state) details.append(element('span', 'badge candidate-state', candidateStatus[state] || state));
-  if (account.detail) details.append(element('p', 'muted', account.detail));
-  row.append(details, actionButton(account.id, 'unlock', { disabled: !account.authorized, executing: account.busy }));
-  return row;
-}
-
 function renderSection(id, list, render, emptyText) {
   const placeholder = document.getElementById(id + '-placeholder');
   placeholder.hidden = list.length > 0;
@@ -352,8 +356,8 @@ function renderSection(id, list, render, emptyText) {
   document.getElementById(id).replaceChildren(fragment);
 }
 
-const categories = {all:'全部',ready:'待扫码',busy:'处理中',expired:'已过期',issue:'异常'};
-const category = state => ['loading','retry','unlocking','checking'].includes(state)?'busy':state==='timeout'?'issue':state;
+const categories = {all:'全部',unclaimed:'未认领',idle:'未拉起',ready:'待扫码',busy:'处理中',expired:'已过期',issue:'异常'};
+const category = state => ['queued','loading','retry','unlocking','checking'].includes(state)?'busy':state==='timeout'?'issue':state;
 for (const key of Object.keys(categories)) {
   const button=element('button','');
   button.dataset.filter=key;
@@ -362,12 +366,14 @@ for (const key of Object.keys(categories)) {
 }
 
 function filterCards() {
-  const counts={all:0};
+  const counts={all:0,unclaimed:0};
   for(const card of document.querySelectorAll('.qr-card')) {
     const key=category(card.dataset.phase);
     counts[key]=(counts[key]||0)+1;
     counts.all++;
-    card.hidden=selected!=='all' && selected!==key && key!=='success';
+    const unclaimed=card.dataset.unclaimed==='true';
+    if (unclaimed) counts.unclaimed++;
+    card.hidden=selected!=='all' && selected!==key && key!=='success' && !(selected==='unclaimed' && unclaimed);
   }
   for(const button of filters.children) {
     const key=button.dataset.filter;
@@ -402,11 +408,19 @@ function acceptSnapshot(next) {
     return;
   }
   const live=new Set(next.items.map(a=>a.id));
+  for (const candidate of next.candidates || []) {
+    if (!live.has(candidate.id)) next.items.push({...candidate,idle:true});
+  }
+  // 服务端按出码时间排序。换码时沿用账号在本页的位置，新账号按返回顺序追加。
+  if (queue?.items.length) {
+    const positions = new Map(queue.items.map((item, index) => [item.id, index]));
+    next.items.sort((a, b) => (positions.get(a.id) ?? positions.size) - (positions.get(b.id) ?? positions.size));
+  }
   for(const [id,held] of results) {
     if(live.has(id) || (held.result.id && !next.sessions.some(s=>s.id===held.result.id))) results.delete(id);
   }
   for(const old of queue?.items || []) {
-    if(live.has(old.id)) continue;
+    if(old.idle || live.has(old.id)) continue;
     const candidate=next.candidates?.find(c=>c.id===old.id);
     const result=resultFor({...old,state:candidate?.shellState,detail:candidate?.detail,checkedAt:candidate?.checkedAt},next.sessions);
     if(!result || (old.deliveryStartedAt && result.resolvedAt<old.deliveryStartedAt)) continue;
@@ -422,6 +436,7 @@ function acceptSnapshot(next) {
 function updateClocks() {
   if(!queue) return;
   for (const item of queue.items) {
+    if (results.has(item.id)) continue;
     const card=document.getElementById('qr-'+item.id);
     if(!card) continue;
     const state=phase(item);
@@ -441,16 +456,15 @@ function updateClocks() {
 
 function renderQueue() {
   const selection = document.activeElement?.dataset;
-  const items = [...(queue?.items || []),...results.values()];
-  const candidates = queue?.candidates || [];
+  const items = (queue?.items || []).map(item=>results.get(item.id) || item);
+  const present=new Set(items.map(item=>item.id));
+  for (const held of results.values()) if (!present.has(held.id)) items.push(held);
   document.querySelector('#last-updated').textContent = queue?.serverTime ? `更新于 ${clock.format(queue.serverTime)}` : '';
   document.querySelector('#queue-count').textContent = queue ? items.length : '';
-  document.querySelector('#candidates-count').textContent = queue ? candidates.length : '';
   renderOperator();
   renderSection('queue-items', items, renderCard, '暂无待扫码的二维码');
   filterCards();
   updateClocks();
-  renderSection('candidates', candidates, renderCandidate, '暂无待解锁账号');
   if(!singleId) renderQrReport(queue?.sessions || []);
   syncActionButtons();
   if (selection?.action) {
@@ -525,9 +539,9 @@ async function perform(kind, ids) {
 }
 
 function renewClaims() {
-  // 空闲时只续租当前身份认领的二维码。
+  if (document.hidden) return;
   for (const item of queue?.items || []) {
-    if (item.claimedByMe && item.state === 'manual_qr' && !item.refreshRequested && !pending.has(item.id)) void sendAction(item.id, 'claim').catch(() => {});
+    if (item.claimedByMe && item.claimId && !pending.has(item.id)) void sendAction(item.id, 'claim',true).catch(()=>void loadQueue());
   }
 }
 

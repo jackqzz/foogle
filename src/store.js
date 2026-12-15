@@ -2510,8 +2510,15 @@ export async function ensureBootstrapAdmin() {
 
 /* ---------------- 系统账号 ↔ Google 账号的归属（渠道维度） ---------------- */
 
-/** 把 Google 账号绑给某渠道账号：先到先得，已绑其它渠道不抢；未绑定（公共池）谁先操作归谁。
- *  同时写 channelUserId（账号体系关联键）与旧 channelId（兼容列/历史数据）。 */
+// 只能在库锁内调用。管理员预分配和历史归属优先。
+function bindChannelOnce(d, acc, uid) {
+  const user = usersMap(d)[uid];
+  if (!acc || !user || user.role !== 'channel' || user.disabled || acc.channelUserId || acc.channelId) return false;
+  acc.channelUserId = acc.channelId = uid;
+  acc.updatedAt = acc.channelBoundAt = Date.now();
+  return true;
+}
+
 export async function bindAccountToChannelUser(accountId, userId) {
   const uid = String(userId || '');
   if (!isValidUserId(uid)) return null;
@@ -2521,29 +2528,31 @@ export async function bindAccountToChannelUser(accountId, userId) {
     const u = usersMap(d)[uid];
     const acc = d.accounts?.[accountId];
     if (!acc || !u || u.role !== 'channel') return;
-    if (acc.channelUserId || acc.channelId) { out = acc; return; }
-    acc.channelUserId = uid;
-    acc.channelId = uid; // 兼容旧读侧字段：渠道归属现在就是渠道账号 id
-    acc.channelBoundAt = Date.now();
-    acc.updatedAt = Date.now();
-    persist(d);
+    if (bindChannelOnce(d, acc, uid)) persist(d);
     out = acc;
   });
   if (out) bus.emit('account', out);
   return out;
 }
 
-/** Google 账号对某渠道账号是否可见：渠道账号 = 未绑定（公共池）或已绑定本人。
- *  非渠道账号（超管/管理员/未登录）= 全可见。 */
+export const QR_CLAIM_MS = 120_000;
+export function liveQrLease(acc) {
+  const lease = acc?.qrClaim;
+  return lease?.owner && lease.expiresAt > Date.now() ? lease : null;
+}
+
+// 永久归属限定渠道范围，临时认领进一步限制并发访问。
 export function channelUserCanSeeAccount(acc, user) {
   if (!user || user.role !== 'channel') return true;
   const bound = String(acc?.channelUserId || acc?.channelId || '');
-  return !bound || bound === user.id;
+  const lease = liveQrLease(acc);
+  return (!bound || bound === user.id) && (!lease || lease.owner === user.id);
 }
 
 /** 扫码记录对渠道账号是否可见：账号已归本人 → 是；未绑定账号 → 只看本人扫的。 */
 export function channelUserSessionVisible(session, acc, user) {
   if (!user || user.role !== 'channel') return true;
+  if (!channelUserCanSeeAccount(acc, user)) return false;
   const bound = String(acc?.channelUserId || acc?.channelId || '');
   if (bound === user.id) return true;
   if (bound) return false;
@@ -2575,7 +2584,7 @@ export function qrSessionActive(accountId) {
 }
 
 export function qrSessionList(limit = 60) {
-  return qrSessionsArr(db()).slice(-Math.max(1, limit)).reverse().map(s => {
+  return qrSessionsArr(db()).slice(-Math.max(1, limit)).reverse().map(({claimId, ...s}) => {
     if (closeOnlyCredit(s)) return { ...s, status: 'unverified', verdict: 'unverified', detail: '旧记录仅凭关页判定，无法核实扫码结果' };
     if (s.status === 'failed' && s.detail === '仅检测到页面跳转，未确认扫码成功') {
       return { ...s, status: 'unverified', verdict: 'unverified', detail: '只记录到页面跳转，没有最终复核结果' };
@@ -2593,13 +2602,14 @@ function qrAdoptActive(d, accountId) {
   const acc = d.accounts?.[accountId];
   const sh = acc?.agy?.shell || {};
   if (!acc || sh.refreshRequested || !['manual_qr', 'manual_checking', 'unlocking'].includes(sh.state || '')) return null;
-  const owner = String(sh.scanOwner || '').slice(0, 64);
+  const lease = liveQrLease(acc);
+  const owner = lease?.owner || '';
   s = {
     id: `qr${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     accountId, email: acc.email, refreshIdx: Number(sh.refresh || 0),
     createdAt: Number(sh.checkedAt || Date.now()),
     status: ['manual_checking', 'unlocking'].includes(sh.state) ? 'verifying' : (owner ? 'claimed' : 'pending'),
-    owner, claimedAt: owner ? Number(sh.checkedAt || Date.now()) : 0,
+    owner, claimId: lease?.id || '', claimedAt: lease?.at || 0,
     via: '', verdict: '', detail: '收编迁移前的在飞码', resolvedAt: 0
   };
   qrSessionsArr(d).push(s);
@@ -2618,7 +2628,7 @@ export async function qrSessionEnsure(acc) {
 
 // Keep the original claim until delivery finishes. Polling must not adopt a
 // phantom session while the old image is being replaced.
-export async function requestQrRefresh(accountId, {owner, sessionId, leaseMs, limit, expired = false}) {
+export async function requestQrRefresh(accountId, {owner, sessionId, claimId, leaseMs, limit, expired = false}) {
   return lock(async () => {
     const d = db();
     const sh = d.accounts?.[accountId]?.agy?.shell;
@@ -2627,9 +2637,12 @@ export async function requestQrRefresh(accountId, {owner, sessionId, leaseMs, li
         !owner || s.owner !== owner || Date.now() - s.claimedAt >= leaseMs) {
       return {ok:false, error:'二维码或认领状态已变化，请刷新页面'};
     }
+    const lease = liveQrLease(d.accounts[accountId]);
+    if (s.claimId && (lease?.id !== s.claimId || claimId !== s.claimId)) return {ok:false,error:'认领已失效'};
     if (sh.refreshRequested) return {ok:true, duplicate:true, startedAt:sh.refreshStartedAt};
     if (Number(sh.refresh || 0) >= limit) return {ok:false, error:`已达换新上限 ${limit} 次`};
     const startedAt = Date.now();
+    if (lease) Object.assign(lease,{at:startedAt,expiresAt:startedAt+leaseMs});
     Object.assign(sh,{refreshRequested:true, refreshStartedAt:startedAt, checkedAt:startedAt, qrUrl:'', scanOwner:owner});
     Object.assign(s,{refreshStartedAt:startedAt, expiredAtRefresh:expired, claimedAt:startedAt});
     persist(d);
@@ -2662,12 +2675,15 @@ export async function qrSessionOpen(acc, { refreshIdx = 0, owner = '' } = {}) {
         break;
       }
     }
-    const who = String(owner || '').slice(0, 64);
+    const row = d.accounts?.[acc.id];
+    const lease = liveQrLease(row);
+    const who = lease?.owner || String(owner || '').slice(0, 64);
+    if (row?.agy?.shell) row.agy.shell.scanOwner = who;
     const s = {
       id: `qr${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
       accountId: acc.id, email: acc.email, refreshIdx: Number(refreshIdx) || 0,
       createdAt: Date.now(), status: who ? 'claimed' : 'pending',
-      owner: who, claimedAt: who ? Date.now() : 0, firstClaimedAt: who ? Date.now() : 0, via: '', verdict: '',
+      owner: who, claimId: lease?.id || '', claimedAt: who ? Date.now() : 0, firstClaimedAt: who ? Date.now() : 0, via: '', verdict: '',
       detail: prevVerdict === 'confirmed' ? '上轮验证门已过、账号仍未解锁——Google 重新挑战，需再扫一轮' : '',
       resolvedAt: 0
     };
@@ -2683,36 +2699,69 @@ export async function qrSessionOpen(acc, { refreshIdx = 0, owner = '' } = {}) {
 }
 
 /** 认领：无持有/本人续租/租约过期可接管。返回 {ok, session?, error?, claimedBy?} */
-export async function qrSessionClaim(accountId, owner, { leaseMs = 120_000 } = {}) {
+export async function qrSessionClaim(accountId, owner, { leaseMs = QR_CLAIM_MS, actor, renew = false, claimId = '', stale } = {}) {
   return lock(async () => {
     const d = db();
-    const s = qrAdoptActive(d, accountId);
-    if (!s) return { ok: false, error: '当前没有待扫码的会话' };
-    const who = String(owner || '').slice(0, 64) || 'anon';
-    if (s.owner && s.owner !== who && Date.now() - s.claimedAt < leaseMs) {
-      return { ok: false, error: '该 QR 已被其他操作者认领', claimedBy: s.owner, claimAgoMs: Date.now() - s.claimedAt };
+    const acc = d.accounts?.[accountId];
+    const who = String(owner || '').slice(0,64);
+    const current = liveQrLease(acc);
+    if (!who || (actor && (actor.id !== who || !acc || acc.deleted || acc.external || acc.role === 'master' ||
+        acc.status === 'dead' || acc.screen?.state === 'dead' || !channelUserCanSeeAccount(acc,actor)))) {
+      return {ok:false,error:'账号已不可认领'};
     }
-    if (s.owner !== who || !s.firstClaimedAt) s.firstClaimedAt = Date.now();
-    s.owner = who;
-    s.claimedAt = Date.now();
-    if (s.status === 'pending') s.status = 'claimed'; // verifying 中续租不降状态
+    if ((current && current.owner !== who) || (renew && (!current || claimId !== current.id))) {
+      return {ok:false,error:'认领已变化，请刷新队列'};
+    }
+    let sh=acc?.agy?.shell;
+    let s=qrSessionsArr(d).find(x=>x.accountId===accountId && QR_ACTIVE.has(x.status));
+    // 仅在明确认领时结清已停止的旧任务。锁内再次核对快照，不能把旧复核挂到新认领上。
+    if (stale && !current && sh?.checkedAt===stale.checkedAt && (!s || s.id===stale.sessionId)) {
+      const result=stale.state==='qr_unverified'?'unverified':'system_error';
+      if (s) Object.assign(s,{status:result,verdict:result,detail:stale.detail,resolvedAt:Date.now()});
+      acc.agy.shell=sh={state:stale.state,detail:stale.detail,checkedAt:Date.now()};
+      s=null;
+    }
+    if (!current && (s?.status==='verifying' || sh?.refreshRequested || ['manual_checking','unlocking'].includes(sh?.state))) {
+      return {ok:false,error:'当前任务处理中，暂不可认领'};
+    }
+    if (!s && (!acc || (!current && sh?.state!=='manual_qr' &&
+        (!acc.agy?.refreshToken || acc.agy.unlock?.state==='unlocked' || acc.agy.requestProbe?.ok)))) {
+      return {ok:false,error:'当前账号无待处理任务'};
+    }
+    const now=Date.now();
+    if (s?.owner && !s.claimId && s.owner!==who && now-s.claimedAt<leaseMs) return {ok:false,error:'已有认领人'};
+    const id=current?.id || crypto.randomUUID();
+    if (acc) acc.qrClaim={id,owner:who,at:now,expiresAt:now+leaseMs};
+    if (s) {
+      if (s.claimId!==id || !s.firstClaimedAt) s.firstClaimedAt=now;
+      Object.assign(s,{owner:who,claimId:id,claimedAt:now});
+      if (s.status==='pending') s.status='claimed';
+      if (sh) sh.scanOwner=who;
+    }
     persist(d);
-    return { ok: true, session: s };
+    return {ok:true,claimId:id,session:s};
   });
 }
 
-export async function qrSessionRelease(accountId, owner) {
+export async function qrSessionRelease(accountId, owner, claimId) {
   return lock(async () => {
     const d = db();
-    const s = qrAdoptActive(d, accountId);
-    if (s && s.owner === String(owner || '')) {
+    const acc=d.accounts?.[accountId];
+    const lease=liveQrLease(acc);
+    if (!lease || lease.owner!==owner || (claimId!==undefined && lease.id!==claimId)) return {ok:false,error:'认领已变化'};
+    const s=qrSessionsArr(d).find(x=>x.accountId===accountId && QR_ACTIVE.has(x.status));
+    if (s?.status==='verifying' || acc.agy?.shell?.refreshRequested) return {ok:false,error:'处理中，暂不可释放'};
+    delete acc.qrClaim;
+    if (acc.agy?.shell) acc.agy.shell.scanOwner='';
+    if (s && s.claimId===lease.id) {
       s.owner = '';
       s.claimedAt = 0;
+      s.claimId = '';
+      s.firstClaimedAt = 0;
       if (s.status === 'claimed') s.status = 'pending'; // verifying 中释放不回退
-      persist(d);
-      return { ok: true, session: s };
     }
-    return { ok: false };
+    persist(d);
+    return {ok:true};
   });
 }
 
@@ -2723,6 +2772,8 @@ export async function qrSessionVerifying(accountId, via = '', { sessionId, phase
       ? qrSessionsArr(d).find(x => x.id === sessionId && x.accountId === accountId && x.status === 'verifying')
       : qrAdoptActive(d, accountId);
     if (!s) return null;
+    const lease=liveQrLease(d.accounts?.[accountId]);
+    if (lease && lease.id===s.claimId) lease.expiresAt=Date.now()+QR_CLAIM_MS;
     s.status = 'verifying';
     if (phase === 'progress') s.progressAt ||= Date.now();
     if (phase === 'review') s.reviewAt ||= Date.now();
@@ -2752,6 +2803,16 @@ export async function qrSessionResolve(accountId, { result, via = '', detail = '
     if (detail) s.detail = String(detail).slice(0, 200);
     if (owner) s.owner = String(owner).slice(0, 64);
     s.resolvedAt = Date.now();
+    const acc=d.accounts?.[accountId];
+    const lease=liveQrLease(acc);
+    const owns=lease && lease.id===s.claimId && lease.owner===s.owner;
+    if (owns && result==='confirmed' && !acc.deleted && !acc.external && acc.role!=='master') {
+      bindChannelOnce(d,acc,lease.owner);
+    }
+    if (owns && result!=='rejected') {
+      delete acc.qrClaim;
+      if (acc.agy?.shell) acc.agy.shell.scanOwner='';
+    }
     if (result === 'confirmed') {
       d.qrStats = d.qrStats || { counts: {}, log: [] };
       d.qrStats.counts = d.qrStats.counts || {};
