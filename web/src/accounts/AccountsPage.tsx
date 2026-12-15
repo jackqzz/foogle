@@ -205,11 +205,13 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
     return names;
   }, [canReadImporters, users.data, index]);
   const filter = useMemo(() => readAccountFilters(params), [params]);
-  /* 管理员归属软隔离：URL 未显式指定 importedBy 时默认圈到「自己名下」；
-     'all' = 显式看全部。super 无默认圈（缺席即全部）。 */
-  const importerParam = canReadImporters
-    ? (filter.importedBy || (me?.role === 'admin' ? me.id : 'all'))
-    : undefined;
+  /* 视野切换（2026-12-14 用户裁决）：「仅我名下 / 全局视野」任何管理员都能切——
+     admin 缺席参数默认圈自己，super 缺席即全局；importedBy=mine 解析为当前登录人，
+     importedBy=all 显式全局，importedBy=<id> 看某个具体导入人。 */
+  const importerParam = !canReadImporters ? undefined
+    : filter.importedBy === 'all' || (!filter.importedBy && me?.role !== 'admin') ? 'all'
+    : filter.importedBy === 'mine' ? me?.id
+    : filter.importedBy || me?.id;
   const rows = useMemo(() => visibleAccounts(index, kind, {
     ...filter, importedBy: importerParam, search, hideDead, hideNoSub,
   }), [index, kind, importerParam, filter, search, hideDead, hideNoSub]);
@@ -373,6 +375,10 @@ export function AccountsPage({ kind }: { kind: AccountKind }) {
             <option value="">全部状态</option>
             {Object.entries(accountStatusFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
+          {canReadImporters && me && <>
+            <Button className="text-xs" aria-pressed={importerParam === me.id} onClick={() => setParam('importedBy', 'mine')}>仅我名下</Button>
+            <Button className="text-xs" aria-pressed={importerParam === 'all'} onClick={() => setParam('importedBy', 'all')}>全局视野</Button>
+          </>}
           {importerNames && <select className="field w-auto max-w-full" aria-label="导入人"
             value={importerParam || 'all'} onChange={event => setParam('importedBy', event.target.value || undefined)}>
             <option value="all">全部导入人</option><option value="none">系统自动建档</option>
