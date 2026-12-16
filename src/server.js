@@ -3516,7 +3516,9 @@ async function autoUnlockSweep() {
         .filter((j) => ['queued', 'running'].includes(j.state) && ['gcpunlock', 'shellunlock'].includes(j.action))
         .map((j) => j.accountId));
       for (const acc of listAccounts({})) {
-        if (!acc.agy?.refreshToken || deadReasonOf(acc) || agyUnlockedOf(acc) || acc.external) continue;
+        /* 母号不进自动解锁（2026-12-16 用户裁决）：母号 QR 不走扫码队列，
+           容器/槽位语义也不同，母号解锁一律手动处理。 */
+        if (acc.role === 'master' || !acc.agy?.refreshToken || deadReasonOf(acc) || agyUnlockedOf(acc) || acc.external) continue;
         if (busy.has(acc.id) || qrClaimLive(acc.id, acc)) { skipped++; continue; }
         try {
           runner.submit({ accountId: acc.id, action: 'gcpunlock', params: { auto: true } });

@@ -158,7 +158,7 @@ export function AutomationPage() {
         </div>} />
 
       <AutomationCard group="autoUnlock" title="自动解锁 GCP" baseline={fields.autoUnlock}
-        description="周期为已授权、未解锁且无人工认领的账号排自动解锁：验证页出码即提交短信代发 API（按次计费）。需在设置页配置代发 API Key；人工认领中的会话不受影响。"
+        description="周期为已授权、未解锁且无人工认领的子号/独立号排自动解锁：验证页出码即提交短信代发 API（按次计费）。母号不参与；需在设置页配置代发 API Key；人工认领中的会话不受影响。"
         status={<RuntimeStatus state={meta.autoUnlock} empty="尚未运行"
           summary={meta.autoUnlock && `入队 ${meta.autoUnlock.queued} · 跳过 ${meta.autoUnlock.skipped}`} />}
         fields={(form, update) => <label>扫描周期（分钟）<input className="field" type="number" min={1} max={1440} value={form.intervalMin}
