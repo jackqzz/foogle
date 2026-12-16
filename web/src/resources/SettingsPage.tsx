@@ -97,7 +97,10 @@ export function SettingsPage() {
   const smsSendBalance = useMutation({
     gcTime: 0,
     mutationFn: (body: SmsSendCredentials) =>
-      api<{ ok: boolean; available?: number; used?: number; total?: number; error?: string; detail?: string }>('/api/smssend/balance', { method: 'POST', body }),
+      api<{ ok: boolean; available?: number; used?: number; total?: number;
+        auto_buy?: boolean; auto_buy_pack?: number; wallet_short?: number | string | null;
+        wallet?: { currency?: string; balance?: string; unit_price?: string; can_buy?: number } | null;
+        error?: string; detail?: string }>('/api/smssend/balance', { method: 'POST', body }),
   });
 
   if (!query.data) return <>
@@ -251,7 +254,14 @@ export function SettingsPage() {
         {(smsSendBalance.data || smsSendBalance.isError) && <div className="grid gap-2 px-4 pb-4" aria-live="polite">
           {smsSendBalance.isError && <Notice tone="danger">余额查询失败，{errorMessage(smsSendBalance.error)}</Notice>}
           {smsSendBalance.data && (smsSendBalance.data.ok
-            ? <Notice tone="success">可用 {smsSendBalance.data.available ?? '?'} 次 · 已用 {smsSendBalance.data.used ?? '?'} · 共 {smsSendBalance.data.total ?? '?'}</Notice>
+            ? <Notice tone="success">
+                次数包：可用 {smsSendBalance.data.available ?? '?'} 次 · 已用 {smsSendBalance.data.used ?? '?'} · 共 {smsSendBalance.data.total ?? '?'}
+                {smsSendBalance.data.wallet && <> · 钱包 ¥{smsSendBalance.data.wallet.balance}
+                  {smsSendBalance.data.wallet.can_buy != null && `（可再购 ${smsSendBalance.data.wallet.can_buy} 次，单价 ¥${smsSendBalance.data.wallet.unit_price ?? '?'}）`}</>}
+                {smsSendBalance.data.auto_buy && ` · 次数用尽自动购买（每包 ${smsSendBalance.data.auto_buy_pack ?? 20} 次）`}
+                {!smsSendBalance.data.wallet && ' · 未绑主站钱包'}
+                {smsSendBalance.data.wallet_short != null && ` · 距下一包还差 ¥${smsSendBalance.data.wallet_short}`}
+              </Notice>
             : <Notice tone="warning">{smsSendBalance.data.error || smsSendBalance.data.detail || '查询失败'}</Notice>)}
         </div>}
       </Panel>
