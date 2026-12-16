@@ -5,6 +5,7 @@ export type AutomationConfig = {
   autoAssign?: { enabled?: boolean; perMaster?: number; pushTarget?: string };
   autoPush?: { enabled?: boolean; intervalMin?: number; target?: string; proxyMode?: PushProxyMode };
   autoProbe?: { enabled?: boolean; intervalMin?: number; autoClean?: boolean };
+  autoUnlock?: { enabled?: boolean; intervalMin?: number };
 };
 
 type LastRun = { lastAt: number; error?: string };
@@ -13,9 +14,10 @@ export type AutomationMeta = {
   autoProbe?: LastRun & { queued: number; directDeleted: number; kicked: number };
   autoAssign?: LastRun & { masters: number; assigned: number; skipped: number };
   autoPush?: LastRun & { pushed: number; duplicated: number; failed: number; skipped: number; quotaBlocked?: number };
+  autoUnlock?: LastRun & { queued: number; skipped: number };
 };
 
-export function automationFields({ autoImport, autoAssign, autoPush, autoProbe }: AutomationConfig) {
+export function automationFields({ autoImport, autoAssign, autoPush, autoProbe, autoUnlock }: AutomationConfig) {
   return {
     autoImport: {
       enabled: Boolean(autoImport?.enabled),
@@ -36,6 +38,10 @@ export function automationFields({ autoImport, autoAssign, autoPush, autoProbe }
       intervalMin: String(autoProbe?.intervalMin ?? 60),
       autoClean: autoProbe?.autoClean !== false,
     },
+    autoUnlock: {
+      enabled: autoUnlock?.enabled !== false,
+      intervalMin: String(autoUnlock?.intervalMin ?? 1),
+    },
   };
 }
 
@@ -47,6 +53,7 @@ const numericFields = {
   autoAssign: { perMaster: [1, 5, 1] },
   autoPush: { intervalMin: [1, 1440, 1] },
   autoProbe: { intervalMin: [5, Infinity, 60] },
+  autoUnlock: { intervalMin: [1, 1440, 1] },
 } as const;
 
 export function automationPatch<K extends AutomationGroup>(group: K, changes: Partial<AutomationFields[K]>): AutomationConfig {

@@ -157,6 +157,13 @@ export function AutomationPage() {
           </p>}
         </div>} />
 
+      <AutomationCard group="autoUnlock" title="自动解锁 GCP" baseline={fields.autoUnlock}
+        description="周期为已授权、未解锁且无人工认领的账号排自动解锁：验证页出码即提交短信代发 API（按次计费）。需在设置页配置代发 API Key；人工认领中的会话不受影响。"
+        status={<RuntimeStatus state={meta.autoUnlock} empty="尚未运行"
+          summary={meta.autoUnlock && `入队 ${meta.autoUnlock.queued} · 跳过 ${meta.autoUnlock.skipped}`} />}
+        fields={(form, update) => <label>扫描周期（分钟）<input className="field" type="number" min={1} max={1440} value={form.intervalMin}
+          onChange={(event) => update('intervalMin', event.currentTarget.value)} /></label>} />
+
       <AutomationCard group="autoProbe" title="周期死号清理" baseline={fields.autoProbe}
         description="定期对有授权的账号安排探测。启用自动清理后，符合条件的死号子号及独立号会被清理。"
         status={<RuntimeStatus state={meta.autoProbe} empty="尚未巡检"

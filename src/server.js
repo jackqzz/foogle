@@ -2874,7 +2874,8 @@ const server = http.createServer(async (req, res) => {
           actions: ACTIONS,
           autoProbe: autoProbeState, // 自动化页状态行：上次巡检时间+计数
           autoAssign: autoAssignState, // 母号自动拉子号：上次分配计数
-          autoPush: autoPushState // 活跃账号自动推送号池：上轮推送计数
+          autoPush: autoPushState, // 活跃账号自动推送号池：上轮推送计数
+          autoUnlock: autoUnlockState // 周期自动解锁 GCP：上轮入队/跳过计数
         }
       });
     }
@@ -2896,7 +2897,7 @@ const server = http.createServer(async (req, res) => {
       const patch = {};
       for (const k of allow) if (k in body) patch[k] = body[k];
       // 整对象：深合并交给 saveConfig() 里的 deepMerge，这里只挡非对象值
-      for (const k of ['login', 'family', 'payments', 'sms', 'proxy', 'warmup', 'fingerprint', 'webrtc', 'stealth', 'adspower', 'roxy', 'autoProbe', 'push', 'autoImport', 'autoAssign', 'autoPush']) {
+      for (const k of ['login', 'family', 'payments', 'sms', 'proxy', 'warmup', 'fingerprint', 'webrtc', 'stealth', 'adspower', 'roxy', 'autoProbe', 'push', 'autoImport', 'autoAssign', 'autoPush', 'autoUnlock', 'smsSend']) {
         if (body[k] && typeof body[k] === 'object' && !Array.isArray(body[k])) patch[k] = body[k];
       }
       /* auth = 首个超管自举凭据：只有超管能改（管理员改配置不涉及账号体系） */
@@ -3494,6 +3495,49 @@ async function autoPushSweep() {
   }
 }
 
+/* ---------------- 周期自动解锁 GCP（config.autoUnlock，2026-12-15 用户裁决） ----------------
+   规则：config.autoUnlock = {enabled:true(默认), intervalMin:1(默认分钟)}
+   - 对「有 RT + 未解锁 + 非死号」的账号排 gcpunlock {auto:true}——出码即提交
+     短信代发（qrAutoSolver 接管），人工扫码台不动它。
+   - 互斥：账号有在跑/排队的 gcpunlock|shellunlock → 跳过；扫码会话有活认领
+     （人工已接单）→ 跳过，auto 不抢人工的单。
+   - smsSend.apiKey 未配置整轮跳过（状态行提示），不产生空转任务。 */
+let lastAutoUnlock = 0;
+let autoUnlockRunning = false;
+const autoUnlockState = { lastAt: 0, queued: 0, skipped: 0, error: '' };
+async function autoUnlockSweep() {
+  if (autoUnlockRunning) return;
+  autoUnlockRunning = true;
+  try {
+    let queued = 0, skipped = 0;
+    const keySet = Boolean(String(config.smsSend?.apiKey || '').trim());
+    if (keySet) {
+      const busy = new Set(runner.jobList(Infinity)
+        .filter((j) => ['queued', 'running'].includes(j.state) && ['gcpunlock', 'shellunlock'].includes(j.action))
+        .map((j) => j.accountId));
+      for (const acc of listAccounts({})) {
+        if (!acc.agy?.refreshToken || deadReasonOf(acc) || agyUnlockedOf(acc) || acc.external) continue;
+        if (busy.has(acc.id) || qrClaimLive(acc.id, acc)) { skipped++; continue; }
+        try {
+          runner.submit({ accountId: acc.id, action: 'gcpunlock', params: { auto: true } });
+          queued++;
+        } catch { skipped++; }
+      }
+    }
+    if (queued || skipped) logger.info(`周期自动解锁：入队 ${queued} 个 gcpunlock(auto)${skipped ? `，跳过 ${skipped}` : ''}`);
+    Object.assign(autoUnlockState, {
+      lastAt: Date.now(), queued, skipped,
+      error: keySet ? '' : '未配置短信代发 API Key，本轮未排任务'
+    });
+  } catch (e) {
+    logger.error(`周期自动解锁失败: ${e.message}`);
+    Object.assign(autoUnlockState, { lastAt: Date.now(), queued: 0, skipped: 0, error: String(e.message || e).slice(0, 120) });
+  } finally {
+    autoUnlockRunning = false;
+    lastAutoUnlock = Date.now();
+  }
+}
+
 const AUTO_PROBE_TICK_MS = 60 * 1000;
 setInterval(() => {
   const ap = config.autoProbe || {};
@@ -3506,6 +3550,12 @@ setInterval(() => {
   if (ps.enabled !== false) {
     const pushMs = Math.max(1, Number(ps.intervalMin) || 1) * 60 * 1000;
     if (Date.now() - lastAutoPush >= pushMs) autoPushSweep();
+  }
+  /* 周期自动解锁 GCP：独立周期（默认 1 分钟） */
+  const au = config.autoUnlock || {};
+  if (au.enabled !== false) {
+    const unlockMs = Math.max(1, Number(au.intervalMin) || 1) * 60 * 1000;
+    if (Date.now() - lastAutoUnlock >= unlockMs) autoUnlockSweep();
   }
 }, AUTO_PROBE_TICK_MS).unref();
 
