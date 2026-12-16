@@ -986,6 +986,10 @@ const server = http.createServer(async (req, res) => {
         }
       } else if (!dryRun && result.added > 0 && config.autoImport?.enabled) {
         const scope = config.autoImport.scope || 'all';
+        /* 后续动作可配置（2026-12-16）：config.autoImport.steps 定义链，
+           缺省沿用 login→agauth→gcpunlock；gcpAuto=true 时 gcpunlock 步走自动代发。 */
+        const steps = (Array.isArray(config.autoImport.steps) ? config.autoImport.steps.filter((a) => ACTIONS.includes(a)) : [])
+          .length ? config.autoImport.steps.filter((a) => ACTIONS.includes(a)) : ['login', 'agauth', 'gcpunlock'];
         const batch = `imp${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
         for (const item of result.items || []) {
           if (item.action !== 'added' || (scope === 'children' && item.role !== 'child')) continue;
@@ -993,8 +997,8 @@ const server = http.createServer(async (req, res) => {
           if (!account) continue;
           try {
             runner.submit({
-              accountId: account.id, action: 'login',
-              params: { chain: { batch, steps: ['login', 'agauth', 'gcpunlock'], step: 0 }, auto: true }
+              accountId: account.id, action: steps[0],
+              params: { chain: { batch, steps, step: 0, gcpAuto: config.autoImport.gcpAuto === true }, auto: true }
             });
             autoImportJobs++;
           } catch (error) {

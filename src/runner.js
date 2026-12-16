@@ -478,7 +478,12 @@ export class Runner {
       try {
         this.submit({
           accountId: mate.accountId, action: next,
-          params: { chain: { batch: chain.batch, steps: chain.steps, step: nextStep }, chainedFrom: mate.action }
+          /* ...chain 透传链上附带的旗标（如 gcpAuto）；gcpAuto 时 gcpunlock 步
+             带 auto 走短信代发（2026-12-16 导入流水线可配置化） */
+          params: {
+            chain: { ...chain, step: nextStep }, chainedFrom: mate.action,
+            ...(next === 'gcpunlock' && chain.gcpAuto ? { auto: true } : {})
+          }
         });
         queued++;
       } catch (error) {

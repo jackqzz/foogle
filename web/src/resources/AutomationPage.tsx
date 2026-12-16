@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { api, errorMessage } from '../api';
 import { useJobs } from '../live';
 import { Badge, Button, Loading, Notice, PageHeader, Panel, RefreshButton, useFeedback } from '../ui';
-import { activeImportJobs, automationFields, automationPatch } from './automationModel';
+import { activeImportJobs, automationFields, automationPatch, PIPELINE_STEPS, PIPELINE_STEP_LABELS } from './automationModel';
 import type { AutomationFields, AutomationGroup } from './automationModel';
 import { pushProxyModes, pushTargetReady, pushTargetsKey } from './pushModel';
 import type { PushTarget } from './pushModel';
@@ -42,7 +42,12 @@ function AutomationCard<K extends AutomationGroup>({ group, title, description, 
   function update<F extends keyof AutomationFields[K]>(field: F, value: AutomationFields[K][F]) {
     setChanges((previous) => {
       const next = { ...previous };
-      if (value === baseline[field]) delete next[field];
+      // 数组字段（如 steps）按内容比较，否则引用不等会让「未改动」误判成有改动
+      const base = baseline[field];
+      const same = Array.isArray(value) && Array.isArray(base)
+        ? value.length === base.length && value.every((v, i) => v === base[i])
+        : value === base;
+      if (same) delete next[field];
       else next[field] = value;
       return next;
     });
@@ -115,11 +120,34 @@ export function AutomationPage() {
           <p>最近任务中的导入流水线 · 排队和执行 {activeImportJobs(jobs.data.jobs)} 项</p>
           <Link className="text-link justify-self-start" to="/tasks">查看任务</Link>
         </>}
-        fields={(form, update) => <label>作用范围
-          <select className="field" value={form.scope} onChange={(event) => update('scope', event.currentTarget.value)}>
-            <option value="all">全部新导入账号</option><option value="children">仅子号</option>
-          </select>
-        </label>} />
+        fields={(form, update) => <div className="grid gap-3">
+          <label>作用范围
+            <select className="field" value={form.scope} onChange={(event) => update('scope', event.currentTarget.value)}>
+              <option value="all">全部新导入账号</option><option value="children">仅子号</option>
+            </select>
+          </label>
+          <div className="grid gap-1">
+            <span className="text-xs text-muted">后续动作（按顺序执行）</span>
+            {PIPELINE_STEPS.map((step) => <label className="flex items-center gap-2" key={step}>
+              <input type="checkbox" checked={form.steps.includes(step)}
+                disabled={step === 'login' /* 登录是后续一切的前置，固定必选 */}
+                onChange={(event) => {
+                  const next = event.currentTarget.checked
+                    ? PIPELINE_STEPS.filter((s) => form.steps.includes(s) || s === step)
+                    : PIPELINE_STEPS.filter((s) => form.steps.includes(s) && s !== step);
+                  update('steps', next);
+                }} />
+              {PIPELINE_STEP_LABELS[step]}
+            </label>)}
+          </div>
+          {form.steps.includes('gcpunlock') && <label>GCP 解锁方式
+            <select className="field" value={form.gcpAuto ? 'auto' : 'manual'}
+              onChange={(event) => update('gcpAuto', event.currentTarget.value === 'auto')}>
+              <option value="manual">人工扫码（扫码台）</option>
+              <option value="auto">自动代发（需先配置 API Key，按次计费）</option>
+            </select>
+          </label>}
+        </div>} />
 
       <AutomationCard group="autoAssign" title="母号自动拉子号" baseline={fields.autoAssign}
         description="周期巡检后，为符合条件且有空席的母号分配子号，并排入家庭邀请。"
