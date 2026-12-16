@@ -21,6 +21,13 @@ const from = source.indexOf('const closeChallenge = async');
 const to = source.indexOf('await delivery.guard(chPage.bringToFront()', from);
 assert.ok(from > 0 && to > from);
 
+test('manual GCP and QR jobs never use the global sender, including refresh and review', () => {
+  for (const method of [Runner.prototype.doGcpUnlock, Runner.prototype.doShellUnlock]) {
+    const dependency = method.toString().match(/smsSend|LaoshiSms|smsSubmit|smsTick|API代发|api_verified/);
+    assert.equal(dependency?.[0], undefined, `${method.name} must be independent of SMS forwarding`);
+  }
+});
+
 async function simulate(id, origin, content, closeAt = Infinity) {
   const account = {id, email:id+'@example.test', agy:{shell:{state:'manual_qr'}}};
   await store.qrSessionOpen(account, {owner:id});
@@ -29,7 +36,6 @@ async function simulate(id, origin, content, closeAt = Infinity) {
   const curCh = {isClosed:()=>closed || now >= closeAt, url:()=> 'about:blank', close:async()=>{closed=true;}};
   const ctx = {
     account, curCh, gatePage:{isClosed:()=>false}, refreshCount:0, QR_REFRESH_LIMIT:3,
-    smsTick:async()=>'',
     fs:{unlink(){}}, qrPath:'unused', logger:{step(){}}, keepAlive:true,
     getAccount:()=>account, addHistory:async (_,entry)=>records.push(entry),
     qrSessionVerifying:store.qrSessionVerifying, qrSessionResolve:store.qrSessionResolve,

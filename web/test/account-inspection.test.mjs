@@ -142,6 +142,13 @@ test('a successful request supersedes a stale Cloud Shell warning', () => {
   assert.match(html, /<button[^>]*disabled=""[^>]*>解锁 GCP<\/button>/u);
 });
 
+test('only non-master accounts point to the shared QR queue, self-check stays available', () => {
+  assert.doesNotMatch(renderDrawer(master), /href="\/qrs"/);
+  const html = renderDrawer(child);
+  assert.match(html, /href="\/qrs"/);
+  assert.match(html, /<button(?![^>]*disabled)[^>]*>自动化测试<\/button>/);
+});
+
 test('expired authorization is visible even with a stored token', () => {
   const html = renderDrawer({ ...child, agy: { state: 'unauthorized', refreshToken: true, checkedAt } });
   assert.match(html, />授权已失效</u);

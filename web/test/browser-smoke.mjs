@@ -237,8 +237,8 @@ try {
   await detail.getByText(fixtureCredentials.email, { exact: true }).waitFor();
   await detail.getByRole('button', { name: '关闭', exact: true }).first().click();
   await detail.waitFor({ state: 'hidden' });
-  await importerFilter.selectOption('');
-  await page.waitForURL(url => !url.searchParams.has('importedBy'));
+  await importerFilter.selectOption('all');
+  await page.waitForURL(url => url.searchParams.get('importedBy') === 'all');
 
   await imported.getByRole('checkbox').check();
   const request = page.waitForRequest(req => new URL(req.url()).pathname === '/api/batch' && req.method() === 'POST');
@@ -298,6 +298,16 @@ try {
   await nav.getByRole('link', { name: '母号', exact: true }).click();
   await alpha.getByRole('button', { name: '详情' }).click();
   const masterDrawer = page.getByRole('dialog', { name: 'master.alpha@example.test' });
+  await masterDrawer.getByRole('button', { name: '解锁 GCP', exact: true }).waitFor();
+  const writes = [];
+  const recordWrite = req => { if (req.method() !== 'GET') writes.push(req.method()); };
+  page.on('request', recordWrite);
+  await masterDrawer.getByRole('button', { name: '自动化测试' }).click({ timeout: 3000 });
+  const checks = page.getByRole('dialog', { name: '扫码状态自测' });
+  assert.match(await checks.innerText(), /全部通过/);
+  await checks.getByRole('button', { name: '关闭' }).click();
+  page.off('request', recordWrite);
+  assert.deepEqual(writes, []);
   const fixtureWindow = { dirId: 'fixture-roxy-window', windowName: '样例 Roxy 子号窗口', remark: 'fixture', sortNum: 8 };
   await page.route('**/api/roxy/windows', route => route.fulfill({
     json: { windows: [{ ...fixtureWindow, openStatus: 1, hasProxy: false, boundTo: null }] }
@@ -427,7 +437,7 @@ try {
   const image = qrPage.getByRole('img', { name: 'child.kai@example.test 的验证二维码' });
   await image.waitFor();
   assert.ok(await image.evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
-  await qrPage.getByText('归属账号 1 个', { exact: true }).waitFor();
+  await qrPage.getByText('归属账号 0 个', { exact: true }).waitFor();
 
   let finishQueue;
   const queueGate = new Promise(resolve => { finishQueue = resolve; });
@@ -536,10 +546,10 @@ try {
   await singleQr.goto(singleQrUrl.href);
   const [singleClaim] = await Promise.all([
     singleQr.waitForResponse(response => new URL(response.url()).pathname.endsWith('/qr-claim')),
-    singleQr.getByRole('button', { name: '点击认领显示二维码' }).click(),
+    singleQr.getByRole('button', { name: '认领并显示二维码' }).click(),
   ]);
   assert.equal((await singleClaim.json()).owner, cid);
-  const singleImage = singleQr.locator('#qr');
+  const singleImage = singleQr.getByRole('img', {name:'child.vera@example.test 的验证二维码'});
   await singleImage.waitFor();
   await singleImage.evaluate(image => image.decode());
   const singleImageUrl = new URL(await singleImage.getAttribute('src'), demo.baseUrl);

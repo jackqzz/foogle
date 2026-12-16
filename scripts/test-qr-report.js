@@ -7,6 +7,7 @@ const template = readFileSync(new URL('../src/qr-queue.html', import.meta.url), 
 const html = template.replace('<!-- QR_REPORT -->', () => readFileSync(new URL('../src/qr-report.html', import.meta.url), 'utf8'));
 const css = readFileSync(new URL('../public/qr-queue.css', import.meta.url), 'utf8');
 const js = readFileSync(new URL('../public/qr-queue.js', import.meta.url), 'utf8');
+const checks = readFileSync(new URL('../public/qr-check.js', import.meta.url), 'utf8');
 const base = Date.now() - 600_000;
 function session(accountId, status, n, owner = '') {
   const time = base + n * 10000;
@@ -29,6 +30,7 @@ try {
     if (url.pathname === '/qrc') return route.fulfill({ contentType: 'text/html', body: html });
     if (url.pathname === '/qr-queue.css') return route.fulfill({ contentType: 'text/css', body: css });
     if (url.pathname === '/qr-queue.js') return route.fulfill({ contentType: 'text/javascript', body: js });
+    if (url.pathname === '/qr-check.js') return route.fulfill({ contentType: 'text/javascript', body: checks });
     if (url.pathname === '/api/qr-queue') return route.fulfill({ json: {
       ok: true, items: [], stats: {}, candidates: [], sessions, serverTime: Date.now()
     } });

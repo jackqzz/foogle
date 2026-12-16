@@ -528,7 +528,7 @@ const AUTH_PUBLIC = [
   ['GET', /^\/api\/health$/]
 ];
 /** 登录与扫码页的静态资源随服务发布。 */
-const STATIC_PUBLIC = /^\/(?:login|qr-queue)\.(?:css|js)$/;
+const STATIC_PUBLIC = /^\/(?:(?:login|qr-queue)\.(?:css|js)|qr-check\.js)$/;
 const QR_QUEUE_PAGE = /^\/(?:qrs|qrc(?:\/[A-Za-z0-9-]+)?)$/;
 const CHANNEL_QR_ACCOUNT = /^\/(?:qr\/([0-9a-f]+)|api\/accounts\/([0-9a-f]+)\/(?:qr\.png|qr-status|qr-claim|qr-release|qr-refresh|qr-resolve|gcpunlock))$/;
 

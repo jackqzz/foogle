@@ -133,14 +133,12 @@ const DEFAULTS = {
     cancelMinAgeMs: 120000, // 平台规则：取号后 2 分钟内取消会被拒且不退款
     fillNumberAttempts: 2
   },
-  // 短信代发（laoshiren，2026-12-15）：QR 挑战页出图后把 g.co/verify 短链交给
-  // 美区实体卡代发短信，替代人工扫码。enabled+apiKey 齐备且 autoSend 才接管；
-  // API 终局失败 = 任务判负，不回落人工。文档 docs/sms-api.zh-CN.md 同款契约。
+  // 兼容已有短信服务配置和余额查询。GCP 人工扫码及离线自测均不读取这些开关。
   smsSend: {
     enabled: false,
     apiKey: '',
     baseUrl: 'https://redeem.laoshirenvip.com/api/sms/v1',
-    autoSend: true, // QR 出图即自动提交；false = 仍走人工扫码台
+    autoSend: true,
     pollMs: 3000,   // 任务状态轮询间隔
     submitTimeoutMs: 120000 // 建任务/重发的 HTTP 超时（文档建议 120s）
   },

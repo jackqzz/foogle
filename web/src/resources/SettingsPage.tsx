@@ -21,7 +21,7 @@ type CountryCatalog = {
 
 type SmsCredentials = { apiKey: string; service: string; country: number };
 type SmsSendCredentials = { apiKey: string; baseUrl: string };
-type CheckboxField = 'headless' | 'keepBrowserOpenOnError' | 'smsEnabled' | 'smsAutoCancel' | 'smsSendEnabled' | 'smsSendAutoSend' | 'matrixrouterEnabled' | 'bykeyEnabled';
+type CheckboxField = 'headless' | 'keepBrowserOpenOnError' | 'smsEnabled' | 'smsAutoCancel' | 'matrixrouterEnabled' | 'bykeyEnabled';
 type TextField = Exclude<keyof SettingsFields, CheckboxField>;
 
 const countryKey = ['sms-countries'];
@@ -238,17 +238,15 @@ export function SettingsPage() {
         </div>}
       </Panel>
 
-      <Panel title="短信代发（GCP 扫码解锁）">
+      <Panel title="短信代发余额查询">
         <div className="section-grid p-4">
-          <label className="col-span-full flex items-center gap-2"><input type="checkbox" {...checkbox('smsSendEnabled')} />启用 QR 短信代发（美区实体卡，按次计费）</label>
           <label>代发 API Key<input type="password" className="field" autoComplete="off" placeholder="smsk_live_ / smsk_test_" {...textField('smsSendApiKey')} /></label>
           <label>接口地址<input className="field" placeholder="https://redeem.laoshirenvip.com/api/sms/v1" {...textField('smsSendBaseUrl')} /></label>
-          <label className="flex items-center gap-2"><input type="checkbox" {...checkbox('smsSendAutoSend')} />QR 出图自动提交代发（关闭则仍走人工扫码台）</label>
         </div>
         <div className="actions border-t border-[var(--ui-line)] px-4 py-3">
           <Button onClick={() => smsSendBalance.mutate({ apiKey: form.smsSendApiKey.trim(), baseUrl: form.smsSendBaseUrl.trim() })}
             loading={smsSendBalance.isPending} loadingLabel="查询中…">测余额</Button>
-          <span className="muted text-xs">解锁 GCP 时验证页出码即自动代发短信；谷歌放行后按原复核链收尾。测试 Key 联调不扣费。</span>
+          <span className="muted text-xs">此配置仅用于查询余额。GCP 验证需要人工扫码。</span>
         </div>
         {(smsSendBalance.data || smsSendBalance.isError) && <div className="grid gap-2 px-4 pb-4" aria-live="polite">
           {smsSendBalance.isError && <Notice tone="danger">余额查询失败，{errorMessage(smsSendBalance.error)}</Notice>}

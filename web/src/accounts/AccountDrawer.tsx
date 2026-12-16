@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PropsWithChildren, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { sameGoogleAccount } from '../../../src/util/gmail.js';
+import { checkQrFlow } from '../../../public/qr-check.js';
 import { ApiError, api, errorMessage } from '../api';
 import { useJobs } from '../live';
 import { Badge, Button, Dialog, Loading, Notice, Panel } from '../ui';
@@ -406,6 +407,7 @@ function QuotaDetails({ quota }: { quota: AgyQuota }) {
 
 function AntigravityPanel({ account, operations }: { account: Account; operations: AccountOperations }) {
   const [token, setToken] = useState('');
+  const [checks, setChecks] = useState<ReturnType<typeof checkQrFlow> | null>(null);
   const agy = account.agy;
   const hasToken = Boolean(agy?.refreshToken);
   const authStats = agy?.lastAuthStats;
@@ -444,10 +446,24 @@ function AntigravityPanel({ account, operations }: { account: Account; operation
       <Button disabled={busy || !hasToken} loading={quotaBusy} loadingLabel="查询额度中…"
         onClick={() => void operations.queue(account.id, 'agyquota')}>额度</Button>
       <Button disabled={busy || !hasToken || gcp?.state === 'unlocked' || isMarkedDead(account)}
-        title={!hasToken ? '授权后可解锁 GCP' : gcp?.state === 'unlocked' ? 'GCP 已解锁' : undefined}
+        title={!hasToken ? '授权后可解锁 GCP' : gcp?.state === 'unlocked' ? 'GCP 已解锁' : '需要验证时请人工扫码'}
         onClick={() => void operations.queue(account.id, 'gcpunlock')}>解锁 GCP</Button>
+      <Button variant="quiet" title="用模拟数据检查扫码状态" onClick={() => setChecks(checkQrFlow())}>自动化测试</Button>
       {/* 云检测 / 办理 Cloud Shell 暂时隐藏（2026-12-15，需要时恢复 cloudcheck / shellunlock 按钮） */}
     </div>
+    <p className="muted text-xs">
+      {account.role === 'master' ? '母号不会进入扫码队列。' : <>需要验证时请在<a className="text-link" href="/qrs" target="_blank" rel="noreferrer">扫码工作台</a>人工扫码。</>}
+      自动化测试仅使用模拟数据。
+    </p>
+    {checks && <Dialog title="扫码状态自测" onClose={() => setChecks(null)}>
+      <div className="grid gap-3 p-4">
+        <strong>{checks.summary}</strong>
+        <p className="muted text-sm">{checks.note}</p>
+        {checks.rows.map(row => <div className="flex items-center justify-between gap-2 text-sm" key={row.name}>
+          {row.name}<Badge tone={row.ok ? 'success' : 'danger'}>{row.ok ? '符合预期' : '未通过'}</Badge>
+        </div>)}
+      </div>
+    </Dialog>}
     {agy?.detail && <p className="muted text-xs wrap-anywhere">{agy.detail}</p>}
     {gcp && <div className="grid gap-1">
       <div className="actions">

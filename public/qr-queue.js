@@ -1,3 +1,5 @@
+import { checkQrFlow, qrPhase } from './qr-check.js';
+
 const queueFeedback = document.querySelector('#queue-error');
 const actionFeedback = document.querySelector('#action-feedback');
 const refreshButton = document.querySelector('#refresh-queue');
@@ -29,7 +31,7 @@ const actions = {
   refresh: { label: '刷新二维码', busy: '刷新中…', style: 'secondary', endpoint: 'qr-refresh' },
   done: { label: '已扫完', busy: '提交中…', style: 'success', endpoint: 'qr-resolve' },
   fail: { label: '终止', busy: '终止中…', style: 'danger', endpoint: 'qr-resolve' },
-  unlock: { label: '解锁 GCP', busy: '提交中…', style: 'secondary', endpoint: 'gcpunlock' }
+  unlock: { label: '解锁 GCP', busy: '提交中…', style: 'primary', endpoint: 'gcpunlock' }
 };
 
 const candidateStatus = {
@@ -191,18 +193,21 @@ function stageMessage(stage, label, description, busy = false) {
   stage.append(message);
 }
 
-function phase(item, now = serverNow()) {
-  if (item.result) return item.result.status === 'confirmed' ? 'success' : 'issue';
-  if (item.idle) return item.busy ? 'queued' : 'idle';
-  if (item.state === 'unlocking') return 'unlocking';
-  if (['manual_checking','manual_confirmed'].includes(item.state)) return 'checking';
-  if (item.refreshRequested || !item.hasQr || !item.mtime) {
-    const age = now - (item.deliveryStartedAt || item.at || item.checkedAt || receivedAt);
-    if (age >= 120000) return 'timeout';
-    return item.retrying || age >= 60000 ? 'retry' : 'loading';
+function phase(item) {
+  return qrPhase(item, serverNow(), receivedAt);
+}
+
+function showQrChecks() {
+  const dialog = document.querySelector('#qr-check');
+  const results = dialog.querySelector('.check-results');
+  const {summary, note, rows} = checkQrFlow();
+  results.replaceChildren(element('strong', '', summary), element('p', 'muted', note));
+  for (const {name, ok} of rows) {
+    const row = element('div', 'actions', name);
+    row.append(element('span', ok ? 'badge badge-success' : 'badge badge-danger', ok ? '符合预期' : '未通过'));
+    results.append(row);
   }
-  if (item.expired || now-item.mtime >= 300000) return 'expired';
-  return 'ready';
+  dialog.showModal();
 }
 
 function clockText(item, state) {
@@ -318,7 +323,12 @@ function renderCard(item) {
   card.append(header, stage);
   if (item.idle && item.claimedByMe && !item.busy) {
     const controls=element('footer','actions');
-    controls.append(actionButton(item.id,'unlock',{disabled:!item.authorized}),actionButton(item.id,'release'));
+    const check=element('button','button button-secondary','自动化测试');
+    check.type='button';
+    check.title='仅用模拟数据检查扫码状态';
+    check.addEventListener('click',showQrChecks);
+    controls.append(actionButton(item.id,'unlock',{disabled:!item.authorized}), check, actionButton(item.id,'release'));
+    controls.append(element('p','muted','解锁需人工扫码 · 测试仅用模拟数据'));
     card.append(controls);
   }
   if (ready) {

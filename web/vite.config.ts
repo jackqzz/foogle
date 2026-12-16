@@ -53,7 +53,8 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss(), adminAccess(target)],
     server: {
       host: '127.0.0.1',
-      fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../src/util/gmail.js', import.meta.url))] },
+      fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../src/util/gmail.js', import.meta.url)),
+        fileURLToPath(new URL('../public/qr-check.js', import.meta.url))] },
       proxy: Object.fromEntries(backendPaths.map(path => [path, target]))
     }
   };

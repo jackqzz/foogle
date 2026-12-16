@@ -148,6 +148,8 @@ function seedRuntime() {
     age: 120_000, result: { ok: false, state: 'captcha', detail: '测试挑战' }, error: '测试挑战'
   });
   const parentId = idForEmail(beta);
+  // Register an in-memory job only. Refresh requires a running QR task.
+  if (process.env.FOOGLE_FIXTURE_ACTIVE_QR === '1') addJob('000000000106', kai, 'gcpunlock', 'running', { age: 5000 });
   const manual = addJob('000000000104', kai, 'login', 'running', { age: 60_000, params: { containerParent: parentId } });
   const queued = addJob('000000000105', alex, 'close', 'queued', { age: 30_000 });
   runner.queue.push(queued);

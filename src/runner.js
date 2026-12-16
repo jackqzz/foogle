@@ -6,7 +6,7 @@ import { logger } from './util/log.js';
 import { sleep } from './util/fsx.js';
 import { QrDelivery } from './qr-delivery.js';
 import { getAccount, setStatus, patchAccount, addHistory, bumpStat, listAccounts, sessionKeyOf, importAccounts, idForEmail } from './store.js';
-import { getPoolContainer, effectiveProxyOf, deadReasonOf, removeAccountsEx, poolOccupancy, qrSessionOpen, qrSessionVerifying, qrSessionResolve, qrSessionClaim } from './store.js';
+import { getPoolContainer, effectiveProxyOf, deadReasonOf, removeAccountsEx, poolOccupancy, qrSessionOpen, qrSessionVerifying, qrSessionResolve } from './store.js';
 import { poolPseudoAccount, assignChildToPool, markPoolFull } from './pool.js';
 import { openProfile, getSession, closeSession, closeAllSessions, isSessionAlive, focusSession, liveSessions, ensureChildrenEnv, destroyAccountEnvs } from './browser.js';
 import { proxyPolicyFor, describePolicy, PROXY_REQUIRED_ACTIONS } from './proxy-policy.js';
@@ -19,7 +19,6 @@ import { closePaymentsProfile, probePaymentsProfile } from './google/payments.js
 import { shot, dumpDom, goto, pageText } from './google/common.js';
 import { downgradeQr, isQrChallengeUrl } from './google/qr-downgrade.js';
 import { runSmsVerification } from './google/sms-verify.js';
-import { LaoshiSms, smsSendReady } from './google/laoshi-sms.js';
 import { planChain, applyPlanQueue, countsAsClosed, paymentsStatDecision } from './chain-plan.js';
 import { authorizeAntigravity } from './google/agauth.js';
 import { runContainerStep, classifyCloudShellPage, detectBoundPhoneChallenge, challengeToSms, waitChallengeTab } from './container-workbench.js';
@@ -2815,99 +2814,6 @@ export class Runner {
       const gatePage = page;
       let curCh = chPage;
       let refreshCount = 0;
-      /* 短信代发自动扫码（2026-12-15 用户裁决）：config.smsSend 齐备时 QR 出图即把
-         g.co/verify 短链（缺 payload 退抠取的码图）提交 laoshiren 代发；谷歌放行后
-         挑战页自走——与人工扫码共用同一条页面信号复核链。API 终局失败直接判负。 */
-      const smsSendCfg = config.smsSend || {};
-      const sms = {
-        api: smsSendReady(smsSendCfg) ? new LaoshiSms(smsSendCfg) : null,
-        task: null, nextPoll: 0, seq: 0, dead: '', note: '',
-        pollMs: Math.max(2000, Number(smsSendCfg.pollMs) || 3000)
-      };
-      let lastQr = null;
-      /* 提交/重发：任务仍可重发就走 resend（不另扣次数），否则按新 request_no 新建。 */
-      const smsSubmit = async () => {
-        if (!sms.api || sms.dead || !lastQr) return;
-        const payload = { verifyUrl: lastQr.qrUrl || '', qrImage: lastQr.bytes?.toString('base64') || '' };
-        const t = sms.task;
-        const resendable = Boolean(t?.task_id && t.can_resend !== false && ['sent', 'rented'].includes(t.state)
-          && (t.send_attempts || 0) < (t.max_send_attempts || 5));
-        const r = resendable
-          ? await sms.api.resendTask(t.task_id, payload)
-          : await sms.api.createTask({ requestNo: `fg${account.id}r${refreshCount}s${++sms.seq}`.slice(0, 63), ...payload });
-        const b = r?.body || {};
-        if (r?.status === 200 && b.task_id) {
-          sms.task = b;
-          sms.nextPoll = Date.now() + sms.pollMs;
-          logger.dim(`  [${account.email}] 代发任务 ${b.task_id}（${resendable ? `重发 #${b.send_attempts}` : '新建'}）`);
-        } else if (r?.status === 409 && b.error_code === 'task_in_progress') {
-          sms.nextPoll = Date.now() + 4000; // 上一发还在空中，不判死，下轮轮询自然推进
-        } else {
-          sms.dead = `代发提交被拒（${b.error_code || `HTTP ${r?.status}`}）${b.customer_message ? `：${b.customer_message}` : ''}`;
-        }
-      };
-      /* 轮询代发任务。返回 ''=继续等 / 'api_verified' / 'api_regen'(换码重发或新建) / 'api_dead'。 */
-      const smsTick = async () => {
-        if (!sms.api) return '';
-        if (sms.dead) return 'api_dead';
-        if (!sms.task || Date.now() < sms.nextPoll) return '';
-        sms.nextPoll = Date.now() + sms.pollMs;
-        const r = await sms.api.getTask(sms.task.task_id).catch(() => null);
-        const t = r?.body;
-        if (!t?.task_id) return ''; // 查询抖动不判死，下轮再看
-        sms.task = t;
-        const attempts = t.send_attempts || 0;
-        const cap = t.max_send_attempts || 5;
-        const exhausted = attempts >= cap || t.can_resend === false;
-        const stateLabel = { ready: '认码中', buying: '购次中', sending: '分配号码/发送中',
-          sent: `短信已发(${attempts}/${cap})·等谷歌确认`, rented: '号码已分配·发送未成功' }[t.state] || t.state;
-        const note = `API 代发：${stateLabel}${t.google_result && t.google_result !== 'waiting' ? ` · 谷歌=${t.google_result}` : ''}`;
-        if (note !== sms.note) {
-          sms.note = note;
-          /* 进度回写只补仍在 manual_qr 的态——复核信号（manual_checking/unlocking）
-             先行时绝不冲回等待态（2026-12-14 pendingCheck 同款坑）。 */
-          const curSt = getAccount(account.id)?.agy?.shell?.state || '';
-          if (curSt === 'manual_qr') {
-            await this.markShellState(account, 'manual_qr', note, 'auto',
-              { refresh: refreshCount, refreshLimit: QR_REFRESH_LIMIT, qrUrl: lastQr?.qrUrl || '' }).catch(() => {});
-          }
-        }
-        if (t.state === 'failed' || t.state === 'expired') {
-          const recoverable = t.state === 'failed' && refreshCount < QR_REFRESH_LIMIT &&
-            ['link_expired', 'link_unsupported', 'resolve_failed', 'send_unavailable'].includes(t.error_code);
-          if (recoverable) return 'api_regen';
-          sms.dead = `代发任务终止（${t.error_code || t.state}）${t.customer_message ? `：${t.customer_message}` : ''}`;
-          return 'api_dead';
-        }
-        if (['attempts_exhausted', 'number_expired'].includes(t.error_code)) {
-          sms.dead = `代发${t.error_code === 'attempts_exhausted' ? '发送次数已用尽（首发+重发共5次）' : '号码 24h 到期'}`;
-          return 'api_dead';
-        }
-        /* resend 撞 30s 冷却：短信实际未发出 → 当前码大概率仍有效，冷却过后直接重发；
-           若 API 判 link_expired 再走换码。 */
-        if (t.error_code === 'cooldown' && t.cooldown_until) {
-          const wait = Date.parse(t.cooldown_until) - Date.now();
-          if (wait > 0) { sms.nextPoll = Date.now() + Math.min(wait + 800, 30_000); return ''; }
-          const rr = await sms.api.resendTask(t.task_id, {
-            verifyUrl: lastQr?.qrUrl || '', qrImage: lastQr?.bytes?.toString('base64') || ''
-          }).catch(() => null);
-          const rb = rr?.body || {};
-          if (rr?.status === 200 && rb.task_id) { sms.task = rb; return ''; }
-          if (rb.error_code === 'link_expired' || rb.state === 'failed') return 'api_regen';
-          return '';
-        }
-        if (t.state === 'rented' && t.error_code === 'send_rejected') {
-          if (exhausted) { sms.dead = '运营商拒收且代发次数已用尽'; return 'api_dead'; }
-          return 'api_regen';
-        }
-        const gr = t.google_result;
-        if (gr === 'verified') return 'api_verified';
-        if (gr === 'failed' || gr === 'unknown') {
-          if (exhausted) { sms.dead = `谷歌${gr === 'failed' ? '未通过' : '未等到确认'}，代发次数已用尽`; return 'api_dead'; }
-          return 'api_regen';
-        }
-        return '';
-      };
       const setManualQr = async (detail, extra = {}) => {
         // 新会话在库锁内读取有效认领，不能沿用换码前的旧归属。
         await this.markShellState(account, 'manual_qr', detail, 'auto', {
@@ -2918,9 +2824,6 @@ export class Runner {
         // 产码即开新扫码会话（ScanSession）+ 入队：扫码台页面据 /api/qr-queue 消费。
         // 认领人随码继承——确认无效回炉/换新后操作员不用重新认领（2026-12-14 v2）。
         await qrSessionOpen(account, {refreshIdx:refreshCount});
-        // 代发模式给会话挂合成认领人，扫码台显示「已被认领」不重复接单；
-        // 10 分钟租约覆盖 API 轮询全程，任务终结时 resolve 正常清账。
-        if (sms.api) await qrSessionClaim(account.id, 'API代发', { leaseMs: 10 * 60_000 }).catch(() => {});
         this.qrPush(account.id);
         /* 人工等待不占并发槽：manual_qr 是等人扫码的空等态（可挂数小时），
            进此态即释放并发配额——busy/容器锁保留（会话占用未解除，同账号
@@ -2970,7 +2873,6 @@ export class Runner {
         refreshCount += 1;
         await delivery.guard(curCh.bringToFront().catch(() => {}));
         const freshQr = await receiveImage(curCh);
-        lastQr = freshQr;
         /* Verify 一次点击产 2 个新页（2026-12-14 用户实证）：QR 挑战页 + shell.console
            中间页。drv.pages=点击前全量快照：除 fresh/gate 外按 opener 血缘收本次
            点击开出的其余新生 tab；并发 job 的新 tab opener 是它家页，不误伤。 */
@@ -3023,8 +2925,6 @@ export class Runner {
           /* 旗标先查（本地读零成本）再跑 pageText 重 evaluate——「换一张」拾取不吃
              evaluate 耗时；tick 900ms（2026-12-14 换码提速，原 1500）。 */
           if (sh.refreshRequested) return 'refresh_now';
-          const apiSig = await smsTick();
-          if (apiSig) return apiSig;
           const ct = await pageText(curCh).catch(() => '');
           if (showsReject(ct)) return 'scan_rejected';
           if (showsProgress(ct)) return 'scan_unlocking';
@@ -3037,9 +2937,7 @@ export class Runner {
         if (origin === 'scan_closed' || pageClosed()) return interrupted();
         /* 等待期已捕到拒收页——文本实证在前，直通判负不再走复核 */
         if (origin === 'scan_rejected') return rejectFail();
-        const who = origin === 'manual_checking' ? '人工确认扫码'
-          : origin === 'api_verified' ? 'API 代发已确认'
-          : `扫码信号(${origin === 'scan_unlocking' ? '解锁进度' : '验证页跳转'})`;
+        const who = origin === 'manual_checking' ? '人工确认扫码' : `扫码信号(${origin === 'scan_unlocking' ? '解锁进度' : '验证页跳转'})`;
         /* 复核态即刻落库——/qrc 卡片与 /qr/:id 页靠 manual_checking 给出「系统正在复核」反馈；
            否则自动信号复核的窗口里扫码侧仍是陈旧「等待扫码」（2026-12-14 反馈断点修复）。 */
         const prevSh = getAccount(account.id)?.agy?.shell || {};
@@ -3064,7 +2962,7 @@ export class Runner {
         };
         const inFlight = (st) => ['manual_checking', 'unlocking', 'manual_qr'].includes(st);
         // 仅跳转、人工点击或关页均不能证明扫码完成。
-        let unlocking = origin === 'scan_unlocking' || origin === 'api_verified';
+        let unlocking = origin === 'scan_unlocking';
         if (!unlocking) {
           const dl = Date.now() + 10_000;
           let navBase = curCh.url();
@@ -3152,7 +3050,6 @@ export class Runner {
 
       await delivery.guard(chPage.bringToFront().catch(() => {}));
       const firstQr = await receiveImage(chPage);
-      lastQr = firstQr;
       /* 首次 Verify 点击同样会产 shell.console 中间页（2026-12-14 用户实证）：
          gatePages=点击前全量快照，除 chPage 外的新生 tab 按 opener 血缘收掉。 */
       for (const p of session.context.pages()) {
@@ -3170,9 +3067,7 @@ export class Runner {
           refresh: refreshCount, refreshLimit: QR_REFRESH_LIMIT, qrUrl: firstQr.qrUrl, qrMime: firstQr.mime
         }).catch(() => {});
       }
-      // 代发模式：码一出即提交 API（发送+谷歌确认期间扫码台卡片实时反映进度）
-      await smsSubmit();
-      await addHistory(account.id, { action: 'shellunlock', ok: false, detail: sms.api ? 'QR 已出图，已提交短信代发 API' : 'QR 已出图，等待人工扫码（手动换新）' });
+      await addHistory(account.id, { action: 'shellunlock', ok: false, detail: 'QR 已出图，等待人工扫码（手动换新）' });
 
       while (true) {
         const manualState = await waitForManual();
@@ -3187,43 +3082,14 @@ export class Runner {
           return { ok: true, state: 'clean', detail: '验证页流程结束，等待复核', keepOpen: keepAlive };
         }
         if (manualState === 'browser_closed') return interrupted();
-        /* 确认信号（人工/自动/代发）一律先复核再判——unlocking/跳页/关tab/手动点击同路径 */
-        if (['manual_checking', 'scan_nav', 'scan_closed', 'scan_unlocking', 'scan_rejected', 'api_verified'].includes(manualState)) {
+        /* 确认信号（人工/自动）一律先复核再判——unlocking/跳页/关tab/手动点击同路径 */
+        if (['manual_checking', 'scan_nav', 'scan_closed', 'scan_unlocking', 'scan_rejected'].includes(manualState)) {
           const verdict = await confirmScanned(manualState);
           if (verdict === 'aborted' || verdict === 'retry') continue;
           if (verdict === 'pending_review') {
             return { ok: false, state: 'manual_confirmed', detail: '扫码结果待复核', keepOpen: keepAlive, manual: true };
           }
           return verdict; // finishFailed 终态结果
-        }
-        /* API 代发（2026-12-15）：终局失败直接判负（用户裁决不回落人工）；
-           api_regen = 谷歌未过/码作废/发送被拒——全量换码后重发或按新 request_no 新建。 */
-        if (manualState === 'api_dead') {
-          return finishFailed('sms_failed', sms.dead || '短信代发失败', 'sms_api');
-        }
-        if (manualState === 'api_regen') {
-          fs.rmSync(qrPath, { force: true });
-          if (refreshCount >= QR_REFRESH_LIMIT) {
-            return finishFailed('sms_failed', `代发要求换新码但已达上限 ${QR_REFRESH_LIMIT} 次`, 'sms_api');
-          }
-          delivery = beginDelivery();
-          try {
-            const r = await delivery.guard(regenQr('API 代发要求新码'));
-            if (!r.ok) {
-              if (r.aborted) return { ok: false, state: 'qr_failed', detail: r.error, keepOpen: keepAlive, manual: true };
-              if (r.state === 'clean') return finishClean('换码重拉：验证门未再出现（已解锁）');
-              if (r.state === 'disabled') return finishFailed('disabled', '换码重拉检出 TOS 禁用');
-              throw Object.assign(new Error(r.error), { code: 'QR_NO_IMAGE' });
-            }
-            await smsSubmit();
-            continue;
-          } catch (e) {
-            if (e.code?.startsWith('QR_')) throw e;
-            const msg = String(e.message || e);
-            if (/Target page, context or browser has been closed|has been closed|Target closed/i.test(msg))
-              return finishFailed('qr_failed', '浏览器或验证页面已关闭，扫码终止', 'scan_closed');
-            return finishFailed('sms_failed', `代发换码异常：${msg.slice(0, 100)}`, 'sms_api');
-          }
         }
         if (manualState && manualState !== 'refresh_now') {
           await qrSessionResolve(account.id, { result: 'aborted', via: manualState, detail: `人工确认终止：${manualState}` }).catch(() => {});
@@ -3251,7 +3117,6 @@ export class Runner {
             if (r.state === 'disabled') return finishFailed('disabled', '换新重拉检出 TOS 禁用');
             throw Object.assign(new Error(r.error), {code:'QR_NO_IMAGE'});
           }
-          await smsSubmit(); // 人工「换一张」出的新码同样喂给代发（重发不另扣次数）
         } catch (e) {
           if (e.code?.startsWith('QR_')) throw e;
           const msg = String(e.message || e);

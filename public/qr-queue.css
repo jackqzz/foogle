@@ -57,6 +57,10 @@ button { font: inherit; cursor: pointer; }
 .page-heading h1 { font-size: clamp(24px, 3.6vw, 30px); line-height: 1.25; letter-spacing: -.035em; }
 .panel, .qr-card { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 11px; box-shadow: var(--shadow); }
 .panel-heading { justify-content: space-between; padding: 13px 15px; border-bottom: 1px solid var(--line); }
+#qr-check { width: min(390px, 92vw); color: var(--ink); padding: 0; }
+#qr-check::backdrop { background: #10162270; }
+.check-results { display: grid; gap: 10px; padding: 15px; }
+.check-results .actions { justify-content: space-between; }
 .section-heading h2, .panel h2 { font-size: 15px; font-weight: 700; }
 .count { color: var(--muted); background: var(--soft); border: 1px solid var(--line); padding: 0 7px; min-width: 24px; border-radius: 5px; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
 .count:empty { display: none; }
@@ -110,6 +114,9 @@ button { font: inherit; cursor: pointer; }
 .list-row h3 { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .list-row .muted { overflow-wrap: anywhere; }
 .qr-card[data-phase=idle] .qr-stage {align-content:center;gap:16px;color:var(--muted)}
+.qr-card[data-phase=idle] footer.actions {gap:6px}
+.qr-card[data-phase=idle] footer.actions .button {padding-inline:8px;flex:1}
+.qr-card[data-phase=idle] footer.actions p {flex-basis:100%}
 #queue-filters {display:flex;gap:5px;flex-wrap:wrap;margin:0 0 14px}
 #queue-filters button {font-size:13px;color:var(--muted);border:0;background:transparent;border-radius:6px;padding:7px 10px;font-variant-numeric:tabular-nums}
 #queue-filters button[aria-pressed=true] {font-weight:650;background:var(--accent-soft);color:var(--accent-ink)}

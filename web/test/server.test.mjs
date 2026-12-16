@@ -147,7 +147,7 @@ test('session login protects the console and QR queue and keeps channels scoped 
     assert.equal(response.status, 401, route);
     assert.equal((await response.json()).needLogin, true);
   }
-  for (const route of ['/login.css', '/login.js', '/qr-queue.css', '/qr-queue.js']) {
+  for (const route of ['/login.css', '/login.js', '/qr-queue.css', '/qr-queue.js', '/qr-check.js']) {
     assert.equal((await fetch(baseUrl + route)).status, 200, route);
   }
   const oldBasic = 'Basic ' + Buffer.from('admin:fixture-retired-basic-password').toString('base64');
@@ -191,7 +191,8 @@ test('session login protects the console and QR queue and keeps channels scoped 
 });
 
 test('QR claims and result history use the authenticated operator', async (t) => {
-  const { request, user, login } = await withServer(t);
+  const { request, user, login, stop } = await startFixtureServer({activeQr:true});
+  t.after(stop);
   const channel = await login(channelCredentials);
   const queue = request => json(request, '/api/qr-queue');
   const [item] = (await queue(request)).items;
@@ -205,17 +206,23 @@ test('QR claims and result history use the authenticated operator', async (t) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body)
   });
-  const claim = await qrAction(request, 'qr-claim', { owner: channel.user.id });
+  assert.equal((await qrAction(request, 'qr-claim', {})).status, 409);
+  const claim = await qrAction(request, 'qr-claim', { intent:'claim', owner: channel.user.id });
   assert.equal(claim.status, 200);
-  assert.equal((await claim.json()).owner, user.id);
-  assert.equal((await qrAction(channel.request, 'qr-claim', {})).status, 409);
+  const lease = await claim.json();
+  assert.equal(lease.owner, user.id);
+  assert.equal((await qrAction(channel.request, 'qr-claim', {intent:'claim'})).status, 403);
   assert.equal((await queue(request)).items[0].claimedByMe, true);
   assert.equal((await channel.request(url + '/qr.png')).status, 403);
   const image = await request(url + '/qr.png');
   assert.equal(image.headers.get('content-type'), 'image/png');
   assert.equal((await image.arrayBuffer()).byteLength > 0, true);
-  assert.equal((await qrAction(request, 'qr-release', {})).status, 200);
-  assert.equal((await qrAction(channel.request, 'qr-claim', {})).status, 200);
+  assert.equal((await qrAction(request, 'qr-release', {claimId:lease.claimId})).status, 200);
+  const next = await qrAction(channel.request, 'qr-claim', {intent:'claim'});
+  assert.equal(next.status, 200);
+  const current = (await queue(channel.request)).items[0];
+  const ids = {claimId:(await next.json()).claimId, sessionId:current.sessionId};
+  assert.ok(ids.sessionId && ids.claimId && ids.claimId !== lease.claimId);
 
   const otherCredentials = { email: 'other-channel@example.test', password: 'fixture-other-channel' };
   await post(request, '/api/users', { ...otherCredentials, role: 'channel' });
@@ -223,12 +230,12 @@ test('QR claims and result history use the authenticated operator', async (t) =>
   assert.deepEqual((await queue(other.request)).items, []);
   assert.equal((await qrAction(other.request, 'qr-refresh', {})).status, 403);
 
-  assert.equal((await qrAction(channel.request, 'qr-refresh', {})).status, 200);
+  assert.equal((await qrAction(channel.request, 'qr-refresh', ids)).status, 200);
   assert.equal((await queue(channel.request)).items[0].refreshRequested, true);
-  assert.equal((await qrAction(channel.request, 'qr-resolve', { action: 'fail' })).status, 200);
+  assert.equal((await qrAction(channel.request, 'qr-resolve', { ...ids, action: 'fail' })).status, 200);
   const updated = await queue(channel.request);
   assert.deepEqual(updated.items, []);
-  assert.ok(updated.sessions.some(session => session.accountId === item.id && session.status === 'expired'));
+  assert.ok(updated.sessions.some(session => session.accountId === item.id && session.status === 'aborted' && session.owner === channel.user.id));
 });
 
 test('overview counts effective pool use and stale sessions without exposing credentials', async (t) => {

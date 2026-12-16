@@ -28,7 +28,7 @@ async function loginFixture(baseUrl, credentials) {
   return { user, request };
 }
 
-export async function startFixtureServer({ distDir, extraCompletedJobs = 0, demo = false, port = 0, autoImport = false } = {}) {
+export async function startFixtureServer({ distDir, extraCompletedJobs = 0, demo = false, port = 0, autoImport = false, activeQr = false } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Fixture port must be an integer from 0 to 65535');
   const rootDir = await mkdtemp(path.join(tmpdir(), 'foogle-web-'));
   let child;
@@ -112,7 +112,8 @@ export async function startFixtureServer({ distDir, extraCompletedJobs = 0, demo
       cwd: rootDir,
       env: {
         HOST: host, PORT: String(port), SC_SCREEN: '1440x900', FOOGLE_FIXTURE_DONE_JOBS: String(extraCompletedJobs),
-        FOOGLE_FIXTURE_PAUSE_JOBS: autoImport ? '1' : '0'
+        FOOGLE_FIXTURE_PAUSE_JOBS: autoImport ? '1' : '0',
+        FOOGLE_FIXTURE_ACTIVE_QR: activeQr ? '1' : '0'
       },
       stdio: ['ignore', 'pipe', 'pipe']
     });

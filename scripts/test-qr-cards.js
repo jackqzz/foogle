@@ -29,7 +29,7 @@ try {
         return route.fulfill({json:{ok:true}});
       }
       if (pathname==='/qr/abc'||pathname==='/qrs') return route.fulfill({contentType:'text/html',body:html});
-      if (pathname==='/qr-queue.js'||pathname==='/qr-queue.css') return route.fulfill({contentType:pathname.endsWith('js')?'text/javascript':'text/css',body:read('public'+pathname)});
+      if (['/qr-queue.js','/qr-queue.css','/qr-check.js'].includes(pathname)) return route.fulfill({contentType:pathname.endsWith('js')?'text/javascript':'text/css',body:read('public'+pathname)});
       if (pathname.endsWith('qr.png')) return route.fulfill({contentType:'image/svg+xml',body:image});
       const common={ok:true,serverTime:now,sessions};
       if (single && pathname.endsWith('qr-status')) return route.fulfill({json:{...common,...item}});
@@ -115,6 +115,30 @@ try {
       await card.locator('[data-action=release]').waitFor();
       assert.match(await card.innerText(),/未拉起/);
       assert.equal(actions.at(-1)[0],'/api/accounts/abc/qr-claim');
+      const count=actions.length;
+      await card.getByRole('button',{name:'自动化测试'}).click();
+      const check=page.getByRole('dialog',{name:'扫码状态自测'});
+      assert.match(await check.innerText(),/模拟数据/);
+      assert.match(await check.innerText(),/全部通过/);
+      assert.match(await check.innerText(),/复核失败/);
+      assert.match(await check.innerText(),/超时/);
+      assert.ok(await check.evaluate(node=>node.scrollWidth<=node.clientWidth));
+      await check.getByRole('button',{name:'关闭'}).click();
+      assert.equal(actions.length,count);
+      assert.match(await card.innerText(),/未拉起/);
+      await card.getByRole('button',{name:'解锁 GCP',exact:true}).click();
+      await card.locator('[data-action=release]:enabled').waitFor();
+      assert.deepEqual(actions.at(-1),['/api/accounts/abc/gcpunlock',{claimId:'lease1'}]);
+      candidates.push({...idle,id:'bbb',claimed:true,claimedByMe:true,claimId:'lease2'},
+        {...idle,id:'ccc',claimed:false});
+      await update();
+      const beforeBatch=actions.length;
+      await page.getByRole('button',{name:'解锁已认领账号'}).click();
+      await page.locator('#unlock-all:enabled').waitFor();
+      assert.deepEqual(actions.slice(beforeBatch).sort(),[
+        ['/api/accounts/abc/gcpunlock',{claimId:'lease1'}],
+        ['/api/accounts/bbb/gcpunlock',{claimId:'lease2'}]
+      ]);
       candidates=[idle];
       await card.locator('[data-action=release]').click();
       await card.getByRole('button',{name:'认领账号'}).waitFor();
