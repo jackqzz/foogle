@@ -36,6 +36,7 @@ async function simulate(id, origin, content, closeAt = Infinity) {
   const curCh = {isClosed:()=>closed || now >= closeAt, url:()=> 'about:blank', close:async()=>{closed=true;}};
   const ctx = {
     account, curCh, gatePage:{isClosed:()=>false}, refreshCount:0, QR_REFRESH_LIMIT:3,
+    solver:null, // 自动代发解算器：手动路径恒 null，此处不注入
     fs:{unlink(){}}, qrPath:'unused', logger:{step(){}}, keepAlive:true,
     getAccount:()=>account, addHistory:async (_,entry)=>records.push(entry),
     qrSessionVerifying:store.qrSessionVerifying, qrSessionResolve:store.qrSessionResolve,
@@ -147,7 +148,7 @@ for (const [scenario, passAt, expected] of [
     const id = `review-${scenario}`;
     const {session, account} = await simulate(id,'scan_nav',t=>t<15000?zh:'Another page');
     account.agy.refreshToken = true;
-    const start = source.indexOf('async doGcpUnlock(account)');
+    const start = source.indexOf('async doGcpUnlock(');
     const end = source.indexOf('async doCloudCheck(account)', start);
     assert.ok(start > 0 && end > start);
     let calls=0;

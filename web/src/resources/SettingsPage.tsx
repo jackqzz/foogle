@@ -246,7 +246,7 @@ export function SettingsPage() {
         <div className="actions border-t border-[var(--ui-line)] px-4 py-3">
           <Button onClick={() => smsSendBalance.mutate({ apiKey: form.smsSendApiKey.trim(), baseUrl: form.smsSendBaseUrl.trim() })}
             loading={smsSendBalance.isPending} loadingLabel="查询中…">测余额</Button>
-          <span className="muted text-xs">此配置仅用于查询余额。GCP 验证需要人工扫码。</span>
+          <span className="muted text-xs">Key 配置后详情页「自动解锁」可用（验证页出码自动代发，按次计费）；默认「解锁 GCP」仍走人工扫码。</span>
         </div>
         {(smsSendBalance.data || smsSendBalance.isError) && <div className="grid gap-2 px-4 pb-4" aria-live="polite">
           {smsSendBalance.isError && <Notice tone="danger">余额查询失败，{errorMessage(smsSendBalance.error)}</Notice>}

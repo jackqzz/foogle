@@ -6,6 +6,8 @@ import { sameGoogleAccount } from '../../../src/util/gmail.js';
 import { checkQrFlow } from '../../../public/qr-check.js';
 import { ApiError, api, errorMessage } from '../api';
 import { useJobs } from '../live';
+import { configKey } from '../resources/settingsModel';
+import type { SettingsResponse } from '../resources/settingsModel';
 import { Badge, Button, Dialog, Loading, Notice, Panel } from '../ui';
 import type { Tone } from '../ui';
 import {
@@ -416,6 +418,12 @@ function AntigravityPanel({ account, operations }: { account: Account; operation
   const quotaBusy = jobs.data?.jobs.some(job => job.accountId === account.id && job.action === 'agyquota'
     && (job.state === 'queued' || job.state === 'running'));
   const gcp = gcpStatus(agy);
+  const cfgQ = useQuery({
+    queryKey: configKey,
+    queryFn: ({ signal }) => api<SettingsResponse>('/api/config', { signal }),
+    staleTime: 30_000
+  });
+  const smsReady = Boolean(cfgQ.data?.config?.smsSend?.apiKey);
   const state = agy?.state === 'banned' ? { label: '已封禁', tone: 'danger' as const }
     : agy?.state === 'unauthorized' ? { label: '授权已失效', tone: 'danger' as const }
       : hasToken ? { label: agy?.state === 'clean' ? '已授权 · 未封禁' : '已授权', tone: 'success' as const }
@@ -448,12 +456,15 @@ function AntigravityPanel({ account, operations }: { account: Account; operation
       <Button disabled={busy || !hasToken || gcp?.state === 'unlocked' || isMarkedDead(account)}
         title={!hasToken ? '授权后可解锁 GCP' : gcp?.state === 'unlocked' ? 'GCP 已解锁' : '需要验证时请人工扫码'}
         onClick={() => void operations.queue(account.id, 'gcpunlock')}>解锁 GCP</Button>
+      <Button disabled={busy || !hasToken || gcp?.state === 'unlocked' || isMarkedDead(account) || !smsReady}
+        title={!smsReady ? '先到设置页配置短信代发 API Key' : '验证页出码即自动提交短信代发（美区实体卡，按次计费）'}
+        onClick={() => void operations.queue(account.id, 'gcpunlock', { auto: true })}>自动解锁</Button>
       <Button variant="quiet" title="用模拟数据检查扫码状态" onClick={() => setChecks(checkQrFlow())}>自动化测试</Button>
       {/* 云检测 / 办理 Cloud Shell 暂时隐藏（2026-12-15，需要时恢复 cloudcheck / shellunlock 按钮） */}
     </div>
     <p className="muted text-xs">
-      {account.role === 'master' ? '母号不会进入扫码队列。' : <>需要验证时请在<a className="text-link" href="/qrs" target="_blank" rel="noreferrer">扫码工作台</a>人工扫码。</>}
-      自动化测试仅使用模拟数据。
+      {account.role === 'master' ? '母号不会进入扫码队列。' : <>「解锁 GCP」需要验证时请在<a className="text-link" href="/qrs" target="_blank" rel="noreferrer">扫码工作台</a>人工扫码。</>}
+      「自动解锁」走短信代发 API（按次计费，终局失败直接判负）。自动化测试仅使用模拟数据。
     </p>
     {checks && <Dialog title="扫码状态自测" onClose={() => setChecks(null)}>
       <div className="grid gap-3 p-4">

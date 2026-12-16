@@ -2446,8 +2446,12 @@ const server = http.createServer(async (req, res) => {
       let targetAccountId = id;
       if (action === 'gcpunlock') {
         const actor = actingUser(req, url);
+        const auto = Boolean(params?.auto);
+        if (auto && actor.role === 'channel') {
+          return sendJson(res,403,{ok:false,error:'自动代发为计费资源，渠道账号不可用'});
+        }
         const claim=qrClaimLive(id);
-        if ((actor.role==='channel' || claim) && (!claim || claim.owner!==actor.id || claim.claimId!==body.claimId)) {
+        if (!auto && (actor.role==='channel' || claim) && (!claim || claim.owner!==actor.id || claim.claimId!==body.claimId)) {
           return sendJson(res,409,{ok:false,error:'请先认领账号，或刷新队列核对认领状态'});
         }
         params={...params};
